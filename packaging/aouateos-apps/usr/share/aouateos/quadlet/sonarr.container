@@ -1,0 +1,26 @@
+# AouateOS app: Sonarr (TV) (http://<server>:8989)
+[Unit]
+Description=Sonarr (TV)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=sonarr
+Image=lscr.io/linuxserver/sonarr:latest
+# Host networking so the AouateOS firewall (input chain) filters it;
+# published ports would be DNATed past the LAN-only rules.
+Network=host
+Environment=PUID=@PUID@
+Environment=PGID=@PGID@
+Environment=TZ=@TZ@
+Volume=/srv/apps/sonarr/config:/config
+Volume=/srv/media:/media
+Volume=/srv/downloads:/downloads
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

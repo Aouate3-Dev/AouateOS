@@ -1,0 +1,26 @@
+# AouateOS app: Jellyfin (http://<server>:8096)
+[Unit]
+Description=Jellyfin media server
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=jellyfin
+Image=docker.io/jellyfin/jellyfin:latest
+Network=host
+User=@PUID@:@PGID@
+Environment=TZ=@TZ@
+Volume=/srv/apps/jellyfin/config:/config
+Volume=/srv/apps/jellyfin/cache:/cache
+# Same library Plex uses, read-only.
+Volume=/srv/media:/media:ro
+# Intel/AMD GPU for hardware transcoding.
+AddDevice=-/dev/dri
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

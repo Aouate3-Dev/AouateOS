@@ -1,0 +1,26 @@
+# AouateOS app: Radarr (movies) (http://<server>:7878)
+[Unit]
+Description=Radarr (movies)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=radarr
+Image=lscr.io/linuxserver/radarr:latest
+# Host networking so the AouateOS firewall (input chain) filters it;
+# published ports would be DNATed past the LAN-only rules.
+Network=host
+Environment=PUID=@PUID@
+Environment=PGID=@PGID@
+Environment=TZ=@TZ@
+Volume=/srv/apps/radarr/config:/config
+Volume=/srv/media:/media
+Volume=/srv/downloads:/downloads
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

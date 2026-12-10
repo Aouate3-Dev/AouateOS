@@ -24,6 +24,11 @@ if [ "$1" = "configure" ]; then
 vers3=n
 NFS
 
+    # Push RAID events (degraded array, failed disk) to aouateos-notify.
+    if [ -f /etc/mdadm/mdadm.conf ] && ! grep -q '^PROGRAM' /etc/mdadm/mdadm.conf; then
+        printf '\n# AouateOS alerts\nPROGRAM /usr/lib/aouateos/mdadm-notify\n' >> /etc/mdadm/mdadm.conf
+    fi
+
     if [ -z "$2" ]; then
         for p in smb mdns; do
             ln -sf "/usr/lib/aouateos/firewall/available/$p.nft" \

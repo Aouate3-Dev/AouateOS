@@ -35,6 +35,19 @@ fi
 if command -v virsh >/dev/null 2>&1; then
     echo "VMs:         virsh -c qemu:///system list --all   [$(state libvirtd)]"
 fi
+if [ -r /etc/aouateos/backup.conf ] && [ "$(id -u)" -eq 0 ]; then
+    echo "Backups:     $(aouateos-backup status | sed -n 's/^Last run: //p')  (sudo aouateos-backup status)"
+else
+    echo "Backups:     sudo aouateos-backup setup /mnt/<drive>   (Back In Time)"
+fi
+if [ -r /etc/aouateos/notify.conf ]; then
+    echo "Alerts:      subscribe in the ntfy app to $(sed -n 's/^NTFY_URL=//p' /etc/aouateos/notify.conf)"
+fi
+if [ "$(id -u)" -eq 0 ] && [ -r /etc/aouateos/gamer-password ]; then
+    echo "Gamer login: user 'gamer', password $(cat /etc/aouateos/gamer-password)"
+fi
+command -v aouateos-app >/dev/null && echo "Apps:        $(aouateos-app list | tr '\n' ' ')"
+echo "Change setup: sudo aouateos-setup"
 echo "Security:    run 'sudo aouateos-check' for a full audit"
 echo
 echo "Firewall presets:"

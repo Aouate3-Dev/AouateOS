@@ -1,0 +1,3 @@
+# Jellyfin web UI and client discovery (LAN).
+add rule inet aouateos lan_services tcp dport 8096 accept comment "preset:jellyfin"
+add rule inet aouateos lan_services udp dport 7359 accept comment "preset:jellyfin"

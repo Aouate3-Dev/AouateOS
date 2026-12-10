@@ -1,0 +1,6 @@
+[Unit]
+Description=AouateOS alert: %i failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aouateos-notify -p high "Service failed" "%i failed on %H (journalctl -u %i)"

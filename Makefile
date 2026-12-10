@@ -1,4 +1,4 @@
-.PHONY: all debs test iso vm vm-installed clean
+.PHONY: e2e e2e-desktop all debs test iso vm vm-installed clean
 
 all: debs
 
@@ -19,3 +19,10 @@ vm-installed:
 
 clean:
 	rm -rf build
+
+# Unattended install in QEMU + boot + service checks (needs KVM for speed).
+e2e:
+	tests/qemu-e2e.sh headless
+
+e2e-desktop:
+	tests/qemu-e2e.sh desktop

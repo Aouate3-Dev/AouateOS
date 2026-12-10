@@ -1,0 +1,11 @@
+[Unit]
+Description=AouateOS backup (restic)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/aouateos/backup.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aouateos-backup run
+Nice=10
+IOSchedulingClass=idle

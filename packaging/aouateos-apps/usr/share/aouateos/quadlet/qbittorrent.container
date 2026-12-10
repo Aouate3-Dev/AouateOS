@@ -1,0 +1,26 @@
+# AouateOS app: qBittorrent (web UI http://<server>:8090; 8080 is Pi-hole's)
+[Unit]
+Description=qBittorrent
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=qbittorrent
+Image=lscr.io/linuxserver/qbittorrent:latest
+# Host networking so the AouateOS firewall (input chain) filters it;
+# published ports would be DNATed past the LAN-only rules.
+Network=host
+Environment=PUID=@PUID@
+Environment=PGID=@PGID@
+Environment=TZ=@TZ@
+Environment=WEBUI_PORT=8090
+Volume=/srv/apps/qbittorrent/config:/config
+Volume=/srv/downloads:/downloads
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

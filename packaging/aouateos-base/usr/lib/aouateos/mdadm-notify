@@ -1,0 +1,9 @@
+#!/bin/sh
+# AouateOS: mdadm --monitor PROGRAM hook. Args: event md-device [component]
+case "$1" in
+    Fail|FailSpare|DegradedArray|DeviceDisappeared|SparesMissing)
+        /usr/sbin/aouateos-notify -p urgent "RAID $1: $2" "mdadm reported $1 on $2 ${3:-} (cat /proc/mdstat)" ;;
+    RebuildFinished)
+        /usr/sbin/aouateos-notify "RAID rebuild finished: $2" "$2 is healthy again" ;;
+esac
+exit 0

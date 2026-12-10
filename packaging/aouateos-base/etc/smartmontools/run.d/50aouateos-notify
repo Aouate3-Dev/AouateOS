@@ -1,0 +1,4 @@
+#!/bin/sh
+# AouateOS: forward smartd disk warnings to aouateos-notify.
+/usr/sbin/aouateos-notify -p urgent "Disk problem: ${SMARTD_DEVICE:-unknown}" \
+    "${SMARTD_FAILTYPE:-SMART}: ${SMARTD_MESSAGE:-see smartctl -a ${SMARTD_DEVICE:-}}"

@@ -48,3 +48,38 @@ retry() {
         i=$((i + 1))
     done
 }
+
+# Install-time choices (written by the installer or aouateos-setup).
+CHOICES=/etc/aouateos/install-choices.conf
+load_choices() {
+    DESKTOP=xfce
+    EXTRAS="steam desktop-apps"
+    GAMER_AUTOLOGIN=false
+    NOTIFY=false
+    if [ -r "$CHOICES" ]; then
+        # shellcheck source=/dev/null
+        . "$CHOICES"
+    fi
+    if has_nvidia_gpu && ! has_extra nvidia; then
+        # Default to the driver when the card is there and nothing said no.
+        [ -r "$CHOICES" ] || EXTRAS="$EXTRAS nvidia"
+    fi
+}
+has_extra() { case " ${EXTRAS:-} " in *" $1 "*) return 0 ;; esac; return 1; }
+
+has_nvidia_gpu() {
+    local d
+    for d in /sys/bus/pci/devices/*; do
+        [ "$(cat "$d/vendor" 2>/dev/null)" = "0x10de" ] || continue
+        case "$(cat "$d/class" 2>/dev/null)" in 0x03*) return 0 ;; esac
+    done
+    return 1
+}
+
+# Ask the first-boot runner to reboot once everything has finished.
+request_reboot() { touch "$AOUATEOS_STATE/firstboot/reboot-needed" 2>/dev/null || true; }
+
+apt_install() {
+    export DEBIAN_FRONTEND=noninteractive
+    retry 3 apt-get install -y -q -o Dpkg::Options::=--force-confold "$@"
+}

@@ -1,0 +1,58 @@
+#!/bin/bash
+# aouateos-setup — change the install-time choices (desktop, Steam, NVIDIA,
+# apps, alerts) and apply them. Same questions as the installer.
+#
+# Adding things works in place. Removing a desktop or driver is not
+# automatic: the old packages stay installed (apt remove them if wanted).
+set -euo pipefail
+# shellcheck source=/dev/null
+. /usr/lib/aouateos/lib.sh
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+load_choices
+
+on() { has_extra "$1" && echo ON || echo OFF; }
+sel() { [ "$DESKTOP" = "$1" ] && echo ON || echo OFF; }
+
+desktop=$(whiptail --title "AouateOS setup" --radiolist \
+    "Desktop environment (Steam needs one):" 14 70 4 \
+    xfce     "XFCE (recommended for Steam streaming)" "$(sel xfce)" \
+    kde      "KDE Plasma"                              "$(sel kde)" \
+    cinnamon "Cinnamon"                                "$(sel cinnamon)" \
+    none     "None (headless server)"                  "$(sel none)" \
+    3>&1 1>&2 2>&3) || exit 0
+
+extras=$(whiptail --title "AouateOS setup" --separate-output --checklist \
+    "Extras (space to toggle). Steam = you accept the Steam Subscriber Agreement." 18 78 6 \
+    steam         "Steam (Remote Play game streaming)"          "$(on steam)" \
+    nvidia        "NVIDIA driver (gaming + Plex transcoding)"   "$(on nvidia)" \
+    desktop-apps  "Desktop apps (Firefox, VLC, LibreOffice...)" "$(on desktop-apps)" \
+    homeassistant "Home Assistant"                              "$(on homeassistant)" \
+    jellyfin      "Jellyfin"                                    "$(on jellyfin)" \
+    arr           "Sonarr, Radarr, Prowlarr, qBittorrent"       "$(on arr)" \
+    3>&1 1>&2 2>&3 | tr '\n' ' ') || exit 0
+
+autologin=false
+case " $extras " in *" steam "*)
+    if [ "$desktop" != none ] && whiptail --title "AouateOS setup" --yesno \
+        "Create a 'gamer' account (no admin rights) that logs in automatically and starts Steam, for streaming?" 10 70; then
+        autologin=true
+    fi ;;
+esac
+
+notify=false
+whiptail --title "AouateOS setup" --yesno "Send alerts to your phone through ntfy.sh?" 8 60 && notify=true
+
+cat > "$CHOICES" <<EOF
+# Changed with aouateos-setup on $(date -I)
+DESKTOP=$desktop
+EXTRAS="${extras% }"
+GAMER_AUTOLOGIN=$autologin
+NOTIFY=$notify
+EOF
+
+# Re-run the steps these choices drive, then the runner reboots if needed.
+rm -f /var/lib/aouateos/firstboot/{55-notify,60-desktop,65-nvidia,70-steam,80-apps}.done \
+      /var/lib/aouateos/firstboot/complete
+echo "Applying (log: /var/log/aouateos-firstboot.log)..."
+/usr/sbin/aouateos-firstboot
+tail -n 20 /var/log/aouateos-firstboot.log

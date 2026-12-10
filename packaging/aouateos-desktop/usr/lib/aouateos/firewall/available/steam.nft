@@ -1,0 +1,3 @@
+# Steam Remote Play streaming (LAN). Steam's documented ports.
+add rule inet aouateos lan_services udp dport { 27031-27036 } accept comment "preset:steam"
+add rule inet aouateos lan_services tcp dport { 27036, 27037 } accept comment "preset:steam"

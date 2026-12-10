@@ -1,0 +1,11 @@
+[Unit]
+Description=AouateOS backup integrity check
+Wants=network-online.target
+After=network-online.target aouateos-backup.service
+ConditionPathExists=/etc/aouateos/backup.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aouateos-backup check
+Nice=10
+IOSchedulingClass=idle

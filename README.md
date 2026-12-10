@@ -104,6 +104,34 @@ sudo aouateos-firewall disable ssh
 
 For Plex remote access, forward TCP 32400 on your router.
 
+## Testing the installer
+
+`make iso` builds a hybrid ISO (boots from USB or DVD, UEFI or legacy BIOS)
+that runs the Debian installer and installs AouateOS.
+
+`make e2e` (headless) and `make e2e-desktop` (XFCE + Steam) do a full test in
+QEMU with UEFI firmware and no human input:
+
+1. boot the installer from the ISO and install to a blank 40 GB disk
+   using `tests/preseed/<profile>.cfg`,
+2. boot the installed system and wait for first boot to finish,
+3. check over SSH: firewall, br0, unique host keys, fail2ban, Samba, the
+   media share, libvirt, Plex on 32400, Pi-hole DNS and admin page, SSH
+   hardening, `aouateos-check`, and (desktop) LightDM, Steam, auto-login and
+   the Steam firewall preset.
+
+GitHub Actions runs both profiles on every push after building the ISO, and
+uploads the serial console and first-boot logs. Locally you need
+`qemu-system-x86 qemu-utils ovmf xorriso sshpass` and KVM.
+
+## Backups
+
+`sudo aouateos-backup setup /mnt/backup` (or `user@host:/path`) sets up
+daily Back In Time snapshots: browsable folders, hard-linked between
+snapshots, also visible in the Back In Time GUI on desktop installs.
+Cloud targets (`s3:...`, `b2:...`) use restic with encryption instead.
+Failures send an alert if ntfy alerts are on (`sudo aouateos-notify --setup`).
+
 ## Layout
 
 ```

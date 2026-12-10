@@ -1,0 +1,46 @@
+Template: aouateos/desktop
+Type: select
+Choices-C: xfce, kde, cinnamon, none
+Choices: XFCE (recommended: light, best for Steam streaming), KDE Plasma, Cinnamon, None (headless server)
+Default: xfce
+Description: Desktop environment
+ A desktop lets you use AouateOS directly with a monitor, keyboard and
+ mouse, and is needed to run Steam for game streaming. Choose "None" for a
+ headless server managed only through the web panel and SSH.
+ .
+ The desktop is downloaded and installed on first boot. You can change
+ this later with: sudo aouateos-setup
+
+Template: aouateos/extras
+Type: multiselect
+Choices-C: steam, nvidia, desktop-apps, homeassistant, jellyfin, arr
+Choices: Steam (game streaming with Steam Remote Play), NVIDIA proprietary driver (gaming + Plex hardware transcoding), Desktop apps (Firefox, VLC, LibreOffice, GParted), Home Assistant (home automation), Jellyfin (media server alongside Plex), Media automation (Sonarr, Radarr, Prowlarr, qBittorrent)
+Default: steam, desktop-apps
+Description: Extra software to install on first boot
+ Steam and the desktop apps need a desktop environment. The NVIDIA driver
+ is pre-selected when an NVIDIA graphics card is detected.
+ .
+ Selecting Steam means you accept the Steam Subscriber Agreement
+ (https://store.steampowered.com/subscriber_agreement/).
+ .
+ Apps run as containers and are reachable only from your LAN.
+
+Template: aouateos/gamer-autologin
+Type: boolean
+Default: true
+Description: Create a "gamer" account that logs in automatically for Steam?
+ Steam Remote Play needs a logged-in desktop. AouateOS can create a
+ separate "gamer" user with no admin rights that logs in at boot and
+ starts Steam, so you can stream without touching the server.
+ .
+ Anyone with physical access to the screen gets that gamer session, but
+ not admin rights or your files.
+
+Template: aouateos/notify
+Type: boolean
+Default: true
+Description: Send alerts to your phone?
+ AouateOS can push alerts (failing disk, degraded RAID, failed backup,
+ crashed service) through ntfy.sh, a free push service. First boot
+ generates a private topic; subscribe to it in the ntfy app (shown by
+ 'aouateos-info'). Alerts contain the hostname and a short message.

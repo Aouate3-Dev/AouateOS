@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# End-to-end test: unattended install of the ISO in QEMU (UEFI), boot the
+# installed system, wait for first boot to finish, and verify the services.
+#
+#   tests/qemu-e2e.sh [headless|desktop] [path/to.iso]
+#
+# Needs: qemu-system-x86, qemu-utils, ovmf, xorriso, sshpass, python3, and
+# ideally /dev/kvm (without KVM it works but is very slow). The installed
+# system needs internet (first boot downloads Plex and Pi-hole).
+# Logs land in build/e2e-<profile>/.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PROFILE=${1:-headless}
+ISO=${2:-$(ls -1t "$ROOT"/build/*.iso 2>/dev/null | head -n1 || true)}
+[ -f "$ISO" ] || { echo "no ISO found; run: make iso" >&2; exit 1; }
+[ -f "$ROOT/tests/preseed/$PROFILE.cfg" ] || { echo "unknown profile $PROFILE" >&2; exit 1; }
+
+OUT="$ROOT/build/e2e-$PROFILE"
+rm -rf "$OUT"; mkdir -p "$OUT"
+PW=aouateos-test-pw
+SSHP=$((2200 + RANDOM % 500))
+HTTPP=$((8700 + RANDOM % 200))
+
+log() { printf '[e2e %s] %s\n' "$(date +%T)" "$*"; }
+die() { log "FAIL: $*"; exit 1; }
+
+# --- firmware --------------------------------------------------------------
+CODE=/usr/share/OVMF/OVMF_CODE_4M.fd; VARS=/usr/share/OVMF/OVMF_VARS_4M.fd
+[ -f "$CODE" ] || { CODE=/usr/share/OVMF/OVMF_CODE.fd; VARS=/usr/share/OVMF/OVMF_VARS.fd; }
+[ -f "$CODE" ] || die "OVMF not installed"
+cp "$VARS" "$OUT/vars.fd"
+ACCEL=(-accel tcg); [ -w /dev/kvm ] && ACCEL=(-accel kvm -cpu host)
+FW=(-drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=raw,file=$OUT/vars.fd")
+
+# --- installer kernel from the ISO -----------------------------------------
+xorriso -osirrox on -indev "$ISO" -extract /install "$OUT/install" >/dev/null 2>&1 \
+    || die "ISO has no /install directory (was it built with --debian-installer live?)"
+KERNEL=$(find "$OUT/install" -name 'vmlinuz*' | head -n1)
+INITRD=$(find "$OUT/install" -name 'initrd.gz' | head -n1)
+[ -n "$KERNEL" ] && [ -n "$INITRD" ] || die "installer kernel/initrd not found in ISO"
+log "installer: $(basename "$KERNEL"), $(basename "$INITRD")"
+
+qemu-img create -q -f qcow2 "$OUT/disk.qcow2" 40G
+
+# Serve the test preseeds to the installer (QEMU user-net host = 10.0.2.2).
+( cd "$ROOT/tests/preseed" && exec python3 -m http.server "$HTTPP" --bind 127.0.0.1 ) \
+    >"$OUT/http.log" 2>&1 &
+HTTP_PID=$!
+QEMU_PID=""
+cleanup() {
+    kill "$HTTP_PID" 2>/dev/null || true
+    [ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null || true
+}
+trap cleanup EXIT
+sleep 1
+
+# --- 1. unattended install ---------------------------------------------------
+log "installing ($PROFILE) — serial log: $OUT/install-serial.log"
+timeout 90m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp 4 -m 6144 "${FW[@]}" \
+    -drive "file=$OUT/disk.qcow2,if=virtio,format=qcow2" \
+    -drive "file=$ISO,media=cdrom,readonly=on" \
+    -kernel "$KERNEL" -initrd "$INITRD" \
+    -append "auto=true priority=critical url=http://10.0.2.2:$HTTPP/$PROFILE.cfg console=ttyS0,115200n8 ---" \
+    -nic "user,model=virtio-net-pci,guestfwd=tcp:10.0.2.2:$HTTPP-tcp:127.0.0.1:$HTTPP" \
+    -display none -serial "file:$OUT/install-serial.log" -no-reboot \
+    || die "installer did not finish (timeout or QEMU error); see install-serial.log"
+grep -qiE 'aouateos-choices|late_command' "$OUT/install-serial.log" || true
+log "install finished"
+
+# --- 2. boot the installed system --------------------------------------------
+log "booting installed system — serial log: $OUT/boot-serial.log"
+qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp 4 -m 6144 "${FW[@]}" \
+    -drive "file=$OUT/disk.qcow2,if=virtio,format=qcow2" \
+    -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$SSHP-:22" \
+    -display none -serial "file:$OUT/boot-serial.log" &
+QEMU_PID=$!
+
+ssh_vm() {
+    sshpass -p "$PW" ssh -q -p "$SSHP" -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 tester@127.0.0.1 "$@"
+}
+sudo_vm() { ssh_vm "echo $PW | sudo -S -p '' $*"; }
+
+for i in $(seq 1 90); do ssh_vm true 2>/dev/null && break; sleep 10; [ "$i" = 90 ] && die "SSH never came up"; done
+log "SSH is up"
+
+# First boot may reboot once (desktop/drivers); keep polling across it.
+for i in $(seq 1 180); do
+    if ssh_vm 'test -e /var/lib/aouateos/firstboot/complete' 2>/dev/null; then break; fi
+    [ "$i" = 180 ] && { sudo_vm cat /var/log/aouateos-firstboot.log > "$OUT/firstboot.log" 2>/dev/null || true; die "first boot did not complete in 30 min"; }
+    sleep 10
+done
+sleep 60   # let a pending reboot (desktop profile) happen and settle
+for i in $(seq 1 60); do ssh_vm true 2>/dev/null && break; sleep 10; done
+log "first boot complete"
+sudo_vm cat /var/log/aouateos-firstboot.log > "$OUT/firstboot.log" || true
+
+# --- 3. checks -----------------------------------------------------------------
+fails=0
+check() {
+    local name=$1; shift
+    if sudo_vm "$@" >>"$OUT/checks.log" 2>&1; then log "  PASS  $name"; else log "  FAIL  $name"; fails=$((fails + 1)); fi
+}
+check "firewall table loaded"        "nft list table inet aouateos"
+check "br0 bridge has an address"    "ip -4 addr show br0 | grep -q inet"
+check "unique SSH host key"          "test -s /etc/ssh/ssh_host_ed25519_key"
+check "fail2ban running"             "systemctl is-active fail2ban"
+check "Samba running + config valid" "systemctl is-active smbd && testparm -s >/dev/null"
+check "media share defined"          "grep -q '^\\[media\\]' /etc/samba/aouateos-shares.conf"
+check "libvirt networks"             "virsh -c qemu:///system net-list --name | grep -q default"
+check "Plex answers on 32400"        "curl -fsS -m 10 http://127.0.0.1:32400/identity"
+check "Pi-hole running"              "systemctl is-active pihole"
+check "Pi-hole resolves DNS"         "ip=\$(ip -4 -o addr show br0 | awk '{split(\$4,a,\"/\");print a[1]}'); podman exec pihole dig +short +time=5 @\$ip example.com | grep -q ."
+check "Pi-hole admin on 8443"        "curl -fsSk -m 10 -o /dev/null https://127.0.0.1:8443/admin/"
+check "SSH root login disabled"      "sshd -T | grep -q '^permitrootlogin no'"
+check "aouateos-check has no FAIL"   "aouateos-check; test \$? -lt 2"
+if [ "$PROFILE" = desktop ]; then
+    check "graphical target"         "systemctl get-default | grep -q graphical"
+    check "LightDM running"          "systemctl is-active lightdm"
+    check "Steam installed"          "dpkg -s steam-installer >/dev/null"
+    check "gamer auto-login"         "grep -q gamer /etc/lightdm/lightdm.conf.d/50-aouateos-autologin.conf"
+    check "Steam firewall preset"    "test -e /etc/aouateos/firewall.d/steam.nft"
+fi
+sudo_vm aouateos-info > "$OUT/aouateos-info.txt" 2>&1 || true
+
+if [ "$fails" -eq 0 ]; then log "ALL E2E CHECKS PASSED ($PROFILE)"; else die "$fails check(s) failed ($PROFILE); see $OUT/checks.log"; fi

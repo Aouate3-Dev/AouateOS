@@ -28,6 +28,8 @@ for dir in "$ROOT"/packaging/*/; do
     for exe in "$stage"/usr/sbin/* "$stage"/usr/bin/* \
                "$stage"/usr/lib/"$DISTRO_ID"/firstboot.d/* \
                "$stage"/usr/lib/"$DISTRO_ID"/*.sh \
+               "$stage"/usr/lib/"$DISTRO_ID"/*-notify \
+               "$stage"/etc/smartmontools/run.d/* \
                "$stage"/DEBIAN/{preinst,postinst,prerm,postrm}; do
         [ -f "$exe" ] && chmod 0755 "$exe"
     done

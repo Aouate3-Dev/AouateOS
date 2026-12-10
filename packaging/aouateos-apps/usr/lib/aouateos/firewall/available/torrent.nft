@@ -1,0 +1,4 @@
+# qBittorrent peer port. Not LAN-scoped: peers come from the internet.
+# Forward 6881 TCP+UDP on your router for best speeds.
+add rule inet aouateos presets tcp dport 6881 accept comment "preset:torrent"
+add rule inet aouateos presets udp dport 6881 accept comment "preset:torrent"

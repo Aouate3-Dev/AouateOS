@@ -1,0 +1,91 @@
+#!/bin/bash
+# aouateos-app — install and manage catalog apps (Podman Quadlet services).
+#
+#   aouateos-app list                  available apps and their state
+#   sudo aouateos-app install <app>    install, start and open its LAN ports
+#   sudo aouateos-app remove <app>     stop and remove (data in /srv/apps kept)
+#   sudo aouateos-app update           pull newer images for all apps
+#
+# Apps: homeassistant jellyfin arr (sonarr+radarr+prowlarr+qbittorrent)
+set -euo pipefail
+# shellcheck source=/dev/null
+. /usr/lib/aouateos/lib.sh
+
+CAT=/usr/share/aouateos/quadlet
+UNITS=/etc/containers/systemd
+APPUSER=aouateos-apps
+
+members() {
+    case "$1" in
+        arr) echo "sonarr radarr prowlarr qbittorrent" ;;
+        homeassistant|jellyfin) echo "$1" ;;
+        *) echo "unknown app: $1 (see: aouateos-app list)" >&2; exit 1 ;;
+    esac
+}
+presets() {
+    case "$1" in
+        arr) echo "arr torrent" ;;
+        *) echo "$1" ;;
+    esac
+}
+need_root() { [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }; }
+
+ensure_user() {
+    # Unprivileged identity the apps run as; in "media" so they share the library.
+    id "$APPUSER" >/dev/null 2>&1 || \
+        useradd --system --no-create-home --shell /usr/sbin/nologin -G media "$APPUSER"
+}
+
+install_app() {
+    need_root
+    local app=$1 m tz puid pgid
+    ensure_user
+    tz=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
+    puid=$(id -u "$APPUSER"); pgid=$(getent group media | cut -d: -f3)
+    install -d -m 2775 -o root -g media /srv/downloads
+    for m in $(members "$app"); do
+        install -d -o "$puid" -g "$pgid" "/srv/apps/$m"
+        for sub in config cache; do
+            grep -q "/srv/apps/$m/$sub" "$CAT/$m.container" && \
+                install -d -o "$puid" -g "$pgid" "/srv/apps/$m/$sub"
+        done
+        sed -e "s|@TZ@|$tz|g" -e "s|@PUID@|$puid|g" -e "s|@PGID@|$pgid|g" \
+            "$CAT/$m.container" > "$UNITS/$m.container"
+        image=$(sed -n 's/^Image=//p' "$UNITS/$m.container")
+        log "pulling $image"
+        retry 3 podman pull -q "$image" >/dev/null
+    done
+    systemctl daemon-reload
+    for m in $(members "$app"); do systemctl restart "$m.service"; done
+    for p in $(presets "$app"); do aouateos-firewall enable "$p"; done
+    # Weekly image updates for catalog apps (AutoUpdate=registry).
+    systemctl enable --now podman-auto-update.timer >/dev/null 2>&1 || true
+    log "$app installed"
+}
+
+remove_app() {
+    need_root
+    local app=$1 m
+    for m in $(members "$app"); do
+        systemctl stop "$m.service" 2>/dev/null || true
+        rm -f "$UNITS/$m.container"
+    done
+    systemctl daemon-reload
+    for p in $(presets "$app"); do aouateos-firewall disable "$p" || true; done
+    log "$app removed (data kept in /srv/apps)"
+}
+
+case "${1:-list}" in
+    list)
+        for app in homeassistant jellyfin arr; do
+            state=off
+            for m in $(members "$app"); do
+                [ -e "$UNITS/$m.container" ] && state="$(systemctl is-active "$m.service" 2>/dev/null || true)"
+            done
+            printf '%-14s %s\n' "$app" "$state"
+        done ;;
+    install) [ $# -eq 2 ] || exit 2; install_app "$2" ;;
+    remove)  [ $# -eq 2 ] || exit 2; remove_app "$2" ;;
+    update)  need_root; podman auto-update ;;
+    *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

@@ -1,0 +1,45 @@
+#!/bin/bash
+# aouateos-notify — send an alert to your phone (ntfy) and the journal.
+#
+#   aouateos-notify [-p low|default|high|urgent] "Title" "Message"
+#   sudo aouateos-notify --setup [ntfy-url]   create /etc/aouateos/notify.conf
+#   aouateos-notify --test
+#
+# Config: /etc/aouateos/notify.conf  NTFY_URL=https://ntfy.sh/<private-topic>
+# (any self-hosted ntfy server works too). Without a config, alerts only go
+# to the journal (journalctl -t aouateos-notify).
+set -uo pipefail
+CONF=/etc/aouateos/notify.conf
+
+if [ "${1:-}" = --setup ]; then
+    [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+    url=${2:-}
+    if [ -z "$url" ]; then
+        topic="aouateos-$(head -c 32 /dev/urandom | base64 | tr -dc 'a-z0-9' | head -c 20)"
+        url="https://ntfy.sh/$topic"
+    fi
+    ( umask 077; printf '# AouateOS alerts. Subscribe to this URL in the ntfy app.\nNTFY_URL=%s\n' "$url" > "$CONF" )
+    echo "Alerts will go to: $url"
+    echo "Install the ntfy app on your phone and subscribe to that topic."
+    exit 0
+fi
+
+prio=default
+if [ "${1:-}" = -p ]; then prio=$2; shift 2; fi
+if [ "${1:-}" = --test ]; then set -- "Test alert" "AouateOS alerts work on $(hostname)"; fi
+title=${1:-AouateOS}
+msg=${2:-}
+
+logger -t aouateos-notify -p "user.$( [ "$prio" = high ] || [ "$prio" = urgent ] && echo warning || echo notice)" "$title: $msg"
+
+NTFY_URL=""
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+[ -n "$NTFY_URL" ] || exit 0
+
+curl -fsS -m 15 --retry 2 \
+    -H "Title: [$(hostname)] $title" \
+    -H "Priority: $prio" \
+    -H "Tags: $( [ "$prio" = high ] || [ "$prio" = urgent ] && echo warning || echo computer)" \
+    -d "$msg" "$NTFY_URL" >/dev/null || logger -t aouateos-notify "ntfy delivery failed"
+exit 0

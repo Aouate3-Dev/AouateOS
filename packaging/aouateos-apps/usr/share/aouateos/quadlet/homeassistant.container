@@ -1,0 +1,22 @@
+# AouateOS app: Home Assistant (http://<server>:8123)
+[Unit]
+Description=Home Assistant
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=homeassistant
+Image=ghcr.io/home-assistant/home-assistant:stable
+# Host networking for device discovery (mDNS, UPnP, HomeKit).
+Network=host
+Environment=TZ=@TZ@
+Volume=/srv/apps/homeassistant/config:/config
+Volume=/run/dbus:/run/dbus:ro
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

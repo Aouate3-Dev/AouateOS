@@ -1,0 +1,2 @@
+# Home Assistant web UI (LAN).
+add rule inet aouateos lan_services tcp dport 8123 accept comment "preset:homeassistant"

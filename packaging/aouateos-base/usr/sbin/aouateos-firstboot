@@ -23,11 +23,21 @@ for step in "$STEPS"/*.sh; do
     else
         echo "!! $(date -Is) $name FAILED (will retry next boot)"
         failed=1
+        /usr/sbin/aouateos-notify -p high "First-boot step failed" \
+            "$name failed on $(hostname); see /var/log/aouateos-firstboot.log" || true
     fi
 done
 
 if [ "$failed" -eq 0 ]; then
     touch "$STATE/complete"
     echo "== $(date -Is) first boot complete"
+    /usr/sbin/aouateos-notify "AouateOS is ready" "$(hostname) finished first-boot setup" || true
+fi
+
+# Drivers or a desktop were installed: reboot once to load them.
+if [ -e "$STATE/reboot-needed" ]; then
+    rm -f "$STATE/reboot-needed"
+    echo "== $(date -Is) rebooting to finish setup"
+    systemctl --no-block reboot
 fi
 exit 0

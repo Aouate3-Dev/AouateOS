@@ -36,3 +36,33 @@ jobs:
           name: iso
           path: build/*.iso
           retention-days: 14
+
+  e2e:
+    # Installs the ISO in QEMU with no human input, boots it, waits for first
+    # boot (Plex, Pi-hole, desktop/Steam), then checks every service.
+    needs: iso
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [headless, desktop]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: iso
+          path: build
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso sshpass
+      - name: Install, boot and test (${{ matrix.profile }})
+        run: tests/qemu-e2e.sh ${{ matrix.profile }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs-${{ matrix.profile }}
+          path: build/e2e-${{ matrix.profile }}/*.log
