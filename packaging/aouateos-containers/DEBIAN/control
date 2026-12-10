@@ -1,0 +1,12 @@
+Package: aouateos-containers
+Version: @VERSION@
+Architecture: all
+Maintainer: Chris Aouate <chris.aouate@outlook.com>
+Section: admin
+Priority: optional
+Depends: aouateos-base (= @VERSION@), podman, podman-docker, podman-compose,
+ netavark, aardvark-dns, crun, fuse-overlayfs, uidmap
+Description: AouateOS container runtime
+ Podman with a Docker-compatible socket and CLI, so docker and
+ docker compose tooling works, and Quadlet so containers run as systemd
+ services that start at boot.

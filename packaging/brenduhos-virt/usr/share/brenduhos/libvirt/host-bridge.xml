@@ -1,6 +1,0 @@
-<!-- BrenduhOS: VMs attached to this network get LAN addresses via br0. -->
-<network>
-  <name>host-bridge</name>
-  <forward mode="bridge"/>
-  <bridge name="br0"/>
-</network>

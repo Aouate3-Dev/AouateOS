@@ -1,0 +1,3 @@
+# Pi-hole as the LAN DHCP server (off by default). DHCP discovers come
+# from 0.0.0.0, so this cannot be scoped to @lan_v4.
+add rule inet aouateos presets udp dport 67 accept comment "preset:pihole-dhcp"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Generate unique SSH host keys for this machine
+# The ISO image ships without host keys so no two installs share them.
+Before=ssh.service
+ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
+ConditionKernelCommandLine=!boot=live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -A
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs inside the image chroot at the end of package installation.
+set -e
+
+# Headless server.
+systemctl set-default multi-user.target
+
+# Make sure our units are enabled in the image (copied to the installed
+# system by the live installer).
+systemctl enable aouateos-firewall.service aouateos-firstboot.service
+
+# Every install must get its own identity: no shared SSH host keys or
+# machine-id baked into the image (aouateos-hostkeys.service and systemd
+# regenerate them on first boot).
+rm -f /etc/ssh/ssh_host_*
+: > /etc/machine-id
+rm -f /var/lib/dbus/machine-id
+systemctl enable aouateos-hostkeys.service fail2ban.service
+
+# Keep the image small.
+apt-get clean
+rm -rf /var/lib/apt/lists/*

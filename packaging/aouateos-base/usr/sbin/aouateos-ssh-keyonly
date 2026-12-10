@@ -1,0 +1,38 @@
+#!/bin/bash
+# aouateos-ssh-keyonly — turn off SSH password logins, safely.
+#
+#   sudo aouateos-ssh-keyonly          disable passwords (refuses if you
+#                                      have no authorized key yet)
+#   sudo aouateos-ssh-keyonly --undo   allow passwords again
+set -euo pipefail
+
+CONF=/etc/ssh/sshd_config.d/20-aouateos-keyonly.conf
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+
+reload() {
+    sshd -t || { echo "sshd config invalid; reverting" >&2; rm -f "$CONF"; exit 1; }
+    systemctl reload ssh.service
+}
+
+if [ "${1:-}" = "--undo" ]; then
+    rm -f "$CONF"
+    reload
+    echo "SSH password logins allowed again."
+    exit 0
+fi
+
+user=${SUDO_USER:-}
+[ -n "$user" ] && [ "$user" != root ] || { echo "run as your admin user via sudo" >&2; exit 1; }
+home=$(getent passwd "$user" | cut -d: -f6)
+keys="$home/.ssh/authorized_keys"
+if ! grep -qE '^(ssh-|ecdsa-|sk-)' "$keys" 2>/dev/null; then
+    echo "No SSH key found in $keys." >&2
+    echo "From your PC run:  ssh-copy-id $user@$(hostname)" >&2
+    echo "Then log in with the key once and re-run this command." >&2
+    exit 1
+fi
+
+printf '# AouateOS: key-only SSH (undo: sudo aouateos-ssh-keyonly --undo)\nPasswordAuthentication no\n' > "$CONF"
+reload
+echo "SSH password logins disabled. Keep this session open and test a new"
+echo "login with your key before you log out."

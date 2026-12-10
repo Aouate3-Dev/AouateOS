@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the BrenduhOS installer ISO.
+# Build the AouateOS installer ISO.
 #
 # On a Debian 13 host (as root) it runs live-build directly. Anywhere else
 # it re-runs itself inside a privileged debian:trixie container using

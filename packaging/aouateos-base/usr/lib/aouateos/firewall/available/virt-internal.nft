@@ -1,0 +1,6 @@
+# DNS/DHCP that libvirt's NAT network and podman bridges serve to their
+# own guests on the host. Scoped by interface, not by source address.
+add rule inet aouateos presets iifname "virbr*" udp dport { 53, 67 } accept comment "preset:virt-internal"
+add rule inet aouateos presets iifname "virbr*" tcp dport 53 accept comment "preset:virt-internal"
+add rule inet aouateos presets iifname "podman*" udp dport 53 accept comment "preset:virt-internal"
+add rule inet aouateos presets iifname "podman*" tcp dport 53 accept comment "preset:virt-internal"

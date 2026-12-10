@@ -1,0 +1,2 @@
+# NFSv4 only (single port).
+add rule inet aouateos lan_services tcp dport 2049 accept comment "preset:nfs"

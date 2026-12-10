@@ -1,0 +1,18 @@
+[Unit]
+Description=AouateOS firewall (nftables presets)
+Documentation=man:nft(8)
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+After=local-fs.target nftables.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/aouateos-firewall apply
+ExecReload=/usr/sbin/aouateos-firewall apply
+ExecStop=/usr/sbin/nft delete table inet aouateos
+
+[Install]
+WantedBy=sysinit.target

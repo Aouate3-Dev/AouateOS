@@ -1,0 +1,17 @@
+# The whole AouateOS stack (local .debs are copied into
+# config/packages.chroot/ by scripts/build-iso.sh).
+aouateos
+
+# Live/installer plumbing.
+live-boot
+live-config
+live-config-systemd
+
+# Hardware support for bare metal.
+firmware-linux-free
+firmware-misc-nonfree
+firmware-realtek
+firmware-intel-graphics
+firmware-amd-graphics
+intel-microcode
+amd64-microcode

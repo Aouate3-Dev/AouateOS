@@ -48,10 +48,10 @@ fi
 echo "== firewall"
 if have nft; then
     tmp=$(mktemp -d)
-    base=packaging/brenduhos-base/usr/lib/brenduhos/firewall
-    cat packaging/*/usr/lib/brenduhos/firewall/available/*.nft > "$tmp/all-presets.nft"
-    sed "s|/etc/brenduhos/firewall.d/\*.nft|$tmp/all-presets.nft|" "$base/main.nft" > "$tmp/main.nft"
-    sed "s|/etc/brenduhos/firewall.d/\*.nft|$tmp/none/*.nft|" "$base/main.nft" > "$tmp/empty.nft"
+    base=packaging/aouateos-base/usr/lib/aouateos/firewall
+    cat packaging/*/usr/lib/aouateos/firewall/available/*.nft > "$tmp/all-presets.nft"
+    sed "s|/etc/aouateos/firewall.d/\*.nft|$tmp/all-presets.nft|" "$base/main.nft" > "$tmp/main.nft"
+    sed "s|/etc/aouateos/firewall.d/\*.nft|$tmp/none/*.nft|" "$base/main.nft" > "$tmp/empty.nft"
     if err=$(nft -c -f "$tmp/main.nft" 2>&1); then
         pass "ruleset with every preset enabled"
         nft -c -f "$tmp/empty.nft" >/dev/null 2>&1 && pass "ruleset with no presets" || bad "ruleset with no presets"
@@ -68,10 +68,10 @@ fi
 echo "== samba"
 if have testparm; then
     tmp=$(mktemp -d)
-    sed "s|/etc/samba/brenduhos-shares.conf|$tmp/shares.conf|" \
-        packaging/brenduhos-nas/usr/share/brenduhos/samba/smb.conf > "$tmp/smb.conf"
+    sed "s|/etc/samba/aouateos-shares.conf|$tmp/shares.conf|" \
+        packaging/aouateos-nas/usr/share/aouateos/samba/smb.conf > "$tmp/smb.conf"
     # The [media] share exactly as first boot writes it.
-    sed -n "/<<'SHARE'/,/^SHARE/p" packaging/brenduhos-nas/usr/lib/brenduhos/firstboot.d/20-media-share.sh \
+    sed -n "/<<'SHARE'/,/^SHARE/p" packaging/aouateos-nas/usr/lib/aouateos/firstboot.d/20-media-share.sh \
         | sed '1d;$d' > "$tmp/shares.conf"
     if out=$(testparm -s "$tmp/smb.conf" 2>&1 >/dev/null) && ! echo "$out" | grep -qiE 'unknown parameter|error'; then
         pass "testparm"

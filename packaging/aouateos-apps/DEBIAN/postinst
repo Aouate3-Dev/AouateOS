@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+# Plex and Pi-hole are fetched on first boot (see
+# /usr/lib/aouateos/firstboot.d/40-plex.sh and 50-pihole.sh): Plex's
+# license does not allow redistributing its package inside the ISO.
+exit 0

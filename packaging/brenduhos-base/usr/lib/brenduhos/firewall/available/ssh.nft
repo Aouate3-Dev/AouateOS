@@ -1,2 +1,0 @@
-# SSH from the LAN.
-add rule inet brenduhos lan_services tcp dport 22 accept comment "preset:ssh"

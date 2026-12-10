@@ -1,2 +1,0 @@
-# Web panel (HTTPS; port 80 only redirects to 443).
-add rule inet brenduhos lan_services tcp dport { 80, 443 } accept comment "preset:panel"

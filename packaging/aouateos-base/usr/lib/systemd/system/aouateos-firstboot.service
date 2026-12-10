@@ -1,0 +1,16 @@
+[Unit]
+Description=AouateOS first-boot setup
+After=local-fs.target aouateos-firewall.service systemd-udev-settle.service
+Wants=aouateos-firewall.service
+# Never run inside the live session, and stop running once complete.
+ConditionKernelCommandLine=!boot=live
+ConditionPathExists=!/var/lib/aouateos/firstboot/complete
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aouateos-firstboot
+TimeoutStartSec=45min
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

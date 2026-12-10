@@ -1,8 +1,0 @@
-#!/bin/sh
-set -e
-if [ "$1" = "purge" ]; then
-    rm -f /etc/brenduhos/firewall.d/plex.nft /etc/brenduhos/firewall.d/pihole.nft \
-          /etc/brenduhos/firewall.d/pihole-dhcp.nft
-    rm -f /etc/containers/systemd/pihole.container /etc/brenduhos/pihole.env
-fi
-exit 0

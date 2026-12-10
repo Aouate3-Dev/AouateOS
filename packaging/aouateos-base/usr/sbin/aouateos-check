@@ -1,0 +1,73 @@
+#!/bin/bash
+# aouateos-check — security and health audit. Run with sudo for full results.
+# Exit code: 0 all good, 1 warnings, 2 failures.
+# shellcheck source=../lib/aouateos/lib.sh
+. /usr/lib/aouateos/lib.sh
+
+rc=0
+ok()   { printf '  \e[32mOK\e[0m    %s\n' "$*"; }
+warn() { printf '  \e[33mWARN\e[0m  %s\n' "$*"; [ "$rc" -lt 1 ] && rc=1; }
+bad()  { printf '  \e[31mFAIL\e[0m  %s\n' "$*"; rc=2; }
+root() { [ "$(id -u)" -eq 0 ]; }
+
+echo "Security"
+if nft list table inet aouateos >/dev/null 2>&1; then ok "firewall loaded (default deny)"
+elif ! root; then warn "firewall: run with sudo to check"
+else bad "firewall table not loaded: sudo systemctl restart aouateos-firewall"; fi
+
+if systemctl is-active -q fail2ban; then
+    n=$(fail2ban-client status sshd 2>/dev/null | awk -F: '/Currently banned/ {gsub(/ /,"",$2); print $2}')
+    ok "fail2ban active (${n:-?} hosts banned for SSH)"
+else bad "fail2ban not running"; fi
+
+if root; then
+    sshcfg=$(sshd -T 2>/dev/null)
+    echo "$sshcfg" | grep -q '^permitrootlogin no' && ok "SSH root login disabled" || bad "SSH root login allowed"
+    if echo "$sshcfg" | grep -q '^passwordauthentication yes'; then
+        warn "SSH accepts passwords; add a key, then: sudo aouateos-ssh-keyonly"
+    else ok "SSH is key-only"; fi
+fi
+
+if command -v aa-enabled >/dev/null && aa-enabled -q 2>/dev/null; then ok "AppArmor enabled"
+else warn "AppArmor not enabled"; fi
+
+if [ "$(apt-config dump APT::Periodic::Unattended-Upgrade | grep -o '"1"')" = '"1"' ]; then
+    ok "automatic security updates on"
+else bad "automatic security updates off"; fi
+
+sec=$(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -ci '^Inst .*security' || true)
+[ "${sec:-0}" -eq 0 ] && ok "no pending security updates" || warn "$sec security updates pending: sudo apt upgrade"
+
+[ -f /run/reboot-required ] && warn "reboot required to finish updates" || ok "no reboot pending"
+
+if [ -e /etc/aouateos/pihole.env ]; then
+    p=$(stat -c %a /etc/aouateos/pihole.env)
+    [ "$p" = 600 ] && ok "Pi-hole secrets file is root-only" || bad "Pi-hole secrets file is mode $p (want 600)"
+fi
+
+if root; then
+    echo
+    echo "Listening on the network (firewall still limits these to the LAN)"
+    ss -lntuH 2>/dev/null | awk '$5 !~ /^(127\.|\[::1\]|::1)/ {print $1, $5}' \
+        | sort -u | sed 's/^/        /'
+fi
+
+echo
+echo "Health"
+[ -e /var/lib/aouateos/firstboot/complete ] && ok "first boot complete" \
+    || warn "first boot incomplete: see /var/log/aouateos-firstboot.log"
+[ -e /var/lib/aouateos/network-fallback ] && warn "br0 bridge setup failed; VMs can't use host-bridge"
+
+if root && command -v smartctl >/dev/null; then
+    for d in $(lsblk -dno NAME,TYPE | awk '$2 == "disk" {print $1}'); do
+        h=$(smartctl -H "/dev/$d" 2>/dev/null | grep -iE 'overall-health|SMART Health Status' | awk -F: '{gsub(/^ +/,"",$2); print $2}')
+        case "$h" in
+            PASSED|OK) ok "disk $d SMART $h" ;;
+            "") ;;   # virtual disk / no SMART
+            *) bad "disk $d SMART: $h" ;;
+        esac
+    done
+fi
+if [ -r /proc/mdstat ] && grep -q '\[.*_.*\]' /proc/mdstat; then bad "a RAID array is degraded (cat /proc/mdstat)"; fi
+
+exit "$rc"

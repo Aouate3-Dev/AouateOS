@@ -1,0 +1,12 @@
+Package: aouateos
+Version: @VERSION@
+Architecture: all
+Maintainer: Chris Aouate <chris.aouate@outlook.com>
+Section: metapackages
+Priority: optional
+Depends: aouateos-base (= @VERSION@), aouateos-nas (= @VERSION@),
+ aouateos-virt (= @VERSION@), aouateos-containers (= @VERSION@),
+ aouateos-apps (= @VERSION@)
+Description: AouateOS server (everything)
+ Metapackage that installs the full AouateOS stack: NAS, virtual
+ machines, containers, Plex and Pi-hole.

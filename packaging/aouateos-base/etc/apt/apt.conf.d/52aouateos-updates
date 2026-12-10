@@ -1,0 +1,7 @@
+// AouateOS: install Debian security updates automatically, never reboot
+// on its own (the panel shows when a reboot is pending).
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";

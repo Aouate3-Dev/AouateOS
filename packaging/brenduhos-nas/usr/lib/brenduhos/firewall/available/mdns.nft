@@ -1,2 +1,0 @@
-# mDNS / Bonjour (avahi) so Macs and Plex clients discover the server.
-add rule inet brenduhos lan_services udp dport 5353 accept comment "preset:mdns"

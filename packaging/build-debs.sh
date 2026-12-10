@@ -38,7 +38,7 @@ for dir in "$ROOT"/packaging/*/; do
         [ -s "$stage/DEBIAN/conffiles" ] || rm -f "$stage/DEBIAN/conffiles"
     fi
 
-    # Stamp the version for brenduhos-info.
+    # Stamp the version for aouateos-info.
     if [ "$name" = "$DISTRO_ID-base" ]; then
         printf '%s %s\n' "$DISTRO_NAME" "$DISTRO_VERSION" > "$stage/usr/share/$DISTRO_ID/version"
     fi

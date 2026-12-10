@@ -1,0 +1,13 @@
+Package: aouateos-apps
+Version: @VERSION@
+Architecture: all
+Maintainer: Chris Aouate <chris.aouate@outlook.com>
+Section: admin
+Priority: optional
+Depends: aouateos-base (= @VERSION@), aouateos-nas (= @VERSION@),
+ aouateos-containers (= @VERSION@), curl, gnupg, ca-certificates
+Description: AouateOS bundled apps: Plex Media Server and Pi-hole
+ Sets up Plex Media Server from Plex's official apt repository (native,
+ with GPU access for hardware transcoding) and Pi-hole as a Podman
+ container, plus their LAN-only firewall presets. Both are installed on
+ first boot, which needs an internet connection.

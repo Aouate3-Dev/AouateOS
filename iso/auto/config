@@ -1,5 +1,5 @@
 #!/bin/sh
-# live-build configuration for the BrenduhOS installer ISO.
+# live-build configuration for the AouateOS installer ISO.
 # Run via scripts/build-iso.sh, which sets DISTRO_* from distro.conf.
 set -e
 
@@ -18,11 +18,11 @@ lb config noauto \
     --debian-installer-gui false \
     --binary-images iso-hybrid \
     --bootloaders "grub-efi,syslinux" \
-    --iso-application "${DISTRO_NAME:-BrenduhOS}" \
-    --iso-publisher "BrenduhNet" \
-    --iso-volume "${DISTRO_NAME:-BrenduhOS} ${DISTRO_VERSION:-dev}" \
-    --image-name "${DISTRO_ID:-brenduhos}-${DISTRO_VERSION:-dev}" \
-    --bootappend-live "boot=live components quiet hostname=${DISTRO_ID:-brenduhos}" \
+    --iso-application "${DISTRO_NAME:-AouateOS}" \
+    --iso-publisher "Chris Aouate" \
+    --iso-volume "${DISTRO_NAME:-AouateOS} ${DISTRO_VERSION:-dev}" \
+    --image-name "${DISTRO_ID:-aouateos}-${DISTRO_VERSION:-dev}" \
+    --bootappend-live "boot=live components quiet hostname=${DISTRO_ID:-aouateos}" \
     --memtest none \
     --cache-packages true \
     "${@}"

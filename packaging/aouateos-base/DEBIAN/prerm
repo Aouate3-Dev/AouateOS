@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ]; then
+    systemctl disable aouateos-firstboot.service >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+        systemctl stop aouateos-firewall.service || true
+    fi
+    systemctl disable aouateos-firewall.service >/dev/null 2>&1 || true
+fi
+
+exit 0

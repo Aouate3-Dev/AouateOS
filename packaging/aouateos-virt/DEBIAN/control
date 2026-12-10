@@ -1,0 +1,13 @@
+Package: aouateos-virt
+Version: @VERSION@
+Architecture: all
+Maintainer: Chris Aouate <chris.aouate@outlook.com>
+Section: admin
+Priority: optional
+Depends: aouateos-base (= @VERSION@), qemu-system-x86, qemu-utils,
+ libvirt-daemon-system, libvirt-clients, ovmf, swtpm, swtpm-tools,
+ dnsmasq-base, novnc, python3-websockify
+Description: AouateOS virtualization stack
+ KVM/QEMU virtual machines managed by libvirt, UEFI (OVMF) and TPM 2.0
+ (swtpm) for Windows 11 guests, noVNC for browser consoles, and a
+ "host-bridge" libvirt network that puts VMs directly on the LAN via br0.

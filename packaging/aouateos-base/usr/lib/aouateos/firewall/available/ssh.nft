@@ -1,0 +1,2 @@
+# SSH from the LAN, rate-limited (fail2ban bans repeat offenders).
+add rule inet aouateos lan_services tcp dport 22 ct state new limit rate 20/minute burst 10 packets accept comment "preset:ssh"

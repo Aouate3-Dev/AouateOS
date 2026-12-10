@@ -1,3 +1,0 @@
-# Samba (SMB2/3 only) plus WS-Discovery so Windows sees the server.
-add rule inet brenduhos lan_services tcp dport { 445, 5357 } accept comment "preset:smb"
-add rule inet brenduhos lan_services udp dport 3702 accept comment "preset:smb"

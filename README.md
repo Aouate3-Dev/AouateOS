@@ -1,12 +1,10 @@
-# BrenduhOS
+# AouateOS
 
 A Debian 13 (trixie) server distro: NAS (Samba/NFS), KVM virtual machines,
 Podman containers, Plex Media Server and Pi-hole, all set up out of the box
 behind a default-deny firewall. A custom Go web panel comes in Phase 2.
 
-"BrenduhOS" is a working name. To rename it, change `distro.conf`, then run
-`grep -rl brenduhos . | xargs sed -i 's/brenduhos/newname/g'` and rename the
-`packaging/brenduhos*` directories.
+Names live in `distro.conf`. Package and file names use the id `aouateos`.
 
 ## Status
 
@@ -20,7 +18,7 @@ behind a default-deny firewall. A custom Go web panel comes in Phase 2.
 
 ```sh
 make test     # static checks (shellcheck, nft -c, testparm, preseed, units)
-make iso      # builds build/brenduhos-0.1.0-amd64.hybrid.iso (uses podman/docker
+make iso      # builds build/aouateos-0.1.0-amd64.hybrid.iso (uses podman/docker
               # with a debian:trixie container unless you're on Debian 13 as root)
 make vm       # boots the ISO in QEMU with an OS disk + 2 data disks
 make vm-installed   # boot the installed VM again without the ISO
@@ -34,9 +32,9 @@ which disk to install to. Pick the OS disk and leave data disks alone.
 
 ## What happens on first boot
 
-`brenduhos-firstboot.service` runs these steps once. A failed step is retried
+`aouateos-firstboot.service` runs these steps once. A failed step is retried
 on the next boot. It needs internet, because Plex and Pi-hole are downloaded
-then. The log is at `/var/log/brenduhos-firstboot.log`.
+then. The log is at `/var/log/aouateos-firstboot.log`.
 
 1. **10-network:** converts the installer's network setup to
    systemd-networkd with a `br0` bridge. Static IPs are kept, and the NIC's MAC
@@ -53,29 +51,48 @@ then. The log is at `/var/log/brenduhos-firstboot.log`.
    it as a Quadlet systemd service with host networking. Its web UI is moved to
    8080/8443 and DNS is bound to `br0` only.
 
-Then log in and run `brenduhos-info` (or `sudo brenduhos-info` to also
+Then log in and run `aouateos-info` (or `sudo aouateos-info` to also
 see the Pi-hole password). To use the SMB share, set your Samba password
 once with `sudo smbpasswd -a $USER`.
 
 To claim Plex, open `http://<server-ip>:32400/web` from a device on the
 same LAN.
 
+## Security
+
+Security is on by default, not left as an option:
+
+| Area | What AouateOS does |
+| --- | --- |
+| Network | Default-deny nftables; every service is LAN-only; dropped packets are sampled to the kernel log (`journalctl -k \| grep aouateos-drop`) |
+| SSH | No root login, only `admins`/`sudo` groups, 3 tries, rate-limited; `sudo aouateos-ssh-keyonly` switches to key-only after checking you have a key, so you can't lock yourself out |
+| Brute force | fail2ban bans IPs that keep failing SSH logins (1 h, longer for repeat offenders, up to 1 week) |
+| Identity | The ISO has no SSH host keys or machine-id; each install generates its own |
+| Kernel | Hardened sysctls (no unprivileged eBPF, restricted ptrace/dmesg/kernel pointers, no ICMP redirects or source routing); unused risky protocols (DCCP, SCTP, RDS, TIPC) blocked |
+| Confinement | AppArmor on (Debian profiles for Samba, libvirt and others) |
+| Samba | SMB2+ only, no NetBIOS, no anonymous or guest access, NTLMv2 only, encryption when the client supports it |
+| Updates | Debian security updates install automatically every day |
+| Secrets | Pi-hole admin password generated per install and stored root-only (mode 600) |
+| Audit | `sudo aouateos-check`: firewall, fail2ban, SSH, AppArmor, pending updates, reboot needed, listening ports, SMART, RAID |
+
+Run `sudo aouateos-check` after first boot and whenever something feels off.
+
 ## Firewall
 
 nftables blocks all inbound traffic by default. The rules live in their own
-`inet brenduhos` table, so they don't interfere with libvirt's or Podman's
+`inet aouateos` table, so they don't interfere with libvirt's or Podman's
 tables. Each feature is a preset that opens its ports to private (LAN)
 addresses only.
 
 ```sh
-brenduhos-firewall list
-sudo brenduhos-firewall enable nfs
-sudo brenduhos-firewall disable ssh
+aouateos-firewall list
+sudo aouateos-firewall enable nfs
+sudo aouateos-firewall disable ssh
 ```
 
 | Preset | Ports | Default |
 | --- | --- | --- |
-| ssh | TCP 22 | on |
+| ssh | TCP 22 (rate-limited) | on |
 | virt-internal | DNS/DHCP on virbr*/podman* bridges | on |
 | smb | TCP 445, 5357; UDP 3702 | on |
 | mdns | UDP 5353 | on |
@@ -92,12 +109,12 @@ For Plex remote access, forward TCP 32400 on your router.
 ```
 distro.conf                 name/version/suite — single source of truth
 packaging/build-debs.sh     packaging/<pkg>/ trees -> build/debs/*.deb
-packaging/brenduhos-base    firewall, br0 networking, first-boot runner, updates, branding
-packaging/brenduhos-nas     Samba, NFSv4, RAID/fs tools, avahi, wsdd, media share
-packaging/brenduhos-virt    KVM/QEMU, libvirt, OVMF, swtpm, noVNC, host-bridge network
-packaging/brenduhos-containers  Podman + Docker-compatible socket, Quadlet
-packaging/brenduhos-apps    Plex + Pi-hole first-boot installs and firewall presets
-packaging/brenduhos         metapackage: everything
+packaging/aouateos-base    firewall, br0 networking, first-boot runner, updates, branding
+packaging/aouateos-nas     Samba, NFSv4, RAID/fs tools, avahi, wsdd, media share
+packaging/aouateos-virt    KVM/QEMU, libvirt, OVMF, swtpm, noVNC, host-bridge network
+packaging/aouateos-containers  Podman + Docker-compatible socket, Quadlet
+packaging/aouateos-apps    Plex + Pi-hole first-boot installs and firewall presets
+packaging/aouateos         metapackage: everything
 iso/                        live-build config, installer preseed, image hook
 scripts/build-iso.sh        ISO build (native or in a debian:trixie container)
 scripts/run-vm.sh           QEMU test VM

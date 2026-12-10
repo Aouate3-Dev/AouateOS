@@ -1,0 +1,13 @@
+Package: aouateos-nas
+Version: @VERSION@
+Architecture: all
+Maintainer: Chris Aouate <chris.aouate@outlook.com>
+Section: admin
+Priority: optional
+Depends: aouateos-base (= @VERSION@), samba, samba-vfs-modules, nfs-kernel-server,
+ mdadm, lvm2, xfsprogs, btrfs-progs, avahi-daemon, wsdd, smartmontools, hdparm,
+ parted
+Description: AouateOS NAS stack
+ Samba (standalone, macOS-friendly defaults) and NFSv4 file sharing,
+ software RAID and filesystem tools, Bonjour and WS-Discovery so the
+ server shows up on Macs and Windows PCs, and a starter "media" share.
