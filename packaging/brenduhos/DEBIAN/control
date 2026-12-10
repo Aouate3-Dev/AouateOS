@@ -1,0 +1,12 @@
+Package: brenduhos
+Version: @VERSION@
+Architecture: all
+Maintainer: BrenduhNet <chris.aouate@outlook.com>
+Section: metapackages
+Priority: optional
+Depends: brenduhos-base (= @VERSION@), brenduhos-nas (= @VERSION@),
+ brenduhos-virt (= @VERSION@), brenduhos-containers (= @VERSION@),
+ brenduhos-apps (= @VERSION@)
+Description: BrenduhOS server (everything)
+ Metapackage that installs the full BrenduhOS stack: NAS, virtual
+ machines, containers, Plex and Pi-hole.

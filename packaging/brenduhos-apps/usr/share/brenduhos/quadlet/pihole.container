@@ -1,0 +1,28 @@
+# BrenduhOS: Pi-hole DNS sinkhole. Installed to /etc/containers/systemd/
+# by first boot; Quadlet turns it into pihole.service.
+[Unit]
+Description=Pi-hole DNS sinkhole
+Wants=network-online.target
+After=network-online.target brenduhos-firewall.service
+
+[Container]
+ContainerName=pihole
+Image=docker.io/pihole/pihole:latest
+# Host networking so Pi-hole sees real client IPs.
+Network=host
+EnvironmentFile=/etc/brenduhos/pihole.env
+# Web UI off 80/443 (the panel owns those).
+Environment=FTLCONF_webserver_port=8080,8443s
+# Bind DNS only to the LAN interface (FTLCONF_dns_interface in the env
+# file), leaving libvirt's dnsmasq free to serve virbr0.
+Environment=FTLCONF_dns_listeningMode=BIND
+Environment="FTLCONF_dns_upstreams=1.1.1.1;9.9.9.9"
+Volume=/srv/apps/pihole/etc-pihole:/etc/pihole
+AddCapability=SYS_NICE
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

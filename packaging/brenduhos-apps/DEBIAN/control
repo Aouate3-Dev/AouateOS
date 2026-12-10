@@ -1,0 +1,13 @@
+Package: brenduhos-apps
+Version: @VERSION@
+Architecture: all
+Maintainer: BrenduhNet <chris.aouate@outlook.com>
+Section: admin
+Priority: optional
+Depends: brenduhos-base (= @VERSION@), brenduhos-nas (= @VERSION@),
+ brenduhos-containers (= @VERSION@), curl, gnupg, ca-certificates
+Description: BrenduhOS bundled apps: Plex Media Server and Pi-hole
+ Sets up Plex Media Server from Plex's official apt repository (native,
+ with GPU access for hardware transcoding) and Pi-hole as a Podman
+ container, plus their LAN-only firewall presets. Both are installed on
+ first boot, which needs an internet connection.

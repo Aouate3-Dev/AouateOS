@@ -1,0 +1,41 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # Group that owns shared media (Plex joins it too).
+    getent group media >/dev/null || groupadd --system media
+
+    # Take over smb.conf once, keeping Debian's original as a backup.
+    if ! grep -q '^# managed-by: brenduhos' /etc/samba/smb.conf 2>/dev/null; then
+        [ -f /etc/samba/smb.conf ] && cp -a /etc/samba/smb.conf /etc/samba/smb.conf.debian
+        install -m 0644 /usr/share/brenduhos/samba/smb.conf /etc/samba/smb.conf
+    fi
+    # Share definitions (written by first boot now, the panel later).
+    if [ ! -f /etc/samba/brenduhos-shares.conf ]; then
+        printf '# managed-by: brenduhos — one [section] per share\n' \
+            > /etc/samba/brenduhos-shares.conf
+    fi
+
+    # NFSv4 only: no rpcbind/statd/mountd ports to open.
+    mkdir -p /etc/nfs.conf.d
+    cat > /etc/nfs.conf.d/brenduhos.conf <<'NFS'
+# managed-by: brenduhos
+[nfsd]
+vers3=n
+NFS
+
+    if [ -z "$2" ]; then
+        for p in smb mdns; do
+            ln -sf "/usr/lib/brenduhos/firewall/available/$p.nft" \
+                "/etc/brenduhos/firewall.d/$p.nft"
+        done
+    fi
+
+    systemctl enable smbd.service wsdd.service avahi-daemon.service smartmontools.service >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+        systemctl reload-or-restart smbd.service || true
+        systemctl reload brenduhos-firewall.service || true
+    fi
+fi
+
+exit 0

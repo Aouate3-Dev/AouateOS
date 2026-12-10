@@ -1,0 +1,38 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install check tools
+        run: sudo apt-get update && sudo apt-get install -y shellcheck samba-common-bin nftables
+      - name: Static checks
+        run: sudo tests/run-tests.sh   # root so nft -c can use netlink
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debs
+          path: build/debs/*.deb
+
+  iso:
+    needs: test
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:trixie
+      options: --privileged
+    steps:
+      - name: Install live-build
+        run: apt-get update && apt-get install -y live-build dpkg-dev xz-utils git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Build ISO
+        run: scripts/build-iso.sh --native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iso
+          path: build/*.iso
+          retention-days: 14

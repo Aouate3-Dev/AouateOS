@@ -1,0 +1,16 @@
+[Unit]
+Description=BrenduhOS first-boot setup
+After=local-fs.target brenduhos-firewall.service systemd-udev-settle.service
+Wants=brenduhos-firewall.service
+# Never run inside the live session, and stop running once complete.
+ConditionKernelCommandLine=!boot=live
+ConditionPathExists=!/var/lib/brenduhos/firstboot/complete
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/brenduhos-firstboot
+TimeoutStartSec=45min
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

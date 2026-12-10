@@ -1,0 +1,40 @@
+#!/bin/bash
+# brenduhos-info — where everything is on this box.
+# shellcheck source=../lib/brenduhos/lib.sh
+. /usr/lib/brenduhos/lib.sh
+
+ip=$(primary_ipv4)
+ip=${ip:-<no IPv4>}
+state() { systemctl is-active "$1" 2>/dev/null || true; }
+
+echo "$(cat /usr/share/brenduhos/version 2>/dev/null) on $(hostname)  —  $(primary_iface) $ip"
+echo
+if [ -e /var/lib/brenduhos/firstboot/complete ]; then
+    echo "First boot:  complete"
+else
+    echo "First boot:  still running or a step failed (see /var/log/brenduhos-firstboot.log)"
+fi
+[ -e /var/lib/brenduhos/network-fallback ] && \
+    echo "Network:     WARNING: br0 bridge setup failed, running on plain ifupdown"
+echo
+if dpkg -s plexmediaserver >/dev/null 2>&1; then
+    echo "Plex:        http://$ip:32400/web   [$(state plexmediaserver)]"
+fi
+if [ -e /etc/containers/systemd/pihole.container ]; then
+    echo "Pi-hole:     https://$ip:8443/admin  [$(state pihole)]"
+    if [ "$(id -u)" -eq 0 ] && [ -r /etc/brenduhos/pihole.env ]; then
+        echo "             password: $(sed -n 's/^FTLCONF_webserver_api_password=//p' /etc/brenduhos/pihole.env)"
+    else
+        echo "             password: run 'sudo brenduhos-info' to show it"
+    fi
+fi
+if dpkg -s samba >/dev/null 2>&1; then
+    echo "SMB share:   \\\\$ip\\media   [$(state smbd)]"
+    echo "             set your SMB password once: sudo smbpasswd -a $(id -un)"
+fi
+if command -v virsh >/dev/null 2>&1; then
+    echo "VMs:         virsh -c qemu:///system list --all   [$(state libvirtd)]"
+fi
+echo
+echo "Firewall presets:"
+/usr/sbin/brenduhos-firewall list | sed 's/^/  /'

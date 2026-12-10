@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Build every packaging/<name>/ tree into a .deb under build/debs/.
+# Each tree is a filesystem image with a DEBIAN/ control directory.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=../distro.conf
+. "$ROOT/distro.conf"
+
+OUT="$ROOT/build/debs"
+STAGE_ROOT="$ROOT/build/pkgroot"
+rm -rf "$OUT" "$STAGE_ROOT"
+mkdir -p "$OUT" "$STAGE_ROOT"
+
+for dir in "$ROOT"/packaging/*/; do
+    name=$(basename "$dir")
+    [ -f "$dir/DEBIAN/control" ] || continue
+
+    stage="$STAGE_ROOT/$name"
+    cp -a "$dir" "$stage"
+    find "$stage" -name .keep -delete
+
+    sed -i "s/@VERSION@/$DISTRO_VERSION/g" "$stage/DEBIAN/control"
+
+    # Deterministic permissions: dirs 755, files 644, executables 755.
+    find "$stage" -type d -exec chmod 0755 {} +
+    find "$stage" -type f -exec chmod 0644 {} +
+    for exe in "$stage"/usr/sbin/* "$stage"/usr/bin/* \
+               "$stage"/usr/lib/"$DISTRO_ID"/firstboot.d/* \
+               "$stage"/usr/lib/"$DISTRO_ID"/*.sh \
+               "$stage"/DEBIAN/{preinst,postinst,prerm,postrm}; do
+        [ -f "$exe" ] && chmod 0755 "$exe"
+    done
+
+    # Every regular file under /etc is a conffile.
+    if [ -d "$stage/etc" ]; then
+        (cd "$stage" && find etc -type f | sort | sed 's|^|/|') > "$stage/DEBIAN/conffiles"
+        [ -s "$stage/DEBIAN/conffiles" ] || rm -f "$stage/DEBIAN/conffiles"
+    fi
+
+    # Stamp the version for brenduhos-info.
+    if [ "$name" = "$DISTRO_ID-base" ]; then
+        printf '%s %s\n' "$DISTRO_NAME" "$DISTRO_VERSION" > "$stage/usr/share/$DISTRO_ID/version"
+    fi
+
+    dpkg-deb --root-owner-group -Zxz --build "$stage" "$OUT/" >/dev/null
+done
+
+ls -1 "$OUT"

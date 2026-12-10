@@ -1,0 +1,4 @@
+# Pi-hole: DNS for the LAN and its admin UI (moved off 80/443 to 8080/8443).
+# LAN-scoped on purpose: never expose DNS to the internet (open resolver).
+add rule inet brenduhos lan_services udp dport 53 accept comment "preset:pihole"
+add rule inet brenduhos lan_services tcp dport { 53, 8080, 8443 } accept comment "preset:pihole"

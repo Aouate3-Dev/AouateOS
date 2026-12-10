@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # Docker-compatible API at /run/podman/podman.sock (and /run/docker.sock
+    # via podman-docker).
+    systemctl enable podman.socket >/dev/null 2>&1 || true
+    install -d -m 0755 /etc/containers/systemd /srv/apps
+fi
+
+exit 0

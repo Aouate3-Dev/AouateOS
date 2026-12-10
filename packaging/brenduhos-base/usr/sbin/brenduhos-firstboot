@@ -1,0 +1,33 @@
+#!/bin/bash
+# Run every first-boot step in /usr/lib/brenduhos/firstboot.d in order.
+# A step that succeeds is never run again; a failed step is retried on
+# the next boot. Once all steps have succeeded the service stops running.
+set -uo pipefail
+
+STEPS=/usr/lib/brenduhos/firstboot.d
+STATE=/var/lib/brenduhos/firstboot
+LOG=/var/log/brenduhos-firstboot.log
+
+mkdir -p "$STATE"
+exec >>"$LOG" 2>&1
+
+failed=0
+for step in "$STEPS"/*.sh; do
+    [ -e "$step" ] || continue
+    name=$(basename "$step" .sh)
+    [ -e "$STATE/$name.done" ] && continue
+    echo "== $(date -Is) running $name"
+    if bash "$step"; then
+        touch "$STATE/$name.done"
+        echo "== $(date -Is) $name OK"
+    else
+        echo "!! $(date -Is) $name FAILED (will retry next boot)"
+        failed=1
+    fi
+done
+
+if [ "$failed" -eq 0 ]; then
+    touch "$STATE/complete"
+    echo "== $(date -Is) first boot complete"
+fi
+exit 0
