@@ -1,4 +1,4 @@
-# Plex Media Server: main port, DLNA, GDM discovery, Roku companion.
-# Remote access additionally needs TCP 32400 forwarded on the router.
+# Plex Media Server on your LAN: main port, DLNA, GDM discovery, Roku companion.
+# For direct remote streaming also enable the plex-remote preset.
 add rule inet aouateos lan_services tcp dport { 32400, 8324, 32469 } accept comment "preset:plex"
 add rule inet aouateos lan_services udp dport { 1900, 32410, 32412, 32413, 32414 } accept comment "preset:plex"

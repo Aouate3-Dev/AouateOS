@@ -79,7 +79,14 @@ has_nvidia_gpu() {
 # Ask the first-boot runner to reboot once everything has finished.
 request_reboot() { touch "$AOUATEOS_STATE/firstboot/reboot-needed" 2>/dev/null || true; }
 
+# Install packages. Finishes any interrupted dpkg run first, and refreshes
+# the package lists when they are missing or more than 6 hours old (the ISO
+# ships without lists, and the wizard may run weeks after install).
 apt_install() {
     export DEBIAN_FRONTEND=noninteractive
+    dpkg --configure -a >/dev/null 2>&1 || true
+    if [ -z "$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages*' -mmin -360 2>/dev/null | head -n1)" ]; then
+        retry 3 apt-get update -q
+    fi
     retry 3 apt-get install -y -q -o Dpkg::Options::=--force-confold "$@"
 }

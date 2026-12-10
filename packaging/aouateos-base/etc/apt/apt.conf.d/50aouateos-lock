@@ -1,0 +1,3 @@
+// AouateOS: wait for the dpkg lock instead of failing when the daily
+// automatic updates happen to be running (first boot, setup wizard).
+DPkg::Lock::Timeout "900";

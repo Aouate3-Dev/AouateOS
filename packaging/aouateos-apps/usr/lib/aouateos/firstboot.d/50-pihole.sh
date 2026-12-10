@@ -19,6 +19,7 @@ if [ ! -s "$ENVFILE" ]; then
         echo "TZ=$tz"
         echo "FTLCONF_webserver_api_password=$pw"
         echo "FTLCONF_dns_interface=$(primary_iface)"
+        echo "FTLCONF_dns_upstreams=1.1.1.1;9.9.9.9"
       } > "$ENVFILE" )
 fi
 
@@ -29,10 +30,15 @@ install -m 0644 /usr/share/aouateos/quadlet/pihole.container "$UNIT"
 systemctl daemon-reload
 systemctl restart pihole.service
 
-# Give FTL a moment to bind port 53 before opening the firewall.
-for _ in $(seq 1 30); do
-    if ss -lnu 'sport = :53' | grep -q ':53'; then break; fi
+# Wait for FTL to answer on the LAN address (libvirt's dnsmasq also uses
+# port 53 on virbr0, so just seeing :53 open proves nothing).
+lanip=$(primary_ipv4)
+ok=0
+for _ in $(seq 1 60); do
+    if podman exec pihole dig +short +time=2 +tries=1 "@$lanip" pi.hole >/dev/null 2>&1; then ok=1; break; fi
     sleep 2
 done
+[ "$ok" = 1 ] || { log "Pi-hole did not answer DNS on $lanip"; exit 1; }
 aouateos-firewall enable pihole
+systemctl enable --now podman-auto-update.timer >/dev/null 2>&1 || true
 log "Pi-hole running: https://$(primary_ipv4):8443/admin"

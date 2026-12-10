@@ -1,5 +1,5 @@
 [Unit]
-Description=AouateOS backup (restic)
+Description=AouateOS backup (Back In Time or restic)
 Wants=network-online.target
 After=network-online.target
 ConditionPathExists=/etc/aouateos/backup.conf

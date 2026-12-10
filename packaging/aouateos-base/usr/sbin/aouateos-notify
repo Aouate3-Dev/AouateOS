@@ -14,6 +14,14 @@ CONF=/etc/aouateos/notify.conf
 if [ "${1:-}" = --setup ]; then
     [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
     url=${2:-}
+    case "$url" in
+        "") ;;
+        http://*|https://*)
+            case "$url" in
+                *[[:space:]\"\'\`\$\\]*) echo "URL contains characters that aren't allowed" >&2; exit 1 ;;
+            esac ;;
+        *) echo "not an http(s) URL: $url" >&2; exit 1 ;;
+    esac
     if [ -z "$url" ]; then
         topic="aouateos-$(head -c 32 /dev/urandom | base64 | tr -dc 'a-z0-9' | head -c 20)"
         url="https://ntfy.sh/$topic"
@@ -32,9 +40,7 @@ msg=${2:-}
 
 logger -t aouateos-notify -p "user.$( [ "$prio" = high ] || [ "$prio" = urgent ] && echo warning || echo notice)" "$title: $msg"
 
-NTFY_URL=""
-# shellcheck source=/dev/null
-[ -r "$CONF" ] && . "$CONF"
+NTFY_URL=$(sed -n 's/^NTFY_URL=//p' "$CONF" 2>/dev/null | head -n1)
 [ -n "$NTFY_URL" ] || exit 0
 
 curl -fsS -m 15 --retry 2 \

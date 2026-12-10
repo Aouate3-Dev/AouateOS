@@ -1,0 +1,4 @@
+// AouateOS: let the daily automatic updates keep Plex current too.
+Unattended-Upgrade::Origins-Pattern {
+        "site=repo.plex.tv";
+};

@@ -69,6 +69,13 @@ guard_mount() {
     esac
 }
 
+# Back In Time with our root-owned config (systemd may not set $HOME).
+bit() {
+    local global=()
+    [ "${1:-}" = --quiet ] && { global+=(--quiet); shift; }
+    backintime --config "$BIT_CONF" "${global[@]}" --profile-id 1 "$@"
+}
+
 fail() {
     echo "backup FAILED: $*" >&2
     printf 'FAILED %s %s\n' "$(date -Is)" "$*" > "$STATUS"
@@ -93,6 +100,10 @@ write_bit_config() {
             echo "profile1.snapshots.ssh.host=${rest%%:*}"
             echo "profile1.snapshots.ssh.path=${rest#*:}"
             echo "profile1.snapshots.ssh.port=${SSH_PORT:-22}"
+            local k
+            for k in /root/.ssh/id_ed25519 /root/.ssh/id_ecdsa /root/.ssh/id_rsa; do
+                [ -f "$k" ] && { echo "profile1.snapshots.ssh.private_key_file=$k"; break; }
+            done
         fi
         # Scheduling is done by aouateos-backup.timer, not cron.
         echo "profile1.schedule.mode=0"
@@ -114,8 +125,8 @@ write_bit_config() {
         echo "profile1.snapshots.smart_remove.keep_one_per_week=4"
         echo "profile1.snapshots.smart_remove.keep_one_per_month=24"
         echo "profile1.snapshots.min_free_space.enabled=true"
-        echo "profile1.snapshots.min_free_space.value=50"
-        echo "profile1.snapshots.min_free_space.unit=10"
+        echo "profile1.snapshots.min_free_space.value=10"
+        echo "profile1.snapshots.min_free_space.unit=20"
         echo "profile1.snapshots.preserve_acl=true"
         echo "profile1.snapshots.preserve_xattr=true"
         echo "profile1.snapshots.copy_unsafe_links=false"
@@ -129,6 +140,7 @@ case "$cmd" in
     setup)
         [ $# -eq 2 ] || { echo "usage: aouateos-backup setup <target>" >&2; exit 2; }
         TARGET=$2
+        [[ "$TARGET" =~ ^[A-Za-z0-9@:/._~+=,-]+$ ]] || { echo "target has characters that aren't allowed (spaces, quotes, \$...)" >&2; exit 2; }
         case "$TARGET" in
             s3:*|b2:*|azure:*|gs:*|rest:*|swift:*) ENGINE=restic ;;
             /*)                                    ENGINE=backintime ;;
@@ -160,7 +172,7 @@ EOF
                 fi
                 write_bit_config ssh
             fi
-            backintime check-config
+            bit check-config
         else
             [ -s "$PWFILE" ] || ( umask 077; head -c 48 /dev/urandom | base64 | tr -d '\n' > "$PWFILE" )
             if [ ! -r "$DIR/credentials.env" ]; then
@@ -179,7 +191,14 @@ EOF
         load
         guard_mount || fail "backup drive not mounted ($TARGET)"
         if [ "$ENGINE" = backintime ]; then
-            backintime --profile-id 1 backup || fail "Back In Time snapshot failed (see journalctl -t backintime)"
+            newest() { bit --quiet snapshots-list 2>/dev/null | grep -oE '[0-9]{8}-[0-9]{6}-[0-9]{3}' | sort | tail -n1 || true; }
+            before=$(newest)
+            bit backup || fail "Back In Time snapshot failed (see journalctl -t backintime)"
+            after=$(newest)
+            # Back In Time can exit 0 without taking a snapshot (e.g. drive
+            # full or nothing reachable), so check that a new one exists.
+            [ -n "$after" ] && [ "$after" != "$before" ] \
+                || fail "Back In Time finished but no new snapshot was created"
         else
             existing=()
             for p in "${INCLUDES[@]}"; do [ -e "$p" ] && existing+=("$p"); done
@@ -200,16 +219,18 @@ EOF
         echo "Next run: $(systemctl show aouateos-backup.timer -p NextElapseUSecRealtime --value 2>/dev/null)" ;;
     list)
         load
-        if [ "$ENGINE" = backintime ]; then backintime --profile-id 1 snapshots-list
+        if [ "$ENGINE" = backintime ]; then bit snapshots-list
         else restic snapshots --tag aouateos; fi ;;
     restore)
         [ $# -eq 4 ] || { echo "usage: aouateos-backup restore <snapshot|latest> <path> <target-dir>" >&2; exit 2; }
         load; snap=$2; path=$3; dest=$4
         install -d "$dest"
         if [ "$ENGINE" = backintime ]; then
-            [ "$snap" = latest ] && snap=$(backintime --profile-id 1 snapshots-list --quiet 2>/dev/null \
-                | grep -oE '[0-9]{8}-[0-9]{6}-[0-9]{3}' | tail -n1)
-            backintime --profile-id 1 restore "$path" "$dest" "$snap"
+            if [ "$snap" = latest ]; then
+                snap=$(bit --quiet snapshots-list 2>/dev/null | grep -oE '[0-9]{8}-[0-9]{6}-[0-9]{3}' | sort | tail -n1 || true)
+                [ -n "$snap" ] || { echo "no snapshots yet" >&2; exit 1; }
+            fi
+            bit restore "$path" "$dest" "$snap"
         else
             restic restore "$snap" --target "$dest" --include "$path"
         fi
@@ -217,7 +238,7 @@ EOF
     check)
         load
         guard_mount || fail "backup drive not mounted ($TARGET)"
-        if [ "$ENGINE" = backintime ]; then backintime --profile-id 1 check-config >/dev/null || fail "Back In Time config check failed"
+        if [ "$ENGINE" = backintime ]; then bit check-config >/dev/null || fail "Back In Time config check failed"
         else restic check --read-data-subset=5% || fail "restic repository check found problems"; fi ;;
     *) sed -n '2,28s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

@@ -61,8 +61,8 @@ timeout 90m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp 4 -m 6144 "${FW[@
     -drive "file=$OUT/disk.qcow2,if=virtio,format=qcow2" \
     -drive "file=$ISO,media=cdrom,readonly=on" \
     -kernel "$KERNEL" -initrd "$INITRD" \
-    -append "auto=true priority=critical url=http://10.0.2.2:$HTTPP/$PROFILE.cfg console=ttyS0,115200n8 ---" \
-    -nic "user,model=virtio-net-pci,guestfwd=tcp:10.0.2.2:$HTTPP-tcp:127.0.0.1:$HTTPP" \
+    -append "auto=true priority=critical locale=en_US.UTF-8 keymap=us hostname=aouateos-test domain=lan url=http://10.0.2.2:$HTTPP/$PROFILE.cfg console=ttyS0,115200n8 ---" \
+    -nic "user,model=virtio-net-pci" \
     -display none -serial "file:$OUT/install-serial.log" -no-reboot \
     || die "installer did not finish (timeout or QEMU error); see install-serial.log"
 grep -qiE 'aouateos-choices|late_command' "$OUT/install-serial.log" || true

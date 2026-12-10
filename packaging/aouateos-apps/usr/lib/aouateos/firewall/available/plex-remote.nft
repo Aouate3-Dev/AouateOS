@@ -1,0 +1,3 @@
+# Plex remote streaming: TCP 32400 from anywhere (forward it on your router).
+# Without this, Plex still works remotely through its slower relay.
+add rule inet aouateos presets tcp dport 32400 accept comment "preset:plex-remote"

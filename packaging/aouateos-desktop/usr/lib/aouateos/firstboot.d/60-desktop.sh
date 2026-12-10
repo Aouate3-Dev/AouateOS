@@ -12,15 +12,16 @@ case "$DESKTOP" in
         log "headless install: no desktop"
         exit 0 ;;
     xfce)
+        # mate-polkit: XFCE has no password-prompt agent of its own in Debian 13.
         pkgs=(xfce4 mate-polkit xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter
-              light-locker pavucontrol)
+              light-locker pavucontrol network-manager-gnome)
         dm=lightdm ;;
     kde)
         # X11 session too: Steam Remote Play is most reliable on X11.
-        pkgs=(kde-plasma-desktop kwin-x11 sddm konsole dolphin plasma-pa)
+        pkgs=(kde-plasma-desktop kwin-x11 sddm konsole dolphin plasma-pa plasma-nm polkit-kde-agent-1)
         dm=sddm ;;
     cinnamon)
-        pkgs=(cinnamon-core lightdm slick-greeter gnome-terminal pavucontrol)
+        pkgs=(cinnamon-core lightdm slick-greeter gnome-terminal pavucontrol network-manager-gnome)
         dm=lightdm ;;
     *)
         log "unknown DESKTOP=$DESKTOP"; exit 1 ;;

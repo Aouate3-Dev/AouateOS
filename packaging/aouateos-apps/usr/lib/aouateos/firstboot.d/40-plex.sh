@@ -17,7 +17,7 @@ if [ ! -s "$KEYRING" ]; then
     rm -f "$tmp"
     chmod 0644 "$KEYRING"
 fi
-echo "deb [signed-by=$KEYRING] https://repo.plex.tv/deb/ public main" > "$LIST"
+echo "deb [arch=amd64 signed-by=$KEYRING] https://repo.plex.tv/deb/ public main" > "$LIST"
 
 retry 3 apt-get update
 export DEBIAN_FRONTEND=noninteractive

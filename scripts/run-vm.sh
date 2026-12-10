@@ -47,5 +47,5 @@ exec qemu-system-x86_64 \
     -drive "file=$VM/data1.qcow2,if=virtio,format=qcow2" \
     -drive "file=$VM/data2.qcow2,if=virtio,format=qcow2" \
     "${cdrom[@]}" \
-    -nic "user,model=virtio-net-pci,hostfwd=tcp::2222-:22,hostfwd=tcp::32400-:32400,hostfwd=tcp::8443-:8443,hostfwd=tcp::8445-:443" \
+    -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:32400-:32400,hostfwd=tcp:127.0.0.1:8443-:8443,hostfwd=tcp:127.0.0.1:8445-:443,hostfwd=tcp:127.0.0.1:3389-:3389" \
     -vga virtio -display "${DISPLAY_MODE:-gtk}"

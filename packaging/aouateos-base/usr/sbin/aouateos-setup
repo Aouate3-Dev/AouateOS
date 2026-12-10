@@ -32,6 +32,9 @@ for a in "$@"; do
     esac
 done
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo (or use aouateos-setup-gui on the desktop)" >&2; exit 1; }
+# The log can contain secrets (e.g. a new restic password): root-only.
+# (Not a global umask: networkd must be able to read the .network file.)
+touch "$LOG" && chmod 0600 "$LOG"
 if [ "$FRONT" = auto ]; then
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null && [ ! -t 0 ]; then FRONT=gui; else FRONT=cli; fi
 fi
@@ -423,6 +426,7 @@ EOF
     if [ -n "${NEW[net]:-}" ]; then
         local f=/etc/systemd/network/30-br0.network
         cp -a "$f" "$f.bak" 2>/dev/null
+        touch "$f"; chmod 0644 "$f"
         IFS='|' read -r mode ip gw dns <<<"${NEW[net]}"
         if [ "$mode" = static ]; then
             say "Network: fixed address $ip (gateway $gw). Reconnect at ${ip%/*}"
@@ -430,7 +434,7 @@ EOF
               for d in $dns; do echo "DNS=$d"; done; echo "IPv6AcceptRA=yes"; } > "$f"
         else
             say "Network: automatic (DHCP). Find the new address in your router or on the console."
-            printf '[Match]\nName=br0\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n' > "$f"
+            printf '[Match]\nName=br0\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n\n[DHCPv4]\nClientIdentifier=mac\n' > "$f"
         fi
         # Apply a moment after we exit, so this screen can finish.
         systemd-run --on-active=5 --unit=aouateos-net-apply --collect \
@@ -440,7 +444,7 @@ EOF
 }
 
 run_apply() {
-    : > "$LOG.run"
+    ( umask 077; : > "$LOG.run" )
     if [ "$FRONT" = gui ]; then
         { apply_all 2>&1; echo "RC=$?" >> "$LOG.run"; } | tee -a "$LOG" | tee -a "$LOG.run" \
             | sed -u 's/^/# /' | zn --progress --pulsate --auto-close --no-cancel --text "Applying..."
@@ -461,7 +465,7 @@ Apply now?" || return 1
     echo "=== $(date -Is) aouateos-setup by ${ADMIN:-root}" >> "$LOG"
     if run_apply; then
         touch "$DONE_MARK"
-        ui_msg "Done. $(aouateos-info 2>/dev/null | grep -E '^(Address|Plex|Pi-hole|Samba|Backups)' | head -n6)
+        ui_msg "Done. $(aouateos-info 2>/dev/null | grep -E '^(Plex|Pi-hole|SMB|Backups|Remote)' | head -n6)
 
 Run this wizard again any time: sudo aouateos-setup (or 'AouateOS Setup' in the menu)."
     else

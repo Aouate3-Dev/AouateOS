@@ -47,7 +47,7 @@ DESK
             usermod -aG autologin gamer ;;
         kde)
             install -d /etc/sddm.conf.d
-            printf '[Autologin]\nUser=gamer\nSession=plasmax11\n' \
+            printf '[Autologin]\nUser=gamer\nSession=plasmax11.desktop\n' \
                 > /etc/sddm.conf.d/50-aouateos-autologin.conf ;;
     esac
 fi

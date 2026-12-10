@@ -16,9 +16,10 @@ Environment=FTLCONF_webserver_port=8080,8443s
 # Bind DNS only to the LAN interface (FTLCONF_dns_interface in the env
 # file), leaving libvirt's dnsmasq free to serve virbr0.
 Environment=FTLCONF_dns_listeningMode=BIND
-Environment="FTLCONF_dns_upstreams=1.1.1.1;9.9.9.9"
 Volume=/srv/apps/pihole/etc-pihole:/etc/pihole
 AddCapability=SYS_NICE
+# Weekly image updates (podman-auto-update.timer).
+AutoUpdate=registry
 
 [Service]
 Restart=always

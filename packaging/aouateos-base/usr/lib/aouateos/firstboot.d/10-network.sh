@@ -49,6 +49,11 @@ mask2cidr() {
     done
     echo "$bits"
 }
+# The installer keeps static DNS servers in resolv.conf, not interfaces.
+if [ -n "$addr" ] && [ -z "$dns" ]; then
+    dns=$(awk '$1 == "nameserver" && $2 !~ /^127\./ {print $2}' /etc/resolv.conf 2>/dev/null | xargs)
+    dns=${dns:-1.1.1.1 9.9.9.9}
+fi
 if [ -n "$addr" ] && [[ "$addr" != */* ]]; then
     addr="$addr/$(mask2cidr "${mask:-255.255.255.0}")"
 fi
@@ -58,8 +63,8 @@ cp -a "$IFACES" "$BACKUP/interfaces" 2>/dev/null || true
 cp -P /etc/resolv.conf "$BACKUP/resolv.conf" 2>/dev/null || true
 
 cat > "$NETDIR/10-br0.netdev" <<EOF
-# Managed by AouateOS. Host bridge for VMs; keeps the NIC's MAC so the
-# DHCP lease / router reservation stays the same.
+# Managed by AouateOS. Host bridge for VMs; keeps the NIC's MAC (and the
+# DHCP client identifies by MAC) so the router gives the same address.
 [NetDev]
 Name=br0
 Kind=bridge
@@ -89,6 +94,13 @@ EOF
         echo "DHCP=yes"
     fi
     echo "IPv6AcceptRA=yes"
+    if [ -z "$addr" ]; then
+        # Identify by MAC like the installer's DHCP client did, so the router
+        # hands out the same address (and MAC reservations keep working).
+        echo
+        echo "[DHCPv4]"
+        echo "ClientIdentifier=mac"
+    fi
 } > "$NETDIR/30-br0.network"
 
 rollback() {
@@ -97,7 +109,9 @@ rollback() {
     systemctl disable --now systemd-networkd.service systemd-networkd.socket >/dev/null 2>&1 || true
     ip link delete br0 2>/dev/null || true
     [ -f "$BACKUP/interfaces" ] && cp -a "$BACKUP/interfaces" "$IFACES"
-    [ -e "$BACKUP/resolv.conf" ] && cp -P "$BACKUP/resolv.conf" /etc/resolv.conf
+    # Let the DHCP client write a plain resolv.conf again.
+    rm -f /etc/resolv.conf
+    [ -f "$BACKUP/resolv.conf" ] && [ ! -L "$BACKUP/resolv.conf" ] && cp "$BACKUP/resolv.conf" /etc/resolv.conf
     systemctl enable --now networking.service || true
     # Don't fight the network on every boot; leave a marker and succeed.
     touch "$AOUATEOS_STATE/network-fallback"

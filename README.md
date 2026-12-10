@@ -100,9 +100,16 @@ sudo aouateos-firewall disable ssh
 | pihole | TCP/UDP 53; TCP 8080, 8443 | on after Pi-hole starts |
 | nfs | TCP 2049 (NFSv4 only) | off |
 | pihole-dhcp | UDP 67 | off |
+| plex-remote | TCP 32400 from anywhere | off |
+| rdp | TCP 3389 (rate-limited) | on when RDP is picked |
+| steam | UDP 27031-27036; TCP 27036, 27037 | on when Steam is picked |
+| homeassistant / jellyfin / arr | app web UIs | on when the app is installed |
+| torrent | TCP/UDP 6881 from anywhere | on with the arr apps |
 | panel | TCP 80, 443 | off until Phase 2 |
 
-For Plex remote access, forward TCP 32400 on your router.
+For direct Plex remote streaming, enable `plex-remote` (or tick it in the
+setup wizard) and forward TCP 32400 on your router. Without it, Plex remote
+access still works through Plex's slower relay.
 
 ## Setup wizard
 
@@ -182,3 +189,14 @@ tests/run-tests.sh          static checks
   53. The server itself resolves via your upstream DNS, not Pi-hole, so it keeps
   working if the container is down.
 - The media library starts on the boot disk; Phase 3 moves it onto a data pool.
+- LAN-only presets trust private IPv4 ranges and IPv6 ULA/link-local
+  addresses. LAN devices that connect over global IPv6 addresses are treated
+  as outside; they fall back to IPv4 after a short delay.
+- fail2ban covers SSH only. RDP is protected by the LAN-only rule, a
+  connection rate limit, TLS and the rdp-users group, but not by bans.
+- NVIDIA with Secure Boot on: Debian signs the driver with a local key that
+  you must enroll once (`sudo mokutil --import /var/lib/dkms/mok.pub`, then
+  reboot and confirm in the blue MOK screen). Or turn Secure Boot off.
+- Pi-hole settings that AouateOS passes in (upstream DNS, password,
+  interface) are read-only in Pi-hole's web UI; change them with the setup
+  wizard.

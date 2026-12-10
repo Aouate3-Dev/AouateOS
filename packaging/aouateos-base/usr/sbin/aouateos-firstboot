@@ -9,7 +9,12 @@ STATE=/var/lib/aouateos/firstboot
 LOG=/var/log/aouateos-firstboot.log
 
 mkdir -p "$STATE"
-exec >>"$LOG" 2>&1
+# One runner at a time (the service and the setup wizard can both start it).
+exec 9>/run/aouateos-firstboot.lock
+flock 9
+# Log to the file and to the console, so the screen shows progress.
+touch "$LOG"; chmod 0640 "$LOG"
+exec > >(tee -a "$LOG") 2>&1
 
 failed=0
 for step in "$STEPS"/*.sh; do
