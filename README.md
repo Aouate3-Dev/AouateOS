@@ -104,6 +104,27 @@ sudo aouateos-firewall disable ssh
 
 For Plex remote access, forward TCP 32400 on your router.
 
+## Setup wizard
+
+`sudo aouateos-setup` over SSH or on the console gives a text wizard; on the
+desktop, **AouateOS Setup** in the menu (or `aouateos-setup-gui`) runs the same
+wizard in windows, and it opens by itself at an admin's first desktop login.
+The first run walks through every step; later runs open a menu to change one
+section. Nothing is applied until the review screen.
+
+Steps: server name and time zone, network (DHCP or fixed IP), SSH key and
+key-only login, file-sharing password, desktop / Steam / RDP / apps, Pi-hole
+upstream DNS and password, backups, phone alerts, firewall ports, and
+automatic reboot after updates. Log: `/var/log/aouateos-setup.log`.
+
+## Remote desktop (RDP)
+
+Picked by default on desktop installs. Connect with Windows Remote Desktop
+Connection or the Windows App (Mac, iPhone, Android) to `<server-ip>:3389`.
+TLS only, LAN-only firewall preset, no root logins, and only members of the
+`rdp-users` group (admins are added automatically). For access from outside
+your home use a VPN; don't forward 3389 on your router.
+
 ## Testing the installer
 
 `make iso` builds a hybrid ISO (boots from USB or DVD, UEFI or legacy BIOS)

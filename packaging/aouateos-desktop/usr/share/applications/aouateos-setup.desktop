@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS Setup
+Comment=Configure network, sharing, backups, apps, remote desktop and more
+Exec=/usr/bin/aouateos-setup-gui
+Icon=preferences-system
+Terminal=false
+Categories=System;Settings;

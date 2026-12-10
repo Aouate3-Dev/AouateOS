@@ -1,0 +1,3 @@
+#!/bin/sh
+# Graphical AouateOS setup wizard (asks for your password via polkit).
+exec pkexec /usr/sbin/aouateos-setup --gui "$@"

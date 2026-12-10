@@ -15,7 +15,7 @@ for d in /sys/bus/pci/devices/*; do
     [ "$EXTRAS_PRESEEDED" = true ] && break
     [ "$(cat "$d/vendor" 2>/dev/null)" = "0x10de" ] || continue
     case "$(cat "$d/class" 2>/dev/null)" in
-        0x03*) db_set aouateos/extras "steam, nvidia, desktop-apps" ;;
+        0x03*) db_set aouateos/extras "steam, nvidia, desktop-apps, rdp" ;;
     esac
 done
 

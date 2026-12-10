@@ -47,7 +47,8 @@ if [ "$(id -u)" -eq 0 ] && [ -r /etc/aouateos/gamer-password ]; then
     echo "Gamer login: user 'gamer', password $(cat /etc/aouateos/gamer-password)"
 fi
 command -v aouateos-app >/dev/null && echo "Apps:        $(aouateos-app list | tr '\n' ' ')"
-echo "Change setup: sudo aouateos-setup"
+systemctl is-active -q xrdp 2>/dev/null && echo "Remote desk: RDP to $(primary_ipv4 2>/dev/null || hostname):3389 (rdp-users group)"
+echo "Change setup: sudo aouateos-setup  (or AouateOS Setup in the desktop menu)"
 echo "Security:    run 'sudo aouateos-check' for a full audit"
 echo
 echo "Firewall presets:"

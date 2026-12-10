@@ -1,0 +1,6 @@
+#!/bin/sh
+# Opens the setup wizard at an admin's first desktop login until setup is done.
+[ -e /var/lib/aouateos/setup-done ] && exit 0
+id -nG | tr ' ' '\n' | grep -qxE 'sudo|admins' || exit 0
+sleep 8   # let the desktop and polkit agent start
+exec /usr/bin/aouateos-setup-gui

@@ -1,0 +1,2 @@
+# Remote desktop (RDP, xrdp) from your LAN
+add rule inet aouateos lan_services tcp dport 3389 ct state new limit rate 30/minute burst 10 packets accept comment "preset:rdp"

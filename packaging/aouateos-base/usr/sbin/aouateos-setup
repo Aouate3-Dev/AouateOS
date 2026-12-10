@@ -1,58 +1,508 @@
 #!/bin/bash
-# aouateos-setup — change the install-time choices (desktop, Steam, NVIDIA,
-# apps, alerts) and apply them. Same questions as the installer.
+# aouateos-setup — the AouateOS setup wizard. One wizard, two faces:
 #
-# Adding things works in place. Removing a desktop or driver is not
-# automatic: the old packages stay installed (apt remove them if wanted).
-set -euo pipefail
+#   sudo aouateos-setup            text wizard (SSH or console), or the
+#                                  graphical one when run on the desktop
+#   sudo aouateos-setup --cli      force the text wizard
+#   aouateos-setup-gui             graphical wizard (asks for your password)
+#   sudo aouateos-setup --all      walk through every step again
+#
+# The first run walks through every step. Later runs open a menu so you can
+# change one thing (hostname, network, backups, ...) without the rest.
+# Nothing changes until the final "Apply" screen.
+#
+# Steps: name and time zone, network, admin access (SSH key), file sharing
+# password, desktop and Steam, apps, Pi-hole, backups, alerts, firewall,
+# updates.
+set -uo pipefail
 # shellcheck source=/dev/null
 . /usr/lib/aouateos/lib.sh
-[ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+
+T="AouateOS setup"
+DONE_MARK=/var/lib/aouateos/setup-done
+LOG=/var/log/aouateos-setup.log
+ADMIN=${SUDO_USER:-${PKEXEC_UID:+$(id -nu "$PKEXEC_UID" 2>/dev/null)}}
+ADMIN=${ADMIN:-}
+
+FRONT=auto; MODE=auto
+for a in "$@"; do
+    case "$a" in
+        --cli) FRONT=cli ;; --gui) FRONT=gui ;; --all) MODE=all ;;
+        -h|--help) sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    esac
+done
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo (or use aouateos-setup-gui on the desktop)" >&2; exit 1; }
+if [ "$FRONT" = auto ]; then
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null && [ ! -t 0 ]; then FRONT=gui; else FRONT=cli; fi
+fi
+[ "$FRONT" = gui ] && ! command -v zenity >/dev/null && FRONT=cli
+[ "$FRONT" = cli ] && ! command -v whiptail >/dev/null && { echo "whiptail missing (apt install whiptail)" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# UI layer: the same calls drive whiptail (text) or zenity (graphical).
+# Every prompt returns non-zero when the user presses Cancel/Back.
+# ---------------------------------------------------------------------------
+wt() { whiptail --title "$T" "$@" 3>&1 1>&2 2>&3; }
+zn() { zenity --title "$T" --width=560 "$@" 2>/dev/null; }
+
+ui_msg() {   # text
+    if [ "$FRONT" = gui ]; then zn --info --text "$1"; else wt --msgbox "$1" 18 76; fi
+}
+ui_yesno() { # text [yes|no default]
+    if [ "$FRONT" = gui ]; then
+        if [ "${2:-yes}" = no ]; then zn --question --default-cancel --text "$1"; else zn --question --text "$1"; fi
+    else
+        if [ "${2:-yes}" = no ]; then wt --defaultno --yesno "$1" 14 76; else wt --yesno "$1" 14 76; fi
+    fi
+}
+ui_input() { # text default
+    if [ "$FRONT" = gui ]; then zn --entry --text "$1" --entry-text "$2"
+    else wt --inputbox "$1" 14 76 "$2"; fi
+}
+ui_pass() {  # text
+    if [ "$FRONT" = gui ]; then zn --password --text "$1"
+    else wt --passwordbox "$1" 12 76; fi
+}
+ui_radio() { # text current tag desc [tag desc ...]
+    local text=$1 cur=$2; shift 2
+    local args=() n=$(($# / 2))
+    if [ "$FRONT" = gui ]; then
+        while [ $# -gt 0 ]; do [ "$1" = "$cur" ] && args+=(TRUE) || args+=(FALSE); args+=("$1" "$2"); shift 2; done
+        zn --list --radiolist --height=420 --text "$text" --column "" --column id --column Option \
+           --hide-column=2 --print-column=2 "${args[@]}"
+    else
+        while [ $# -gt 0 ]; do args+=("$1" "$2"); [ "$1" = "$cur" ] && args+=(ON) || args+=(OFF); shift 2; done
+        wt --notags --radiolist "$text" 20 78 "$n" "${args[@]}"
+    fi
+}
+ui_check() { # text "on tags" tag desc [tag desc ...]  -> space-separated tags
+    local text=$1 on=" $2 "; shift 2
+    local args=() n=$(($# / 2))
+    if [ "$FRONT" = gui ]; then
+        while [ $# -gt 0 ]; do [[ "$on" == *" $1 "* ]] && args+=(TRUE) || args+=(FALSE); args+=("$1" "$2"); shift 2; done
+        zn --list --checklist --height=460 --separator=" " --text "$text" --column "" --column id \
+           --column Option --hide-column=2 --print-column=2 "${args[@]}"
+    else
+        while [ $# -gt 0 ]; do args+=("$1" "$2"); [[ "$on" == *" $1 "* ]] && args+=(ON) || args+=(OFF); shift 2; done
+        wt --notags --separate-output --checklist "$text" 22 78 "$n" "${args[@]}" | tr '\n' ' '
+    fi
+}
+ui_text() {  # file
+    if [ "$FRONT" = gui ]; then zn --text-info --height=520 --filename "$1"
+    else wt --scrolltext --textbox "$1" 22 78; fi
+}
+
+# ---------------------------------------------------------------------------
+# Current state, and the pending changes the wizard collects.
+# ---------------------------------------------------------------------------
 load_choices
+declare -A NEW=()          # key -> new value; only keys present get applied
 
-on() { has_extra "$1" && echo ON || echo OFF; }
-sel() { [ "$DESKTOP" = "$1" ] && echo ON || echo OFF; }
+cur_hostname() { hostnamectl --static 2>/dev/null || hostname; }
+cur_tz()       { timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo UTC; }
+cur_net()      { grep -q '^Address=' /etc/systemd/network/30-br0.network 2>/dev/null && echo static || echo dhcp; }
+envget()       { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n1; }
 
-desktop=$(whiptail --title "AouateOS setup" --radiolist \
-    "Desktop environment (Steam needs one):" 14 70 4 \
-    xfce     "XFCE (recommended for Steam streaming)" "$(sel xfce)" \
-    kde      "KDE Plasma"                              "$(sel kde)" \
-    cinnamon "Cinnamon"                                "$(sel cinnamon)" \
-    none     "None (headless server)"                  "$(sel none)" \
-    3>&1 1>&2 2>&3) || exit 0
+valid_hostname() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; }
+valid_cidr()     { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]]; }
+valid_ip()       { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 
-extras=$(whiptail --title "AouateOS setup" --separate-output --checklist \
-    "Extras (space to toggle). Steam = you accept the Steam Subscriber Agreement." 18 78 6 \
-    steam         "Steam (Remote Play game streaming)"          "$(on steam)" \
-    nvidia        "NVIDIA driver (gaming + Plex transcoding)"   "$(on nvidia)" \
-    desktop-apps  "Desktop apps (Firefox, VLC, LibreOffice...)" "$(on desktop-apps)" \
-    homeassistant "Home Assistant"                              "$(on homeassistant)" \
-    jellyfin      "Jellyfin"                                    "$(on jellyfin)" \
-    arr           "Sonarr, Radarr, Prowlarr, qBittorrent"       "$(on arr)" \
-    3>&1 1>&2 2>&3 | tr '\n' ' ') || exit 0
+# ---------------------------------------------------------------------------
+# Steps. Each returns 1 if the user backs out (the step's changes are kept
+# only when it finishes).
+# ---------------------------------------------------------------------------
+step_identity() {
+    local h tz
+    while :; do
+        h=$(ui_input "Server name (how it shows up on your network, e.g. t-plex).
+Lowercase letters, digits and dashes." "${NEW[hostname]:-$(cur_hostname)}") || return 1
+        valid_hostname "$h" && break
+        ui_msg "\"$h\" isn't a valid name. Use lowercase letters, digits and dashes."
+    done
+    while :; do
+        tz=$(ui_input "Time zone (e.g. America/Los_Angeles, Europe/London, UTC)." "${NEW[tz]:-$(cur_tz)}") || return 1
+        [ -f "/usr/share/zoneinfo/$tz" ] && break
+        ui_msg "Unknown time zone \"$tz\". Examples: America/Los_Angeles, America/New_York, UTC."
+    done
+    [ "$h" != "$(cur_hostname)" ] && NEW[hostname]=$h
+    [ "$tz" != "$(cur_tz)" ] && NEW[tz]=$tz
+    return 0
+}
 
-autologin=false
-case " $extras " in *" steam "*)
-    if [ "$desktop" != none ] && whiptail --title "AouateOS setup" --yesno \
-        "Create a 'gamer' account (no admin rights) that logs in automatically and starts Steam, for streaming?" 10 70; then
-        autologin=true
-    fi ;;
-esac
+step_network() {
+    local mode ip gw dns
+    mode=$(ui_radio "Network address for this server (on the br0 bridge).
+A fixed address is best for a server: Plex, Samba and Pi-hole stay reachable at the same IP.
+Currently: $(primary_ipv4 || echo none)" "$(cur_net)" \
+        dhcp   "Automatic (DHCP from your router)" \
+        static "Fixed address (static IP)") || return 1
+    if [ "$mode" = static ]; then
+        local defip; defip="$(ip -4 -o addr show br0 2>/dev/null | awk '{print $4; exit}')"
+        while :; do ip=$(ui_input "Fixed address with prefix, e.g. 192.168.1.20/24" "${defip:-192.168.1.20/24}") || return 1
+            valid_cidr "$ip" && break; ui_msg "Write it like 192.168.1.20/24"; done
+        local defgw; defgw="$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')"
+        while :; do gw=$(ui_input "Gateway (your router's address)" "${defgw:-192.168.1.1}") || return 1
+            valid_ip "$gw" && break; ui_msg "Write it like 192.168.1.1"; done
+        dns=$(ui_input "DNS servers this server uses for itself (space separated).
+Pi-hole serves the rest of your network; the server itself uses these." "1.1.1.1 9.9.9.9") || return 1
+        NEW[net]="static|$ip|$gw|$dns"
+    elif [ "$(cur_net)" != dhcp ]; then
+        NEW[net]="dhcp"
+    fi
+    return 0
+}
 
-notify=false
-whiptail --title "AouateOS setup" --yesno "Send alerts to your phone through ntfy.sh?" 8 60 && notify=true
+step_access() {
+    [ -n "$ADMIN" ] || { ui_msg "Run this with sudo from your own account to set up SSH keys."; return 0; }
+    local home key ak
+    home=$(getent passwd "$ADMIN" | cut -d: -f6); ak="$home/.ssh/authorized_keys"
+    local have=0; [ -s "$ak" ] && have=$(grep -c '^ssh-\|^ecdsa-\|^sk-' "$ak" || true)
+    key=$(ui_input "SSH key login for $ADMIN (recommended). $have key(s) set up now.
+Paste a public key (one line starting with ssh-ed25519 or ssh-rsa), or leave empty to skip." "") || return 1
+    if [ -n "$key" ]; then
+        [[ "$key" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9-]+|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com)\ [A-Za-z0-9+/=]+ ]] \
+            || { ui_msg "That doesn't look like an SSH public key; skipped."; key=""; }
+    fi
+    [ -n "$key" ] && NEW[sshkey]=$key
+    if [ -n "$key" ] || [ "$have" -gt 0 ]; then
+        local keyonly=no
+        [ -e /etc/ssh/sshd_config.d/20-aouateos-keyonly.conf ] && keyonly=yes
+        if ui_yesno "Turn off SSH password logins (keys only)? This blocks password guessing entirely.
+Make sure your key works first; you can undo it with: sudo aouateos-ssh-keyonly --undo" "$([ $keyonly = yes ] && echo yes || echo no)"; then
+            [ $keyonly = no ] && NEW[keyonly]=on
+        else
+            [ $keyonly = yes ] && NEW[keyonly]=off
+        fi
+    fi
+    return 0
+}
 
-cat > "$CHOICES" <<EOF
+step_samba() {
+    [ -n "$ADMIN" ] || return 0
+    command -v smbpasswd >/dev/null || return 0
+    local p1 p2 exists=no
+    pdbedit -L 2>/dev/null | grep -q "^$ADMIN:" && exists=yes
+    ui_yesno "File sharing: $ADMIN $([ $exists = yes ] && echo "can already log in to" || echo "can't log in to yet") the \\\\$(cur_hostname)\\media share.
+Set $( [ $exists = yes ] && echo "a new" || echo "a") file-sharing password now?" "$([ $exists = yes ] && echo no || echo yes)" || return 0
+    while :; do
+        p1=$(ui_pass "File-sharing password for $ADMIN (used from Windows, Mac, phones):") || return 1
+        p2=$(ui_pass "Same password again:") || return 1
+        [ "$p1" = "$p2" ] && [ ${#p1} -ge 8 ] && break
+        ui_msg "Passwords didn't match or are shorter than 8 characters. Try again."
+    done
+    NEW[smbpass]=$p1
+    return 0
+}
+
+step_desktop() {
+    local d e al
+    d=$(ui_radio "Desktop (needed for Steam streaming). You can run headless and add one later." \
+        "${NEW[desktop]:-$DESKTOP}" \
+        xfce "XFCE (recommended, lightest for streaming)" kde "KDE Plasma" cinnamon "Cinnamon" none "None (headless server)") || return 1
+    e=$(ui_check "Extras. Steam means you accept the Steam Subscriber Agreement." "${NEW[extras]:-$EXTRAS}" \
+        steam "Steam (Remote Play game streaming)" \
+        nvidia "NVIDIA driver (gaming + Plex hardware transcoding)" \
+        desktop-apps "Desktop apps (VLC, LibreOffice, Back In Time, disks)" \
+        rdp "Remote desktop (RDP: connect from Windows/Mac/phone)" \
+        homeassistant "Home Assistant" \
+        jellyfin "Jellyfin (media server)" \
+        arr "Sonarr, Radarr, Prowlarr, qBittorrent") || return 1
+    e=$(echo "$e" | xargs)
+    al=false
+    if [[ " $e " == *" steam "* ]] && [ "$d" != none ]; then
+        ui_yesno "Create a 'gamer' account (no admin rights) that logs in automatically and opens Steam Big Picture, so you can stream right after boot?" \
+            "$([ "$GAMER_AUTOLOGIN" = true ] && echo yes || echo no)" && al=true
+    fi
+    if [ "$d" != "$DESKTOP" ] || [ "$e" != "$(echo "$EXTRAS" | xargs)" ] || [ "$al" != "$GAMER_AUTOLOGIN" ]; then
+        NEW[desktop]=$d; NEW[extras]=$e; NEW[autologin]=$al
+    fi
+    return 0
+}
+
+step_pihole() {
+    local env=/etc/aouateos/pihole.env up cur pw
+    [ -r "$env" ] || { ui_msg "Pi-hole isn't installed yet (first boot hasn't finished). Skipping."; return 0; }
+    cur=$(envget FTLCONF_dns_upstreams "$env"); cur=${cur:-1.1.1.1;9.9.9.9}
+    local pick
+    case "$cur" in
+        "1.1.1.1;9.9.9.9") pick=default ;; "1.1.1.1;1.0.0.1") pick=cloudflare ;;
+        "9.9.9.9;149.112.112.112") pick=quad9 ;; "8.8.8.8;8.8.4.4") pick=google ;; *) pick=custom ;;
+    esac
+    up=$(ui_radio "Where Pi-hole sends the lookups it doesn't block:" "$pick" \
+        default "Cloudflare + Quad9 (default)" cloudflare "Cloudflare only" quad9 "Quad9 only (blocks malware domains)" \
+        google "Google" custom "Custom...") || return 1
+    case "$up" in
+        default) up="1.1.1.1;9.9.9.9" ;; cloudflare) up="1.1.1.1;1.0.0.1" ;;
+        quad9) up="9.9.9.9;149.112.112.112" ;; google) up="8.8.8.8;8.8.4.4" ;;
+        custom) up=$(ui_input "Upstream DNS servers, separated by semicolons:" "$cur") || return 1 ;;
+    esac
+    [ "$up" != "$cur" ] && NEW[pihole_up]=$up
+    if ui_yesno "Change the Pi-hole admin password? (Current one: sudo aouateos-info)" no; then
+        while :; do pw=$(ui_pass "New Pi-hole admin password (8+ characters):") || return 1
+            [ ${#pw} -ge 8 ] && break; ui_msg "At least 8 characters, please."; done
+        NEW[pihole_pw]=$pw
+    fi
+    return 0
+}
+
+step_backup() {
+    local cur="" t
+    [ -r /etc/aouateos/backup.conf ] && cur=$(envget TARGET /etc/aouateos/backup.conf | tr -d '"')
+    local drives
+    drives=$(findmnt -rn -o TARGET | grep -E '^/(mnt|media)/' | head -n5 | tr '\n' ' ')
+    t=$(ui_input "Daily backups with Back In Time. Where should snapshots go?
+  A drive:        /mnt/backup   ${drives:+(mounted now: $drives)}
+  Another server: user@host:/backups   (SSH key needed)
+  Cloud:          b2:bucket:path or s3:...   (restic, encrypted)
+Leave empty to skip." "$cur") || return 1
+    [ -n "$t" ] && [ "$t" != "$cur" ] && NEW[backup]=$t
+    return 0
+}
+
+step_alerts() {
+    local cur="" url
+    [ -r /etc/aouateos/notify.conf ] && cur=$(envget NTFY_URL /etc/aouateos/notify.conf)
+    if ui_yesno "Send alerts to your phone (failed backups, failing disks, crashed services, updates)?
+Uses the free ntfy app. $([ -n "$cur" ] && echo "Currently: $cur")" "$([ -n "$cur" ] || [ "$NOTIFY" = true ] && echo yes || echo no)"; then
+        url=$(ui_input "ntfy topic URL. Leave as-is for a new private topic on ntfy.sh, or enter your own server." \
+            "${cur:-new private topic}") || return 1
+        [ "$url" = "new private topic" ] && url=""
+        [ -z "$cur" ] || [ "$url" != "$cur" ] && NEW[notify]="on|$url"
+    else
+        [ -n "$cur" ] && NEW[notify]="off"
+    fi
+    return 0
+}
+
+step_firewall() {
+    local on="" all=() p desc sel
+    for f in /etc/aouateos/firewall.d/*.nft; do [ -e "$f" ] && on+="$(basename "$f" .nft) "; done
+    for f in /usr/lib/aouateos/firewall/available/*.nft; do
+        p=$(basename "$f" .nft)
+        desc=$(sed -n 's/^# *//p' "$f" | head -n1); all+=("$p" "$p: ${desc:-preset}")
+    done
+    sel=$(ui_check "Open ports (firewall). Everything else stays blocked. Most only allow your home network (LAN)." \
+        "$on" "${all[@]}") || return 1
+    sel=$(echo "$sel" | xargs)
+    if [[ " $sel " != *" ssh "* ]] && [[ " $on " == *" ssh "* ]]; then
+        ui_yesno "You turned off SSH. If you're connected over SSH right now you'll be cut off. Continue?" no || return 1
+    fi
+    [ "$sel" != "$(echo "$on" | xargs)" ] && NEW[firewall]=$sel
+    return 0
+}
+
+step_updates() {
+    local f=/etc/apt/apt.conf.d/53aouateos-autoreboot cur=no
+    [ -e "$f" ] && cur=yes
+    if ui_yesno "Security updates install automatically every day (always on).
+Also reboot automatically at 4:00 AM when an update needs it (e.g. a new kernel)?
+If not, AouateOS sends an alert and you reboot when it suits you." "$cur"; then
+        [ $cur = no ] && NEW[autoreboot]=on
+    else
+        [ $cur = yes ] && NEW[autoreboot]=off
+    fi
+    return 0
+}
+
+STEPS=(identity network access samba desktop pihole backup alerts firewall updates)
+step_label() {
+    case "$1" in
+        identity) echo "Server name and time zone" ;; network) echo "Network (DHCP / fixed IP)" ;;
+        access) echo "Admin access (SSH keys)" ;;     samba) echo "File sharing password" ;;
+        desktop) echo "Desktop, Steam and apps" ;;    pihole) echo "Pi-hole DNS" ;;
+        backup) echo "Backups (Back In Time)" ;;      alerts) echo "Phone alerts (ntfy)" ;;
+        firewall) echo "Firewall (open ports)" ;;     updates) echo "Automatic updates" ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# Review and apply.
+# ---------------------------------------------------------------------------
+summary() {
+    local k v
+    for k in "${!NEW[@]}"; do
+        v=${NEW[$k]}
+        case "$k" in
+            smbpass|pihole_pw) v="(new password)" ;;
+            sshkey) v="${v:0:40}..." ;;
+            net) v=${v//|/ } ;;
+            notify) v=${v//|/ }; v=${v% } ;;
+        esac
+        printf '  %-11s %s\n' "$k" "$v"
+    done | sort
+}
+
+apply_all() {
+    set +e
+    local rc=0 k
+    say() { echo "$*"; logger -t aouateos-setup "$*"; }
+    if [ -n "${NEW[hostname]:-}" ]; then
+        say "Setting server name to ${NEW[hostname]}"
+        local old; old=$(cur_hostname)
+        hostnamectl set-hostname "${NEW[hostname]}" || rc=1
+        sed -i "s/^\(127\.0\.1\.1[[:space:]]\+\).*/\1${NEW[hostname]}/" /etc/hosts
+        grep -q '^127\.0\.1\.1' /etc/hosts || echo "127.0.1.1 ${NEW[hostname]}" >> /etc/hosts
+        systemctl try-restart avahi-daemon smbd wsdd 2>/dev/null
+        [ "$old" != "${NEW[hostname]}" ] && say "  (Plex keeps its server name; rename it in Plex settings if you like)"
+    fi
+    if [ -n "${NEW[tz]:-}" ]; then
+        say "Setting time zone to ${NEW[tz]}"
+        timedatectl set-timezone "${NEW[tz]}" || rc=1
+        [ -r /etc/aouateos/pihole.env ] && sed -i "s|^TZ=.*|TZ=${NEW[tz]}|" /etc/aouateos/pihole.env && NEW[pihole_restart]=1
+    fi
+    if [ -n "${NEW[sshkey]:-}" ]; then
+        say "Adding SSH key for $ADMIN"
+        local home; home=$(getent passwd "$ADMIN" | cut -d: -f6)
+        install -d -m 0700 -o "$ADMIN" -g "$(id -gn "$ADMIN")" "$home/.ssh"
+        touch "$home/.ssh/authorized_keys"
+        grep -qxF "${NEW[sshkey]}" "$home/.ssh/authorized_keys" || echo "${NEW[sshkey]}" >> "$home/.ssh/authorized_keys"
+        chown "$ADMIN:$(id -gn "$ADMIN")" "$home/.ssh/authorized_keys"; chmod 0600 "$home/.ssh/authorized_keys"
+    fi
+    case "${NEW[keyonly]:-}" in
+        on)  say "SSH: keys only"; SUDO_USER=$ADMIN aouateos-ssh-keyonly || rc=1 ;;
+        off) say "SSH: passwords allowed again"; aouateos-ssh-keyonly --undo || rc=1 ;;
+    esac
+    if [ -n "${NEW[smbpass]:-}" ]; then
+        say "Setting file-sharing password for $ADMIN"
+        printf '%s\n%s\n' "${NEW[smbpass]}" "${NEW[smbpass]}" | smbpasswd -s -a "$ADMIN" >/dev/null || rc=1
+        usermod -aG media "$ADMIN"
+    fi
+    if [ -n "${NEW[pihole_up]:-}${NEW[pihole_pw]:-}${NEW[pihole_restart]:-}" ]; then
+        local env=/etc/aouateos/pihole.env
+        if [ -n "${NEW[pihole_up]:-}" ]; then
+            say "Pi-hole upstream DNS: ${NEW[pihole_up]}"
+            sed -i '/^FTLCONF_dns_upstreams=/d' "$env"; echo "FTLCONF_dns_upstreams=${NEW[pihole_up]}" >> "$env"
+        fi
+        if [ -n "${NEW[pihole_pw]:-}" ]; then
+            say "Pi-hole admin password changed"
+            sed -i '/^FTLCONF_webserver_api_password=/d' "$env"
+            printf 'FTLCONF_webserver_api_password=%s\n' "${NEW[pihole_pw]}" >> "$env"
+        fi
+        chmod 0600 "$env"; systemctl restart pihole || rc=1
+    fi
+    case "${NEW[notify]:-}" in
+        on*)  say "Phone alerts on"; aouateos-notify --setup ${NEW[notify]#on|} || rc=1
+              sed -i 's/^NOTIFY=.*/NOTIFY=true/' "$CHOICES" 2>/dev/null
+              aouateos-notify "AouateOS alerts" "Alerts from $(cur_hostname) are working" ;;
+        off)  say "Phone alerts off"; rm -f /etc/aouateos/notify.conf
+              sed -i 's/^NOTIFY=.*/NOTIFY=false/' "$CHOICES" 2>/dev/null ;;
+    esac
+    if [ -n "${NEW[firewall]+x}" ]; then
+        say "Firewall: ${NEW[firewall]:-(nothing open)}"
+        for f in /etc/aouateos/firewall.d/*.nft; do
+            [ -e "$f" ] || continue
+            k=$(basename "$f" .nft); [[ " ${NEW[firewall]} " == *" $k "* ]] || aouateos-firewall disable "$k"
+        done
+        for k in ${NEW[firewall]}; do aouateos-firewall enable "$k"; done
+    fi
+    case "${NEW[autoreboot]:-}" in
+        on)  say "Automatic reboot after updates: 04:00"
+             printf 'Unattended-Upgrade::Automatic-Reboot "true";\nUnattended-Upgrade::Automatic-Reboot-Time "04:00";\n' \
+                 > /etc/apt/apt.conf.d/53aouateos-autoreboot ;;
+        off) say "Automatic reboot after updates: off"; rm -f /etc/apt/apt.conf.d/53aouateos-autoreboot ;;
+    esac
+    if [ -n "${NEW[backup]:-}" ]; then
+        say "Backups -> ${NEW[backup]}"
+        aouateos-backup setup "${NEW[backup]}" || { rc=1; say "  backup setup needs attention (see above)"; }
+    fi
+    if [ -n "${NEW[desktop]:-}" ]; then
+        say "Desktop: ${NEW[desktop]}, extras: ${NEW[extras]:-none}"
+        cat > "$CHOICES" <<EOF
 # Changed with aouateos-setup on $(date -I)
-DESKTOP=$desktop
-EXTRAS="${extras% }"
-GAMER_AUTOLOGIN=$autologin
-NOTIFY=$notify
+DESKTOP=${NEW[desktop]}
+EXTRAS="${NEW[extras]}"
+GAMER_AUTOLOGIN=${NEW[autologin]}
+NOTIFY=$([ -r /etc/aouateos/notify.conf ] && echo true || echo false)
 EOF
+        rm -f /var/lib/aouateos/firstboot/{60-desktop,62-rdp,65-nvidia,70-steam,80-apps}.done \
+              /var/lib/aouateos/firstboot/complete
+        say "Installing (this can take a while; the server may reboot at the end)..."
+        /usr/sbin/aouateos-firstboot || rc=1
+    fi
+    # Network goes last: it can change the address you're connected to.
+    if [ -n "${NEW[net]:-}" ]; then
+        local f=/etc/systemd/network/30-br0.network
+        cp -a "$f" "$f.bak" 2>/dev/null
+        IFS='|' read -r mode ip gw dns <<<"${NEW[net]}"
+        if [ "$mode" = static ]; then
+            say "Network: fixed address $ip (gateway $gw). Reconnect at ${ip%/*}"
+            { echo "[Match]"; echo "Name=br0"; echo; echo "[Network]"; echo "Address=$ip"; echo "Gateway=$gw"
+              for d in $dns; do echo "DNS=$d"; done; echo "IPv6AcceptRA=yes"; } > "$f"
+        else
+            say "Network: automatic (DHCP). Find the new address in your router or on the console."
+            printf '[Match]\nName=br0\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n' > "$f"
+        fi
+        # Apply a moment after we exit, so this screen can finish.
+        systemd-run --on-active=5 --unit=aouateos-net-apply --collect \
+            /bin/sh -c 'networkctl reload && networkctl reconfigure br0' >/dev/null 2>&1 || rc=1
+    fi
+    return $rc
+}
 
-# Re-run the steps these choices drive, then the runner reboots if needed.
-rm -f /var/lib/aouateos/firstboot/{55-notify,60-desktop,65-nvidia,70-steam,80-apps}.done \
-      /var/lib/aouateos/firstboot/complete
-echo "Applying (log: /var/log/aouateos-firstboot.log)..."
-/usr/sbin/aouateos-firstboot
-tail -n 20 /var/log/aouateos-firstboot.log
+run_apply() {
+    : > "$LOG.run"
+    if [ "$FRONT" = gui ]; then
+        { apply_all 2>&1; echo "RC=$?" >> "$LOG.run"; } | tee -a "$LOG" | tee -a "$LOG.run" \
+            | sed -u 's/^/# /' | zn --progress --pulsate --auto-close --no-cancel --text "Applying..."
+    else
+        { apply_all 2>&1; echo "RC=$?" >> "$LOG.run"; } | tee -a "$LOG" | tee -a "$LOG.run"
+    fi
+    grep -q '^RC=0$' "$LOG.run"
+}
+
+review_and_apply() {
+    if [ ${#NEW[@]} -eq 0 ]; then ui_msg "Nothing to change."; return 0; fi
+    local s; s=$(summary)
+    ui_yesno "Ready to apply these changes:
+
+$s
+
+Apply now?" || return 1
+    echo "=== $(date -Is) aouateos-setup by ${ADMIN:-root}" >> "$LOG"
+    if run_apply; then
+        touch "$DONE_MARK"
+        ui_msg "Done. $(aouateos-info 2>/dev/null | grep -E '^(Address|Plex|Pi-hole|Samba|Backups)' | head -n6)
+
+Run this wizard again any time: sudo aouateos-setup (or 'AouateOS Setup' in the menu)."
+    else
+        touch "$DONE_MARK"
+        sed -i '/^RC=/d' "$LOG.run"
+        ui_msg "Some steps need attention. The details are next (also saved in $LOG)."
+        ui_text "$LOG.run"
+    fi
+    rm -f "$LOG.run"
+}
+
+# ---------------------------------------------------------------------------
+# Flow: full walkthrough the first time, menu afterwards.
+# ---------------------------------------------------------------------------
+if [ "$MODE" = auto ]; then [ -e "$DONE_MARK" ] && MODE=menu || MODE=all; fi
+
+if [ "$MODE" = all ]; then
+    ui_yesno "Welcome to AouateOS.
+
+This wizard sets up: server name and time zone, network, SSH keys, the file-sharing password, desktop and Steam, apps, Pi-hole, backups, phone alerts, the firewall and updates.
+
+Nothing changes until the last screen. Press Cancel on any step to skip it.
+Address right now: $(primary_ipv4 || echo none)
+
+Start?" || exit 0
+    for s in "${STEPS[@]}"; do "step_$s" || true; done
+    review_and_apply
+    exit 0
+fi
+
+while :; do
+    items=(); for s in "${STEPS[@]}"; do items+=("$s" "$(step_label "$s")"); done
+    items+=(all "Walk through everything" apply "Review and apply changes (${#NEW[@]} pending)")
+    if ! choice=$(ui_radio "What would you like to change? Pick a section, then 'Review and apply'." apply "${items[@]}"); then
+        [ ${#NEW[@]} -eq 0 ] && exit 0
+        ui_yesno "Discard ${#NEW[@]} unapplied change(s)?" no && exit 0
+        continue
+    fi
+    case "$choice" in
+        apply) review_and_apply; exit 0 ;;
+        all)   for s in "${STEPS[@]}"; do "step_$s" || true; done; review_and_apply; exit 0 ;;
+        *)     "step_$choice" || true ;;
+    esac
+done

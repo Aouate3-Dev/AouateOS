@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS Setup (first login)
+Exec=/usr/lib/aouateos/setup-autostart
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

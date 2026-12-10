@@ -1,0 +1,8 @@
+// AouateOS: don't nag remote-desktop users with colord / repo-refresh prompts.
+polkit.addRule(function(action, subject) {
+    if ((action.id.indexOf("org.freedesktop.color-manager.") == 0 ||
+         action.id == "org.freedesktop.packagekit.system-sources-refresh") &&
+        subject.local == false && subject.active == true) {
+        return polkit.Result.YES;
+    }
+});

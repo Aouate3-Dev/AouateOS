@@ -53,7 +53,7 @@ retry() {
 CHOICES=/etc/aouateos/install-choices.conf
 load_choices() {
     DESKTOP=xfce
-    EXTRAS="steam desktop-apps"
+    EXTRAS="steam desktop-apps rdp"
     GAMER_AUTOLOGIN=false
     NOTIFY=false
     if [ -r "$CHOICES" ]; then

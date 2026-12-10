@@ -5,14 +5,14 @@ set -euo pipefail
 . /usr/lib/aouateos/lib.sh
 load_choices
 
-common=(xorg pipewire-audio wireplumber xdg-user-dirs fonts-noto-core
+common=(xorg zenity pkexec polkitd pipewire-audio wireplumber xdg-user-dirs fonts-noto-core
         fonts-noto-color-emoji firefox-esr network-manager)
 case "$DESKTOP" in
     none)
         log "headless install: no desktop"
         exit 0 ;;
     xfce)
-        pkgs=(xfce4 xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter
+        pkgs=(xfce4 mate-polkit xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter
               light-locker pavucontrol)
         dm=lightdm ;;
     kde)
