@@ -19,6 +19,7 @@ for dir in "$ROOT"/packaging/*/; do
     stage="$STAGE_ROOT/$name"
     cp -a "$dir" "$stage"
     find "$stage" -name .keep -delete
+    find "$stage" -name __pycache__ -prune -exec rm -rf {} +
 
     sed -i "s/@VERSION@/$DISTRO_VERSION/g" "$stage/DEBIAN/control"
 

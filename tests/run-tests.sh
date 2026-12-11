@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Static checks that run anywhere (CI or a dev box). Checks whose tool is
 # missing are reported as SKIP rather than failing.
+export PYTHONDONTWRITEBYTECODE=1
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -47,7 +48,7 @@ fi
 
 echo "== python"
 mapfile -t pys < <(grep -rlE '^#!/usr/bin/(env )?python3' packaging)
-for p in "${pys[@]}"; do python3 -m py_compile "$p" 2>/dev/null || python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$p" || bad "python syntax $p"; done
+for p in "${pys[@]}"; do python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$p" || bad "python syntax $p"; done
 pass "python syntax (${#pys[@]} files)"
 # Touch calibration maths: recover a known distortion from simulated taps.
 if python3 - packaging/aouateos-desktop/usr/bin/aouateos-touch-calibrate <<'PY'
