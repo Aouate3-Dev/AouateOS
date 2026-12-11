@@ -32,10 +32,11 @@ Types: deb
 URIs: http://deb.debian.org/debian
 Suites: trixie-backports
 Components: main contrib non-free-firmware
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Signed-By: @KEYRING@
 EOF
+    sed -i "s|@KEYRING@|$(debian_keyring)|" /etc/apt/sources.list.d/aouateos-backports.sources
 fi
-retry 3 apt-get update -q
+retry 3 apt-get update -q || log "package list refresh had errors; trying anyway"
 if ! apt_install -t trixie-backports onboard onboard-common onboard-data; then
     log "backports Onboard unavailable; using Debian 13's"
     apt_install onboard onboard-data

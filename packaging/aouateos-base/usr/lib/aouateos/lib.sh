@@ -38,6 +38,19 @@ wait_online() {
 }
 
 # retry <attempts> <command...> — exponential-ish backoff.
+# The keyring the system's deb.debian.org source is signed with. A second
+# source for the same server must name the same file or apt refuses both.
+debian_keyring() {
+    local k
+    k=$(grep -rhs -A6 'deb\.debian\.org' /etc/apt/sources.list.d/*.sources 2>/dev/null \
+        | awk '/^Signed-By:/ {print $2; exit}')
+    if [ -z "$k" ]; then
+        k=/usr/share/keyrings/debian-archive-keyring.pgp
+        [ -e "$k" ] || k=/usr/share/keyrings/debian-archive-keyring.gpg
+    fi
+    echo "$k"
+}
+
 retry() {
     local n=$1 i=1
     shift
