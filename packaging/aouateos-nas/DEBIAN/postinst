@@ -36,7 +36,7 @@ NFS
         done
     fi
 
-    systemctl enable smbd.service wsdd.service avahi-daemon.service smartmontools.service >/dev/null 2>&1 || true
+    systemctl enable smbd.service wsdd2.service avahi-daemon.service smartmontools.service >/dev/null 2>&1 || true
     if [ -d /run/systemd/system ]; then
         systemctl reload-or-restart smbd.service || true
         systemctl reload aouateos-firewall.service || true

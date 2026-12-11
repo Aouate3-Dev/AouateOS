@@ -187,7 +187,7 @@ Failures send an alert if ntfy alerts are on (`sudo aouateos-notify --setup`).
 distro.conf                 name/version/suite — single source of truth
 packaging/build-debs.sh     packaging/<pkg>/ trees -> build/debs/*.deb
 packaging/aouateos-base    firewall, br0 networking, first-boot runner, updates, branding
-packaging/aouateos-nas     Samba, NFSv4, RAID/fs tools, avahi, wsdd, media share
+packaging/aouateos-nas     Samba, NFSv4, RAID/fs tools, avahi, wsdd2, media share
 packaging/aouateos-virt    KVM/QEMU, libvirt, OVMF, swtpm, noVNC, host-bridge network
 packaging/aouateos-containers  Podman + Docker-compatible socket, Quadlet
 packaging/aouateos-apps    Plex + Pi-hole first-boot installs and firewall presets

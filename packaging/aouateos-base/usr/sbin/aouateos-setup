@@ -346,7 +346,7 @@ apply_all() {
         hostnamectl set-hostname "${NEW[hostname]}" || rc=1
         sed -i "s/^\(127\.0\.1\.1[[:space:]]\+\).*/\1${NEW[hostname]}/" /etc/hosts
         grep -q '^127\.0\.1\.1' /etc/hosts || echo "127.0.1.1 ${NEW[hostname]}" >> /etc/hosts
-        systemctl try-restart avahi-daemon smbd wsdd 2>/dev/null
+        systemctl try-restart avahi-daemon smbd wsdd2 2>/dev/null
         [ "$old" != "${NEW[hostname]}" ] && say "  (Plex keeps its server name; rename it in Plex settings if you like)"
     fi
     if [ -n "${NEW[tz]:-}" ]; then

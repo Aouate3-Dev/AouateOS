@@ -5,7 +5,7 @@ Maintainer: Chris Aouate <chris.aouate@outlook.com>
 Section: admin
 Priority: optional
 Depends: aouateos-base (= @VERSION@), samba, samba-vfs-modules, nfs-kernel-server,
- mdadm, lvm2, xfsprogs, btrfs-progs, avahi-daemon, wsdd, smartmontools, hdparm,
+ mdadm, lvm2, xfsprogs, btrfs-progs, avahi-daemon, wsdd2, smartmontools, hdparm,
  parted
 Description: AouateOS NAS stack
  Samba (standalone, macOS-friendly defaults) and NFSv4 file sharing,

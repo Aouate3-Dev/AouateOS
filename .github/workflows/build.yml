@@ -27,8 +27,10 @@ jobs:
       options: --privileged
     steps:
       - name: Install live-build
-        run: apt-get update && apt-get install -y live-build dpkg-dev xz-utils git ca-certificates
+        run: apt-get update && apt-get install -y live-build dpkg-dev xz-utils git ca-certificates python3
       - uses: actions/checkout@v4
+      - name: Check package names against Debian
+        run: tests/check-packages.sh
       - name: Build ISO
         run: scripts/build-iso.sh --native
       - uses: actions/upload-artifact@v4
