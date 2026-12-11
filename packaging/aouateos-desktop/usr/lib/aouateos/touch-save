@@ -1,0 +1,50 @@
+#!/bin/bash
+# Root helper for aouateos-touch-calibrate (run through pkexec).
+#
+#   touch-save save "<device name>" "<a b c d e f>" "<output or empty>"
+#   touch-save reset
+#   touch-save show
+#
+# Writes the libinput calibration matrix as a udev property so it applies on
+# X11, Wayland and the login screen, and remembers which monitor the
+# touchscreen belongs to (applied at login by touch-session).
+set -euo pipefail
+RULE=/etc/udev/rules.d/99-aouateos-touch-calibration.rules
+CONF=/etc/aouateos/touch.conf
+
+case "${1:-}" in
+    save)
+        [ "$(id -u)" -eq 0 ] || { echo "needs root" >&2; exit 1; }
+        name=${2:-}; matrix=${3:-}; output=${4:-}
+        # Validate everything that ends up in a udev rule or shell-read file.
+        [[ "$name" =~ ^[][A-Za-z0-9\ ._:,/\(\)+-]{1,120}$ ]] || { echo "bad device name" >&2; exit 2; }
+        num='-?[0-9]+(\.[0-9]+)?'
+        [[ "$matrix" =~ ^$num( $num){5}$ ]] || { echo "bad matrix" >&2; exit 2; }
+        [[ -z "$output" || "$output" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || { echo "bad output name" >&2; exit 2; }
+        # udev matches with shell globs; neutralise glob characters in the name.
+        pattern=${name//[\[\]\*\?]/?}
+        install -d /etc/aouateos
+        {
+            echo "# Written by aouateos-touch-calibrate on $(date -I). Remove with:"
+            echo "#   aouateos-touch-calibrate --reset"
+            echo "ACTION==\"add|change\", SUBSYSTEM==\"input\", KERNEL==\"event*\", ATTRS{name}==\"$pattern\", ENV{LIBINPUT_CALIBRATION_MATRIX}=\"$matrix\""
+        } > "$RULE"
+        {
+            echo "# Touchscreen settings (aouateos-touch-calibrate)"
+            echo "TOUCH_DEVICE=$name"
+            echo "TOUCH_OUTPUT=$output"
+            echo "TOUCH_MATRIX=\"$matrix\""
+        } > "$CONF"
+        udevadm control --reload
+        udevadm trigger --subsystem-match=input --action=change
+        echo "saved calibration for $name${output:+ on $output}" ;;
+    reset)
+        [ "$(id -u)" -eq 0 ] || { echo "needs root" >&2; exit 1; }
+        rm -f "$RULE" "$CONF"
+        udevadm control --reload
+        udevadm trigger --subsystem-match=input --action=change
+        echo "touchscreen calibration removed" ;;
+    show)
+        if [ -r "$CONF" ]; then grep -v '^#' "$CONF"; else echo "no saved calibration"; fi ;;
+    *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

@@ -10,14 +10,21 @@ db_metaget aouateos/desktop description >/dev/null 2>&1 \
 db_fget aouateos/extras seen || true
 EXTRAS_PRESEEDED=$RET
 
-# Pre-select the NVIDIA driver when an NVIDIA display controller exists.
+# Pre-select the NVIDIA driver / touchscreen support when the hardware exists.
+extras="steam, desktop-apps, rdp"
 for d in /sys/bus/pci/devices/*; do
-    [ "$EXTRAS_PRESEEDED" = true ] && break
     [ "$(cat "$d/vendor" 2>/dev/null)" = "0x10de" ] || continue
-    case "$(cat "$d/class" 2>/dev/null)" in
-        0x03*) db_set aouateos/extras "steam, nvidia, desktop-apps, rdp" ;;
-    esac
+    case "$(cat "$d/class" 2>/dev/null)" in 0x03*) extras="$extras, nvidia" ;; esac
 done
+# A touchscreen is an input device with the INPUT_PROP_DIRECT property (bit 1)
+# and absolute axes; pens on screens count too.
+for d in /sys/class/input/input*; do
+    p=$(cat "$d/properties" 2>/dev/null) || continue
+    a=$(cat "$d/capabilities/abs" 2>/dev/null) || continue
+    [ "$a" != 0 ] || continue
+    if [ $(( 0x${p##* } & 2 )) -ne 0 ]; then extras="$extras, touch"; break; fi
+done
+[ "$EXTRAS_PRESEEDED" = true ] || db_set aouateos/extras "$extras"
 
 db_input critical aouateos/desktop || true
 db_go || true

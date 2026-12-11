@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS touchscreen mapping
+Exec=/usr/lib/aouateos/touch-session
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

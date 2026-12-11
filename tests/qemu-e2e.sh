@@ -123,6 +123,11 @@ if [ "$PROFILE" = desktop ]; then
     check "RDP server running"       "systemctl is-active xrdp && ss -lnt 'sport = :3389' | grep -q 3389"
     check "RDP firewall preset"      "test -e /etc/aouateos/firewall.d/rdp.nft"
     check "Setup wizard in menu"     "test -e /usr/share/applications/aouateos-setup.desktop"
+    # The desktop preseed turns touch support on (the VM has no touchscreen).
+    check "On-screen keyboard installed" "dpkg -s onboard >/dev/null"
+    check "Greeter on-screen keyboard" "grep -q '^keyboard=onboard' /etc/lightdm/lightdm-gtk-greeter.conf.d/50-aouateos-touch.conf"
+    check "Calibration in menu"      "test -e /usr/local/share/applications/aouateos-touch-calibrate.desktop"
+    check "Calibration helper packaged" "test -x /usr/lib/aouateos/touch-save && test -x /usr/bin/aouateos-touch-calibrate"
     check "Steam firewall preset"    "test -e /etc/aouateos/firewall.d/steam.nft"
 fi
 sudo_vm aouateos-info > "$OUT/aouateos-info.txt" 2>&1 || true

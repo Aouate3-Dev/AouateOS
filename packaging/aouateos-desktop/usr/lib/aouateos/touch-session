@@ -1,0 +1,16 @@
+#!/bin/bash
+# At desktop login (X11): tie the touchscreen to its own monitor, as chosen
+# in aouateos-touch-calibrate. Single-monitor setups need nothing here; the
+# calibration itself comes from udev.
+CONF=/etc/aouateos/touch.conf
+[ -r "$CONF" ] && [ -n "${DISPLAY:-}" ] || exit 0
+[ "${XDG_SESSION_TYPE:-x11}" = x11 ] || exit 0
+dev=$(sed -n 's/^TOUCH_DEVICE=//p' "$CONF")
+out=$(sed -n 's/^TOUCH_OUTPUT=//p' "$CONF")
+[ -n "$dev" ] && [ -n "$out" ] || exit 0
+sleep 2   # let the session finish setting up monitors
+xrandr --listactivemonitors 2>/dev/null | grep -qw -- "$out" || exit 0
+for id in $(xinput list --id-only 2>/dev/null); do
+    [ "$(xinput list --name-only "$id" 2>/dev/null)" = "$dev" ] && xinput map-to-output "$id" "$out"
+done
+exit 0

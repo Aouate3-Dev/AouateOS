@@ -1,0 +1,377 @@
+#!/usr/bin/python3
+"""AouateOS touchscreen calibration.
+
+Run from the desktop menu ("Touchscreen calibration") or a terminal:
+
+    aouateos-touch-calibrate              calibrate (asks which screen/device)
+    aouateos-touch-calibrate --reset      remove the saved calibration
+    aouateos-touch-calibrate --list       show touch devices and the saved state
+
+Tap the crosshair in each corner and the centre. The result is applied
+right away, you tap a test target to check it, and you have 15 seconds to
+keep it before it reverts. Saved calibrations are written as a udev rule
+(libinput calibration matrix), so they apply on X11 and Wayland, on the
+login screen, and for every user. On multi-monitor setups the touchscreen
+is also tied to its own monitor.
+
+Calibrating needs an X11 session (XFCE, Cinnamon, or "Plasma (X11)" at the
+login screen); the saved result then works in Wayland sessions too.
+"""
+import os
+import re
+import subprocess
+import sys
+
+SAVE_HELPER = "/usr/lib/aouateos/touch-save"
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+# Targets in normalised screen coordinates: 4 corners (inset) + centre.
+TARGETS = [(0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9), (0.5, 0.5)]
+
+
+# --------------------------------------------------------------------------
+# Maths (kept free of Tk so tests/run-tests.sh can check it)
+# --------------------------------------------------------------------------
+def _solve3(m, v):
+    """Solve a 3x3 linear system by Cramer's rule."""
+    def det(a):
+        return (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+                - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+                + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
+    d = det(m)
+    if abs(d) < 1e-12:
+        raise ValueError("taps are too close together to calibrate")
+    out = []
+    for col in range(3):
+        mc = [row[:] for row in m]
+        for r in range(3):
+            mc[r][col] = v[r]
+        out.append(det(mc) / d)
+    return out
+
+
+def fit_affine(measured, targets):
+    """Least-squares affine map so that target ~= M * measured.
+
+    measured/targets: lists of (x, y) in normalised [0..1] coordinates.
+    Returns [a, b, c, d, e, f] for the libinput calibration matrix
+    | a b c |
+    | d e f |
+    | 0 0 1 |
+    """
+    if len(measured) < 3:
+        raise ValueError("need at least 3 points")
+    sxx = sum(x * x for x, _ in measured)
+    sxy = sum(x * y for x, y in measured)
+    syy = sum(y * y for _, y in measured)
+    sx = sum(x for x, _ in measured)
+    sy = sum(y for _, y in measured)
+    n = float(len(measured))
+    normal = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]]
+    rows = []
+    for k in range(2):
+        t = [p[k] for p in targets]
+        rhs = [sum(m[0] * tv for m, tv in zip(measured, t)),
+               sum(m[1] * tv for m, tv in zip(measured, t)),
+               sum(t)]
+        rows.extend(_solve3(normal, rhs))
+    return rows
+
+
+def max_error(matrix, measured, targets):
+    a, b, c, d, e, f = matrix
+    worst = 0.0
+    for (x, y), (tx, ty) in zip(measured, targets):
+        worst = max(worst, abs(a * x + b * y + c - tx), abs(d * x + e * y + f - ty))
+    return worst
+
+
+def sane(matrix):
+    """Reject results that would make the screen unusable (e.g. a tap
+    landed far from the target)."""
+    a, b, c, d, e, f = matrix
+    return (0.5 < abs(a) + abs(b) < 2.0 and 0.5 < abs(d) + abs(e) < 2.0
+            and abs(c) < 1.0 and abs(f) < 1.0)
+
+
+# --------------------------------------------------------------------------
+# X11 helpers
+# --------------------------------------------------------------------------
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+
+def touch_devices():
+    """[(xinput id, name, device node)] for touchscreens/pens via xinput."""
+    out = []
+    ids = run("xinput", "list", "--id-only").stdout.split()
+    for i in ids:
+        props = run("xinput", "list-props", i).stdout
+        if "libinput Calibration Matrix" not in props:
+            continue
+        m = re.search(r'Device Node \(\d+\):\s*"([^"]+)"', props)
+        node = m.group(1) if m else ""
+        if not node:
+            continue
+        udev = run("udevadm", "info", "-q", "property", "-n", node).stdout
+        if "ID_INPUT_TOUCHSCREEN=1" not in udev and "ID_INPUT_TABLET=1" not in udev:
+            continue
+        name = run("xinput", "list", "--name-only", i).stdout.strip()
+        out.append((i, name, node))
+    return out
+
+
+def monitors():
+    """[(name, x, y, w, h)] of active monitors."""
+    res = []
+    for line in run("xrandr", "--listactivemonitors").stdout.splitlines()[1:]:
+        m = re.search(r"(\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)\s+(\S+)$", line.strip())
+        if m:
+            w, h, x, y, name = m.groups()
+            res.append((name, int(x), int(y), int(w), int(h)))
+    return res
+
+
+def get_matrix(dev_id):
+    props = run("xinput", "list-props", dev_id).stdout
+    m = re.search(r"libinput Calibration Matrix \(\d+\):\s*(.+)", props)
+    if not m:
+        return IDENTITY[:]
+    vals = [float(v) for v in m.group(1).replace(",", " ").split()]
+    return vals[:6] if len(vals) >= 6 else IDENTITY[:]
+
+
+def set_matrix(dev_id, matrix):
+    vals = [f"{v:.6f}" for v in matrix] + ["0", "0", "1"]
+    run("xinput", "set-prop", dev_id, "libinput Calibration Matrix", *vals)
+
+
+def map_to_output(dev_id, output):
+    if output:
+        run("xinput", "map-to-output", dev_id, output)
+
+
+def save(name, matrix, output):
+    args = ["pkexec", SAVE_HELPER, "save", name, " ".join(f"{v:.6f}" for v in matrix), output or ""]
+    return run(*args)
+
+
+# --------------------------------------------------------------------------
+# UI
+# --------------------------------------------------------------------------
+def pick(root, title, prompt, options):
+    """Big touch-friendly chooser; returns the index or None."""
+    import tkinter as tk
+    win = tk.Toplevel(root)
+    win.title(title)
+    win.attributes("-topmost", True)
+    choice = {"i": None}
+    tk.Label(win, text=prompt, font=("Sans", 16), wraplength=700, pady=16).pack(padx=20)
+    for i, label in enumerate(options):
+        tk.Button(win, text=label, font=("Sans", 16), height=2,
+                  command=lambda i=i: (choice.update(i=i), win.destroy())).pack(fill="x", padx=20, pady=6)
+    tk.Button(win, text="Cancel", font=("Sans", 14), command=win.destroy).pack(pady=14)
+    win.grab_set()
+    root.wait_window(win)
+    return choice["i"]
+
+
+def message(root, text):
+    import tkinter.messagebox as mb
+    mb.showinfo("Touchscreen calibration", text, parent=root)
+
+
+class Capture:
+    """Full-screen window on one monitor that shows crosshairs and records taps."""
+
+    def __init__(self, root, mon, points, title):
+        import tkinter as tk
+        self.tk = tk
+        self.name, self.mx, self.my, self.mw, self.mh = mon
+        self.points = points
+        self.hits = []
+        self.win = tk.Toplevel(root)
+        self.win.overrideredirect(True)
+        self.win.geometry(f"{self.mw}x{self.mh}+{self.mx}+{self.my}")
+        self.win.attributes("-topmost", True)
+        self.c = tk.Canvas(self.win, bg="#101418", highlightthickness=0, cursor="crosshair")
+        self.c.pack(fill="both", expand=True)
+        self.c.create_text(self.mw / 2, self.mh * 0.3, fill="#e8eef4", font=("Sans", 20),
+                           text=title, justify="center", width=self.mw * 0.8)
+        self.status = self.c.create_text(self.mw / 2, self.mh * 0.3 + 70, fill="#9fb3c8",
+                                         font=("Sans", 14), text="")
+        self.c.bind("<ButtonPress-1>", self.tap)
+        self.win.bind("<Escape>", lambda e: self.close(cancel=True))
+        self.cancelled = False
+        self.win.after(60000, lambda: self.close(cancel=True))   # give up after a minute
+        self.draw()
+        self.win.focus_force()
+        try:
+            self.win.grab_set_global()
+        except tk.TclError:
+            pass
+
+    def draw(self):
+        self.c.delete("target")
+        if len(self.hits) >= len(self.points):
+            return
+        tx, ty = self.points[len(self.hits)]
+        x, y, r = tx * self.mw, ty * self.mh, 28
+        for rr, col in ((r, "#ff5a5a"), (r / 2, "#ffd25a")):
+            self.c.create_oval(x - rr, y - rr, x + rr, y + rr, outline=col, width=3, tags="target")
+        self.c.create_line(x - 2 * r, y, x + 2 * r, y, fill="#ffffff", width=2, tags="target")
+        self.c.create_line(x, y - 2 * r, x, y + 2 * r, fill="#ffffff", width=2, tags="target")
+        self.c.itemconfigure(self.status, text=f"Point {len(self.hits) + 1} of {len(self.points)}   (Esc to cancel)")
+
+    def tap(self, ev):
+        x = (ev.x_root - self.mx) / float(self.mw)
+        y = (ev.y_root - self.my) / float(self.mh)
+        self.hits.append((x, y))
+        if len(self.hits) >= len(self.points):
+            self.close()
+        else:
+            self.draw()
+
+    def close(self, cancel=False):
+        if not self.win.winfo_exists():
+            return
+        self.cancelled = cancel or len(self.hits) < len(self.points)
+        try:
+            self.win.grab_release()
+        except self.tk.TclError:
+            pass
+        self.win.destroy()
+
+
+def confirm_keep(root, mon, seconds=15):
+    """Test screen: tap anywhere to see where it lands; Keep or revert."""
+    import tkinter as tk
+    name, mx, my, mw, mh = mon
+    win = tk.Toplevel(root)
+    win.overrideredirect(True)
+    win.geometry(f"{mw}x{mh}+{mx}+{my}")
+    win.attributes("-topmost", True)
+    c = tk.Canvas(win, bg="#101418", highlightthickness=0)
+    c.pack(fill="both", expand=True)
+    c.create_text(mw / 2, mh * 0.2, fill="#e8eef4", font=("Sans", 20), width=mw * 0.8,
+                  text="Tap around the screen: a dot appears where each tap lands.\n"
+                       "If it follows your finger, press Keep.")
+    left = {"s": seconds, "keep": False}
+    timer = c.create_text(mw / 2, mh * 0.2 + 80, fill="#ffd25a", font=("Sans", 16), text="")
+    c.bind("<ButtonPress-1>", lambda e: c.create_oval(e.x - 8, e.y - 8, e.x + 8, e.y + 8,
+                                                      fill="#5aff9b", outline=""))
+    frame = tk.Frame(win, bg="#101418")
+    frame.place(relx=0.5, rely=0.75, anchor="center")
+    tk.Button(frame, text="Keep", font=("Sans", 20), width=10, height=2,
+              command=lambda: (left.update(keep=True), win.destroy())).pack(side="left", padx=20)
+    tk.Button(frame, text="Undo", font=("Sans", 20), width=10, height=2,
+              command=win.destroy).pack(side="left", padx=20)
+
+    def tick():
+        if not win.winfo_exists():
+            return
+        if left["s"] <= 0:
+            win.destroy()
+            return
+        c.itemconfigure(timer, text=f"Going back to the old calibration in {left['s']} s")
+        left["s"] -= 1
+        win.after(1000, tick)
+    tick()
+    win.focus_force()
+    root.wait_window(win)
+    return left["keep"]
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if args and args[0] == "--reset":
+        r = run("pkexec", SAVE_HELPER, "reset")
+        print(r.stdout or r.stderr, end="")
+        for i, _, _ in touch_devices() if os.environ.get("DISPLAY") else []:
+            set_matrix(i, IDENTITY)
+        return r.returncode
+    if args and args[0] == "--list":
+        for i, name, node in touch_devices():
+            print(f"{i}\t{name}\t{node}\tmatrix={get_matrix(i)}")
+        print(run(SAVE_HELPER, "show").stdout, end="")
+        return 0
+
+    import tkinter as tk
+    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
+        root = tk.Tk() if os.environ.get("DISPLAY") else None
+        text = ("Calibration needs an X11 session.\n\nLog out, pick \"Plasma (X11)\" (or XFCE / "
+                "Cinnamon) at the login screen, and run Touchscreen calibration again. The saved "
+                "calibration then works in Wayland sessions too.")
+        if root:
+            root.withdraw()
+            message(root, text)
+        else:
+            print(text, file=sys.stderr)
+        return 1
+
+    root = tk.Tk()
+    root.withdraw()
+    devs = touch_devices()
+    if not devs:
+        message(root, "No touchscreen found.\n\nIf one is connected, check that it shows up in "
+                      "'xinput list'. Some USB touch panels need a replug after boot.")
+        return 1
+    dev = devs[0]
+    if len(devs) > 1:
+        i = pick(root, "Touchscreen calibration", "Which touch device?", [d[1] for d in devs])
+        if i is None:
+            return 1
+        dev = devs[i]
+    mons = monitors() or [("", 0, 0, root.winfo_screenwidth(), root.winfo_screenheight())]
+    mon = mons[0]
+    if len(mons) > 1:
+        i = pick(root, "Touchscreen calibration", "Which monitor is the touchscreen?",
+                 [f"{m[0]}  ({m[3]}x{m[4]})" for m in mons])
+        if i is None:
+            return 1
+        mon = mons[i]
+    output = mon[0] if len(mons) > 1 else ""
+
+    dev_id, dev_name, _ = dev
+    old = get_matrix(dev_id)
+    # Measure with no calibration applied, tied to the chosen monitor.
+    set_matrix(dev_id, IDENTITY)
+    map_to_output(dev_id, output)
+    cap = Capture(root, mon, TARGETS,
+                  "Touchscreen calibration\nTap the centre of each crosshair with your finger "
+                  "(or pen). Take your time; accuracy matters more than speed.")
+    root.wait_window(cap.win)
+    if cap.cancelled:
+        set_matrix(dev_id, old)
+        return 1
+    try:
+        matrix = fit_affine(cap.hits, TARGETS)
+    except ValueError as e:
+        set_matrix(dev_id, old)
+        message(root, f"Couldn't calibrate: {e}. Try again.")
+        return 1
+    err = max_error(matrix, cap.hits, TARGETS)
+    if not sane(matrix) or err > 0.05:
+        set_matrix(dev_id, old)
+        message(root, "Those taps didn't line up (one may have missed its crosshair). "
+                      "Nothing was changed; run the calibration again.")
+        return 1
+    set_matrix(dev_id, matrix)
+    if not confirm_keep(root, mon):
+        set_matrix(dev_id, old)
+        message(root, "Calibration undone; nothing was saved.")
+        return 1
+    r = save(dev_name, matrix, output)
+    if r.returncode != 0:
+        message(root, "The calibration works for now but couldn't be saved "
+                      f"(password prompt cancelled?).\n\n{r.stderr.strip()}")
+        return 1
+    message(root, "Saved. The calibration applies after every restart, on the login "
+                  "screen and for all users.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

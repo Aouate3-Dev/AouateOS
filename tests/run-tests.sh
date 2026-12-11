@@ -26,14 +26,14 @@ for deb in build/debs/*.deb; do
         bad "$n Depends syntax"
     fi
     # Executables really are executable inside the .deb.
-    if dpkg-deb -c "$deb" | awk '$1 ~ /^-/ && $6 ~ /\/(usr\/sbin|firstboot\.d)\/./ && $1 !~ /^-rwx/ {print; e=1} END {exit !e}' >/dev/null; then
+    if dpkg-deb -c "$deb" | awk '$1 ~ /^-/ && $6 ~ /\/(usr\/sbin|usr\/bin|firstboot\.d)\/./ && $1 !~ /^-rwx/ {print; e=1} END {exit !e}' >/dev/null; then
         bad "$n has non-executable scripts"
     fi
 done
 pass "control fields and permissions"
 
 echo "== shell scripts"
-mapfile -t scripts < <(grep -rlE '^#!(/usr/bin/env bash|/bin/bash|/bin/sh)' packaging scripts tests iso/auto iso/config/hooks | grep -v '/build/')
+mapfile -t scripts < <(grep -rlE '^#!(/usr/bin/env bash|/bin/bash|/bin/sh)' packaging scripts tests iso/auto iso/config/hooks iso/config/includes.installer | grep -v '/build/')
 for s in "${scripts[@]}"; do
     case "$(head -1 "$s")" in *sh) ;; esac
     if head -1 "$s" | grep -q bash; then bash -n "$s" || bad "bash -n $s"; else sh -n "$s" || bad "sh -n $s"; fi
@@ -44,6 +44,33 @@ if have shellcheck; then
 else
     skip shellcheck "not installed"
 fi
+
+echo "== python"
+mapfile -t pys < <(grep -rlE '^#!/usr/bin/(env )?python3' packaging)
+for p in "${pys[@]}"; do python3 -m py_compile "$p" 2>/dev/null || python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$p" || bad "python syntax $p"; done
+pass "python syntax (${#pys[@]} files)"
+# Touch calibration maths: recover a known distortion from simulated taps.
+if python3 - packaging/aouateos-desktop/usr/bin/aouateos-touch-calibrate <<'PY'
+import importlib.machinery, importlib.util, random, sys
+loader = importlib.machinery.SourceFileLoader("cal", sys.argv[1])
+spec = importlib.util.spec_from_loader("cal", loader); cal = importlib.util.module_from_spec(spec); loader.exec_module(cal)
+true = [0.95, 0.03, 0.02, -0.02, 1.04, -0.03]          # raw -> screen
+a, b, c, d, e, f = true
+det = a * e - b * d
+def raw_for(tx, ty):                                       # invert to simulate where a tap reads
+    x, y = tx - c, ty - f
+    return ((e * x - b * y) / det, (-d * x + a * y) / det)
+random.seed(1)
+meas = [tuple(v + random.uniform(-0.002, 0.002) for v in raw_for(*t)) for t in cal.TARGETS]
+m = cal.fit_affine(meas, cal.TARGETS)
+assert all(abs(p - q) < 0.02 for p, q in zip(m, true)), m
+assert cal.sane(m) and cal.max_error(m, meas, cal.TARGETS) < 0.01
+ident = cal.fit_affine(cal.TARGETS, cal.TARGETS)
+assert all(abs(p - q) < 1e-9 for p, q in zip(ident, cal.IDENTITY)), ident
+bad = list(meas); bad[2] = (0.1, 0.1)                       # a missed tap
+assert cal.max_error(cal.fit_affine(bad, cal.TARGETS), bad, cal.TARGETS) > 0.05
+PY
+then pass "touch calibration maths"; else bad "touch calibration maths"; fi
 
 echo "== firewall"
 if have nft; then

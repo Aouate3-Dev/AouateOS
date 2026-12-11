@@ -13,12 +13,13 @@ Description: Desktop environment
 
 Template: aouateos/extras
 Type: multiselect
-Choices-C: steam, nvidia, desktop-apps, rdp, homeassistant, jellyfin, arr
-Choices: Steam (game streaming with Steam Remote Play), NVIDIA proprietary driver (gaming + Plex hardware transcoding), Desktop apps (Firefox, VLC, LibreOffice, GParted), Remote desktop (RDP from Windows/Mac/phone), Home Assistant (home automation), Jellyfin (media server alongside Plex), Media automation (Sonarr, Radarr, Prowlarr, qBittorrent)
+Choices-C: steam, nvidia, desktop-apps, rdp, touch, homeassistant, jellyfin, arr
+Choices: Steam (game streaming with Steam Remote Play), NVIDIA proprietary driver (gaming + Plex hardware transcoding), Desktop apps (Firefox, VLC, LibreOffice, GParted), Remote desktop (RDP from Windows/Mac/phone), Touchscreen (on-screen keyboard and calibration), Home Assistant (home automation), Jellyfin (media server alongside Plex), Media automation (Sonarr, Radarr, Prowlarr, qBittorrent)
 Default: steam, desktop-apps, rdp
 Description: Extra software to install on first boot
  Steam and the desktop apps need a desktop environment. The NVIDIA driver
- is pre-selected when an NVIDIA graphics card is detected.
+ is pre-selected when an NVIDIA graphics card is detected, and Touchscreen
+ when a touchscreen is detected.
  .
  Selecting Steam means you accept the Steam Subscriber Agreement
  (https://store.steampowered.com/subscriber_agreement/).

@@ -207,6 +207,7 @@ step_desktop() {
         nvidia "NVIDIA driver (gaming + Plex hardware transcoding)" \
         desktop-apps "Desktop apps (VLC, LibreOffice, Back In Time, disks)" \
         rdp "Remote desktop (RDP: connect from Windows/Mac/phone)" \
+        touch "Touchscreen (on-screen keyboard, calibration)$(has_touchscreen && echo ' - detected')" \
         homeassistant "Home Assistant" \
         jellyfin "Jellyfin (media server)" \
         arr "Sonarr, Radarr, Prowlarr, qBittorrent") || return 1
@@ -417,7 +418,7 @@ EXTRAS="${NEW[extras]}"
 GAMER_AUTOLOGIN=${NEW[autologin]}
 NOTIFY=$([ -r /etc/aouateos/notify.conf ] && echo true || echo false)
 EOF
-        rm -f /var/lib/aouateos/firstboot/{60-desktop,62-rdp,65-nvidia,70-steam,80-apps}.done \
+        rm -f /var/lib/aouateos/firstboot/{60-desktop,62-rdp,64-touch,65-nvidia,70-steam,80-apps}.done \
               /var/lib/aouateos/firstboot/complete
         say "Installing (this can take a while; the server may reboot at the end)..."
         /usr/sbin/aouateos-firstboot || rc=1
@@ -498,6 +499,7 @@ fi
 
 while :; do
     items=(); for s in "${STEPS[@]}"; do items+=("$s" "$(step_label "$s")"); done
+    [ -x /usr/bin/aouateos-touch-calibrate ] && has_extra touch && items+=(calibrate "Calibrate the touchscreen")
     items+=(all "Walk through everything" apply "Review and apply changes (${#NEW[@]} pending)")
     if ! choice=$(ui_radio "What would you like to change? Pick a section, then 'Review and apply'." apply "${items[@]}"); then
         [ ${#NEW[@]} -eq 0 ] && exit 0
@@ -506,6 +508,14 @@ while :; do
     fi
     case "$choice" in
         apply) review_and_apply; exit 0 ;;
+        calibrate)
+            if [ "$FRONT" = gui ] && [ -n "$ADMIN" ]; then
+                runuser -u "$ADMIN" -- env DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" \
+                    XDG_SESSION_TYPE="${XDG_SESSION_TYPE:-x11}" /usr/bin/aouateos-touch-calibrate || true
+            else
+                ui_msg "Calibration needs the touchscreen itself: on the server's desktop, open
+Touchscreen calibration from the menu (or run aouateos-touch-calibrate)."
+            fi ;;
         all)   for s in "${STEPS[@]}"; do "step_$s" || true; done; review_and_apply; exit 0 ;;
         *)     "step_$choice" || true ;;
     esac

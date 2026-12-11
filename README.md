@@ -132,6 +132,27 @@ TLS only, LAN-only firewall preset, no root logins, and only members of the
 `rdp-users` group (admins are added automatically). For access from outside
 your home use a VPN; don't forward 3389 on your router.
 
+## Touchscreens
+
+Picked automatically in the installer when a touchscreen is detected (or tick
+**Touchscreen** in `aouateos-setup`). Tap, drag and scrolling work on every
+desktop through libinput; the touch option adds:
+
+- **On-screen keyboard**: Onboard on XFCE, Cinnamon and KDE (X11). It pops up
+  when you tap a text field, with a floating button to open it by hand.
+  Cinnamon's built-in keyboard and Plasma's Maliit keyboard (Wayland) are set
+  up too. Uses the trixie-backports Onboard, which fixes Debian 13's build.
+- **Login screen keyboard**: LightDM (accessibility menu), Slick greeter, and
+  SDDM's Qt virtual keyboard on KDE.
+- **Calibration**: "Touchscreen calibration" in the menu (or
+  `aouateos-touch-calibrate`). Tap five crosshairs, check the result on a
+  test screen, and keep it within 15 seconds or it reverts. Saved as a udev
+  libinput calibration matrix, so it applies to X11, Wayland, the login
+  screen and every user. With several monitors it also asks which one is the
+  touchscreen and ties touch to it. `--reset` removes it, `--list` shows it.
+  Calibrating needs an X11 session (on KDE pick "Plasma (X11)" once).
+- Pen/tablet drivers (Wacom), rotation sensors, and finger scrolling in Firefox.
+
 ## Testing the installer
 
 `make iso` builds a hybrid ISO (boots from USB or DVD, UEFI or legacy BIOS)

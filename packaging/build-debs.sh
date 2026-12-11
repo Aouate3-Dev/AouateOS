@@ -31,6 +31,8 @@ for dir in "$ROOT"/packaging/*/; do
                "$stage"/usr/lib/"$DISTRO_ID"/*-notify \
                "$stage"/etc/smartmontools/run.d/* \
                "$stage"/usr/lib/"$DISTRO_ID"/setup-autostart \
+               "$stage"/usr/lib/"$DISTRO_ID"/touch-save \
+               "$stage"/usr/lib/"$DISTRO_ID"/touch-session \
                "$stage"/DEBIAN/{preinst,postinst,prerm,postrm}; do
         [ -f "$exe" ] && chmod 0755 "$exe"
     done

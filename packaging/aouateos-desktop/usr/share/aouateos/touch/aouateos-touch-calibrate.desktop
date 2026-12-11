@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Touchscreen calibration
+Comment=Make taps land where your finger is; choose the touch monitor
+Exec=/usr/bin/aouateos-touch-calibrate
+Icon=input-tablet
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=touch;touchscreen;calibrate;pen;

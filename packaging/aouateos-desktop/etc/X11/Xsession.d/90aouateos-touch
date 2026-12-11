@@ -1,0 +1,3 @@
+# AouateOS: let Firefox use touch events on X11 (finger scrolling and
+# pinch-zoom instead of text selection). Harmless without a touchscreen.
+export MOZ_USE_XINPUT2=1

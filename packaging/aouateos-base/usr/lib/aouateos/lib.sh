@@ -60,10 +60,25 @@ load_choices() {
         # shellcheck source=/dev/null
         . "$CHOICES"
     fi
-    if has_nvidia_gpu && ! has_extra nvidia; then
-        # Default to the driver when the card is there and nothing said no.
-        [ -r "$CHOICES" ] || EXTRAS="$EXTRAS nvidia"
+    # Without saved answers, default to the hardware that is present.
+    if [ ! -r "$CHOICES" ]; then
+        has_nvidia_gpu && EXTRAS="$EXTRAS nvidia"
+        has_touchscreen && EXTRAS="$EXTRAS touch"
     fi
+    return 0
+}
+
+# A touchscreen (or screen pen): an input device with INPUT_PROP_DIRECT and
+# absolute axes.
+has_touchscreen() {
+    local d p a
+    for d in /sys/class/input/input*; do
+        p=$(cat "$d/properties" 2>/dev/null) || continue
+        a=$(cat "$d/capabilities/abs" 2>/dev/null) || continue
+        [ "$a" != 0 ] || continue
+        [ $(( 0x${p##* } & 2 )) -ne 0 ] && return 0
+    done
+    return 1
 }
 has_extra() { case " ${EXTRAS:-} " in *" $1 "*) return 0 ;; esac; return 1; }
 
