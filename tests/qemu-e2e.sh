@@ -25,6 +25,8 @@ HTTPP=$((8700 + RANDOM % 200))
 log() { printf '[e2e %s] %s\n' "$(date +%T)" "$*"; }
 die() { log "FAIL: $*"; exit 1; }
 
+CPUS=$(nproc); [ "$CPUS" -gt 4 ] && CPUS=4
+
 # --- firmware --------------------------------------------------------------
 CODE=/usr/share/OVMF/OVMF_CODE_4M.fd; VARS=/usr/share/OVMF/OVMF_VARS_4M.fd
 [ -f "$CODE" ] || { CODE=/usr/share/OVMF/OVMF_CODE.fd; VARS=/usr/share/OVMF/OVMF_VARS.fd; }
@@ -57,20 +59,20 @@ sleep 1
 
 # --- 1. unattended install ---------------------------------------------------
 log "installing ($PROFILE) — serial log: $OUT/install-serial.log"
-timeout 90m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp 4 -m 6144 "${FW[@]}" \
+timeout 40m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "${FW[@]}" \
     -drive "file=$OUT/disk.qcow2,if=virtio,format=qcow2" \
     -drive "file=$ISO,media=cdrom,readonly=on" \
     -kernel "$KERNEL" -initrd "$INITRD" \
     -append "auto=true priority=critical locale=en_US.UTF-8 keymap=us hostname=aouateos-test domain=lan url=http://10.0.2.2:$HTTPP/$PROFILE.cfg console=ttyS0,115200n8 ---" \
     -nic "user,model=virtio-net-pci" \
     -display none -serial "file:$OUT/install-serial.log" -no-reboot \
-    || die "installer did not finish (timeout or QEMU error); see install-serial.log"
+    || { log "---- installer console (last 60 lines) ----"; tail -n 60 "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-200; die "installer did not finish (timeout or QEMU error)"; }
 grep -qiE 'aouateos-choices|late_command' "$OUT/install-serial.log" || true
 log "install finished"
 
 # --- 2. boot the installed system --------------------------------------------
 log "booting installed system — serial log: $OUT/boot-serial.log"
-qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp 4 -m 6144 "${FW[@]}" \
+qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "${FW[@]}" \
     -drive "file=$OUT/disk.qcow2,if=virtio,format=qcow2" \
     -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$SSHP-:22" \
     -display none -serial "file:$OUT/boot-serial.log" &
@@ -85,10 +87,33 @@ sudo_vm() { ssh_vm "echo $PW | sudo -S -p '' $*"; }
 for i in $(seq 1 90); do ssh_vm true 2>/dev/null && break; sleep 10; [ "$i" = 90 ] && die "SSH never came up"; done
 log "SSH is up"
 
-# First boot may reboot once (desktop/drivers); keep polling across it.
-for i in $(seq 1 180); do
+# Print what the VM was doing, straight into the CI log.
+diagnose() {
+    log "---- first-boot steps done ----"
+    ssh_vm 'ls /var/lib/aouateos/firstboot/' 2>&1 | tr '\n' ' '; echo
+    log "---- first-boot service ----"
+    sudo_vm 'systemctl status --no-pager -l aouateos-firstboot.service | head -20' 2>&1 || true
+    log "---- failed units ----"
+    sudo_vm 'systemctl --failed --no-pager' 2>&1 || true
+    log "---- running apt/dpkg ----"
+    sudo_vm 'ps -eo etime,args | grep -E "apt|dpkg|podman|curl" | grep -v grep | cut -c1-160' 2>&1 || true
+    log "---- first-boot log (last 120 lines) ----"
+    sudo_vm 'tail -n 120 /var/log/aouateos-firstboot.log' 2>&1 || true
+    sudo_vm cat /var/log/aouateos-firstboot.log > "$OUT/firstboot.log" 2>/dev/null || true
+    log "---- serial console (last 40 lines) ----"
+    tail -n 40 "$OUT/boot-serial.log" 2>/dev/null | tr -d '\r' | cut -c1-200 || true
+}
+
+# First boot downloads the desktop, Steam and apps, so give the desktop
+# profile longer. It may also reboot once; keep polling across it.
+WAIT_MIN=40; [ "$PROFILE" = desktop ] && WAIT_MIN=75
+polls=$((WAIT_MIN * 6))
+for i in $(seq 1 "$polls"); do
     if ssh_vm 'test -e /var/lib/aouateos/firstboot/complete' 2>/dev/null; then break; fi
-    [ "$i" = 180 ] && { sudo_vm cat /var/log/aouateos-firstboot.log > "$OUT/firstboot.log" 2>/dev/null || true; die "first boot did not complete in 30 min"; }
+    if [ $((i % 30)) = 0 ]; then
+        log "still in first boot ($((i / 6)) min); steps done: $(ssh_vm 'ls /var/lib/aouateos/firstboot/ 2>/dev/null' 2>/dev/null | tr '\n' ' ')"
+    fi
+    [ "$i" = "$polls" ] && { diagnose; die "first boot did not complete in $WAIT_MIN min"; }
     sleep 10
 done
 sleep 60   # let a pending reboot (desktop profile) happen and settle
@@ -132,4 +157,4 @@ if [ "$PROFILE" = desktop ]; then
 fi
 sudo_vm aouateos-info > "$OUT/aouateos-info.txt" 2>&1 || true
 
-if [ "$fails" -eq 0 ]; then log "ALL E2E CHECKS PASSED ($PROFILE)"; else die "$fails check(s) failed ($PROFILE); see $OUT/checks.log"; fi
+if [ "$fails" -eq 0 ]; then log "ALL E2E CHECKS PASSED ($PROFILE)"; else log "---- check output ----"; tail -n 80 "$OUT/checks.log"; diagnose; die "$fails check(s) failed ($PROFILE)"; fi
