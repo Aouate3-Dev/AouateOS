@@ -97,6 +97,8 @@ diagnose() {
     sudo_vm 'systemctl --failed --no-pager' 2>&1 || true
     log "---- running apt/dpkg ----"
     sudo_vm 'ps -eo etime,args | grep -E "apt|dpkg|podman|curl" | grep -v grep | cut -c1-160' 2>&1 || true
+    log "---- output of each failed first-boot step ----"
+    sudo_vm "sh -c $(printf '%q' 'for st in $(sed -n "s/^!! .* \([0-9][0-9]-[a-z0-9-]*\) FAILED.*/\1/p" /var/log/aouateos-firstboot.log | sort -u); do echo "=== $st"; awk -v s="$st" "\$0 ~ (\"running \" s \"\$\") {p=1; n=0} p {buf[n++ % 80]=\$0} \$0 ~ (s \" FAILED\") {p=0; for (i=(n>80?n-80:0); i<n; i++) print buf[i % 80]}" /var/log/aouateos-firstboot.log | grep -v "Reading database"; done')" 2>&1 || true
     log "---- first-boot log (last 120 lines) ----"
     sudo_vm 'tail -n 120 /var/log/aouateos-firstboot.log' 2>&1 || true
     sudo_vm cat /var/log/aouateos-firstboot.log > "$OUT/firstboot.log" 2>/dev/null || true
