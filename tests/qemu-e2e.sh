@@ -110,6 +110,10 @@ WAIT_MIN=40; [ "$PROFILE" = desktop ] && WAIT_MIN=75
 polls=$((WAIT_MIN * 6))
 for i in $(seq 1 "$polls"); do
     if ssh_vm 'test -e /var/lib/aouateos/firstboot/complete' 2>/dev/null; then break; fi
+    # A failed step is only retried on the next boot, so stop waiting.
+    if sudo_vm 'grep -q " FAILED (will retry" /var/log/aouateos-firstboot.log' 2>/dev/null; then
+        diagnose; die "a first-boot step failed"
+    fi
     if [ $((i % 30)) = 0 ]; then
         log "still in first boot ($((i / 6)) min); steps done: $(ssh_vm 'ls /var/lib/aouateos/firstboot/ 2>/dev/null' 2>/dev/null | tr '\n' ' ')"
     fi

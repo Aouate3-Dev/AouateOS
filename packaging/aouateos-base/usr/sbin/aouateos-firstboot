@@ -16,6 +16,13 @@ flock 9
 touch "$LOG"; chmod 0640 "$LOG"
 exec > >(tee -a "$LOG") 2>&1
 
+# The installed system must not keep the install disc as a package source:
+# apt-get update fails on it and every install step fails with it.
+if [ -f /etc/apt/sources.list ] && grep -q '^deb cdrom:' /etc/apt/sources.list; then
+    sed -i 's/^deb cdrom:/# deb cdrom:/' /etc/apt/sources.list
+    echo "== disabled the install disc as a package source"
+fi
+
 failed=0
 for step in "$STEPS"/*.sh; do
     [ -e "$step" ] || continue

@@ -105,7 +105,8 @@ EOF
 
 rollback() {
     log "br0 did not come up; rolling back to ifupdown"
-    rm -f "$NETDIR/10-br0.netdev" "$NETDIR/20-uplink.network" "$NETDIR/30-br0.network"
+    rm -f "$NETDIR/10-br0.netdev" "$NETDIR/20-uplink.network" "$NETDIR/30-br0.network" \
+        /etc/NetworkManager/conf.d/90-aouateos-bridge.conf
     systemctl disable --now systemd-networkd.service systemd-networkd.socket >/dev/null 2>&1 || true
     ip link delete br0 2>/dev/null || true
     [ -f "$BACKUP/interfaces" ] && cp -a "$BACKUP/interfaces" "$IFACES"
@@ -119,10 +120,29 @@ rollback() {
 }
 
 log "switching to systemd-networkd"
+# Take the NIC down with the installer's config while it still exists, so
+# its DHCP client (dhcpcd or dhclient) lets go. A client left running would
+# put the address and default route back on the NIC, now a bridge port,
+# and outbound traffic would fail with "no route to host".
+ifdown --force "$nic" >/dev/null 2>&1 || true
+systemctl stop "ifup@$nic.service" >/dev/null 2>&1 || true
 printf 'auto lo\niface lo inet loopback\n\nsource /etc/network/interfaces.d/*\n' > "$IFACES"
 systemctl disable networking.service >/dev/null 2>&1 || true
 systemctl stop networking.service || true
+pkill -f "dhcpcd.*$nic" 2>/dev/null || true
+pkill -f "dhclient.*$nic" 2>/dev/null || true
+systemctl disable --now dhcpcd.service >/dev/null 2>&1 || true
 ip addr flush dev "$nic" || true
+ip route flush dev "$nic" 2>/dev/null || true
+
+# NetworkManager (desktop installs) must leave the bridge and its ports
+# alone, or it starts its own DHCP on the NIC with the same result.
+mkdir -p /etc/NetworkManager/conf.d
+cat > /etc/NetworkManager/conf.d/90-aouateos-bridge.conf <<EOF
+# Managed by AouateOS: these are run by systemd-networkd, libvirt and podman.
+[keyfile]
+unmanaged-devices=interface-name:br0;interface-name:$nic;interface-name:virbr*;interface-name:vnet*;interface-name:veth*;interface-name:podman*
+EOF
 
 systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null
 systemctl restart systemd-resolved.service
