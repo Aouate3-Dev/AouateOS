@@ -10,12 +10,15 @@ cd "$ROOT" || exit 1
 # Same repos an installed system uses: main + contrib + non-free, backports,
 # and i386 for Steam.
 . /etc/os-release
+src=/etc/apt/sources.list.d/debian.sources
+key=$(awk '/^Signed-By:/ {print $2; exit}' "$src")
+sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' "$src"
 cat > /etc/apt/sources.list.d/aouateos-check.sources <<EOF
 Types: deb
 URIs: http://deb.debian.org/debian
-Suites: ${VERSION_CODENAME} ${VERSION_CODENAME}-updates ${VERSION_CODENAME}-backports
+Suites: ${VERSION_CODENAME}-backports
 Components: main contrib non-free non-free-firmware
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Signed-By: ${key}
 EOF
 dpkg --add-architecture i386
 apt-get update -qq
