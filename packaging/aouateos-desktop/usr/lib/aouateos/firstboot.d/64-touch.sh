@@ -23,18 +23,21 @@ apt_install xserver-xorg-input-libinput xserver-xorg-input-wacom libinput-tools 
 # Onboard (XFCE, Cinnamon, KDE on X11). Debian 13's own build has known
 # problems (no keyboard on the LightDM login screen, crashes without the
 # accessibility bus), so prefer the newer trixie-backports build.
-have_backports() { grep -rqsE 'trixie-backports' /etc/apt/sources.list /etc/apt/sources.list.d/; }
-if ! have_backports; then
-    cat > /etc/apt/sources.list.d/aouateos-backports.sources <<'EOF'
+# Our own file is always rewritten (with the keyring worked out first), so
+# a broken copy from an earlier attempt can never block apt.
+BPFILE=/etc/apt/sources.list.d/aouateos-backports.sources
+rm -f "$BPFILE"
+if ! grep -rqsE '^[^#]*trixie-backports' /etc/apt/sources.list /etc/apt/sources.list.d/; then
+    key=$(debian_keyring)
+    cat > "$BPFILE" <<EOF
 # Added by AouateOS for a newer Onboard on-screen keyboard. Backports are
 # never installed unless asked for by name (apt install -t trixie-backports).
 Types: deb
 URIs: http://deb.debian.org/debian
 Suites: trixie-backports
 Components: main contrib non-free-firmware
-Signed-By: @KEYRING@
+Signed-By: $key
 EOF
-    sed -i "s|@KEYRING@|$(debian_keyring)|" /etc/apt/sources.list.d/aouateos-backports.sources
 fi
 retry 3 apt-get update -q || log "package list refresh had errors; trying anyway"
 if ! apt_install -t trixie-backports onboard onboard-common onboard-data; then
