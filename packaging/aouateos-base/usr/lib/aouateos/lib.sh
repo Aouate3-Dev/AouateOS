@@ -51,6 +51,8 @@ retry() {
 
 # Install-time choices (written by the installer or aouateos-setup).
 CHOICES=/etc/aouateos/install-choices.conf
+# These are read by the scripts that source this file.
+# shellcheck disable=SC2034
 load_choices() {
     DESKTOP=xfce
     EXTRAS="steam desktop-apps rdp"

@@ -46,6 +46,7 @@ for dir in "$ROOT"/packaging/*/; do
 
     # Stamp the version for aouateos-info.
     if [ "$name" = "$DISTRO_ID-base" ]; then
+        mkdir -p "$stage/usr/share/$DISTRO_ID"
         printf '%s %s\n' "$DISTRO_NAME" "$DISTRO_VERSION" > "$stage/usr/share/$DISTRO_ID/version"
     fi
 
