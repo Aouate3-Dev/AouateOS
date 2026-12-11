@@ -18,7 +18,7 @@ fi
 # xinput applies calibration live on X11; iio-sensor-proxy reads tablet
 # rotation sensors (KDE rotates automatically with it).
 apt_install xserver-xorg-input-libinput xserver-xorg-input-wacom libinput-tools \
-    xinput x11-xserver-utils python3-tk iio-sensor-proxy at-spi2-core
+    xinput x11-xserver-utils python3-tk iio-sensor-proxy at-spi2-core libglib2.0-bin
 
 # Onboard (XFCE, Cinnamon, KDE on X11). Debian 13's own build has known
 # problems (no keyboard on the LightDM login screen, crashes without the
