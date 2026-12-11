@@ -22,6 +22,30 @@ if [ -f /etc/apt/sources.list ] && grep -q '^deb cdrom:' /etc/apt/sources.list; 
     sed -i 's/^deb cdrom:/# deb cdrom:/' /etc/apt/sources.list
     echo "== disabled the install disc as a package source"
 fi
+# Installing from the live image can leave no network Debian source at
+# all; without one nothing can be installed or updated.
+if ! grep -rqsE '^[^#]*(deb\.debian\.org|security\.debian\.org|/debian)' \
+        /etc/apt/sources.list /etc/apt/sources.list.d/; then
+    cat > /etc/apt/sources.list.d/debian.sources <<'SRC'
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie trixie-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.debian.org/debian-security
+Suites: trixie-security
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+SRC
+    key=/usr/share/keyrings/debian-archive-keyring.pgp
+    [ -e "$key" ] || key=/usr/share/keyrings/debian-archive-keyring.gpg
+    sed -i "s|^Signed-By: .*|Signed-By: $key|" /etc/apt/sources.list.d/debian.sources
+    # Make the next install step refresh the package lists.
+    rm -f /var/lib/apt/lists/*_Packages* 2>/dev/null || true
+    echo "== added the Debian package sources"
+fi
 
 failed=0
 for step in "$STEPS"/*.sh; do
