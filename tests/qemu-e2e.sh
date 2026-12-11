@@ -129,7 +129,8 @@ sudo_vm cat /var/log/aouateos-firstboot.log > "$OUT/firstboot.log" || true
 fails=0
 check() {
     local name=$1; shift
-    if sudo_vm "$@" >>"$OUT/checks.log" 2>&1; then log "  PASS  $name"; else log "  FAIL  $name"; fails=$((fails + 1)); fi
+    # Run the whole command line as root through one quoted sh -c.
+    if sudo_vm "sh -c $(printf '%q' "$*")" >>"$OUT/checks.log" 2>&1; then log "  PASS  $name"; else log "  FAIL  $name"; fails=$((fails + 1)); fi
 }
 check "firewall table loaded"        "nft list table inet aouateos"
 check "br0 bridge has an address"    "ip -4 addr show br0 | grep -q inet"
