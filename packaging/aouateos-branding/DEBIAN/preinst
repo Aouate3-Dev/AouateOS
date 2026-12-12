@@ -1,12 +1,10 @@
 #!/bin/sh
 set -e
-# Replace Debian's identity files without fighting base-files: divert them.
+# Replace Debian's os-release without fighting base-files: divert it.
 if [ "$1" = "install" ] || [ "$1" = "upgrade" ]; then
-    for f in /usr/lib/os-release; do
-        if ! dpkg-divert --list "aouateos-branding" | grep -q " $f\$"; then
-            dpkg-divert --package aouateos-branding --add --rename \
-                --divert "$f.debian" "$f"
-        fi
-    done
+    if ! dpkg-divert --list "aouateos-branding" | grep -q ' /usr/lib/os-release$'; then
+        dpkg-divert --package aouateos-branding --add --rename \
+            --divert /usr/lib/os-release.debian /usr/lib/os-release
+    fi
 fi
 exit 0
