@@ -1,0 +1,70 @@
+#!/bin/bash
+# aouateos-tunnel — connect share links to the internet through a Cloudflare
+# Tunnel. Nothing on this server listens to the internet: cloudflared makes an
+# outbound connection and forwards requests to the panel's public listener on
+# 127.0.0.1:8088, which only serves share links.
+#
+#   aouateos-tunnel status
+#   aouateos-tunnel connect      read the tunnel token from standard input
+#   aouateos-tunnel disconnect
+set -euo pipefail
+
+ENVFILE=/etc/aouateos/cloudflared.env
+UNIT=/etc/systemd/system/aouateos-tunnel.service
+die() { echo "aouateos-tunnel: $*" >&2; exit 1; }
+
+install_cloudflared() {
+    command -v cloudflared >/dev/null 2>&1 && return 0
+    install -d -m 0755 /usr/share/keyrings
+    curl -fsSL --proto '=https' --retry 3 -o /usr/share/keyrings/cloudflare-main.gpg https://pkg.cloudflare.com/cloudflare-main.gpg \
+        || die "couldn't download Cloudflare's signing key"
+    echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y cloudflared >/dev/null || die "couldn't install cloudflared"
+}
+
+case ${1:-status} in
+status)
+    echo "installed=$(command -v cloudflared >/dev/null 2>&1 && echo yes || echo no)"
+    echo "configured=$([ -s "$ENVFILE" ] && echo yes || echo no)"
+    echo "active=$(systemctl is-active aouateos-tunnel.service 2>/dev/null || true)"
+    ;;
+connect)
+    IFS= read -r token || true
+    [[ "$token" =~ ^[A-Za-z0-9+/=_-]{40,1000}$ ]] || die "that isn't a valid tunnel token"
+    install_cloudflared
+    install -d -m 0755 /etc/aouateos
+    ( umask 077; printf 'TUNNEL_TOKEN=%s\n' "$token" > "$ENVFILE" )
+    cat > "$UNIT" <<UNITEOF
+[Unit]
+Description=AouateOS Cloudflare Tunnel for share links
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=$ENVFILE
+ExecStart=$(command -v cloudflared) --no-autoupdate tunnel run
+Restart=always
+RestartSec=5
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+    systemctl daemon-reload
+    systemctl enable --now aouateos-tunnel.service >/dev/null
+    systemctl restart aouateos-tunnel.service
+    sleep 3
+    systemctl is-active -q aouateos-tunnel.service || die "the tunnel service didn't start (see: journalctl -u aouateos-tunnel)"
+    ;;
+disconnect)
+    systemctl disable --now aouateos-tunnel.service >/dev/null 2>&1 || true
+    rm -f "$ENVFILE" "$UNIT" /etc/aouateos/public-url
+    systemctl daemon-reload
+    ;;
+*) die "usage: $0 status|connect|disconnect" ;;
+esac

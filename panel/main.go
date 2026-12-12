@@ -34,21 +34,24 @@ type Config struct {
 	SharesFile   string
 	ISODir       string // install discs for new VMs
 	ImageDir     string // VM disks
+	Public       string // public share-link listener
 }
 
 type Server struct {
-	cfg     Config
-	run     func(ctx context.Context, stdin, name string, args ...string) (string, error)
-	checkPW func(user, pw string) bool
-	admin   func(user string) bool
-	sess    *sessions
-	limiter *limiter
-	jobs    *jobStore
-	metrics *metrics
-	web     fs.FS
-	version string
-	vncPort func(vm string) (int, error)
-	caRoot  string
+	cfg        Config
+	run        func(ctx context.Context, stdin, name string, args ...string) (string, error)
+	checkPW    func(user, pw string) bool
+	admin      func(user string) bool
+	sess       *sessions
+	limiter    *limiter
+	jobs       *jobStore
+	metrics    *metrics
+	web        fs.FS
+	version    string
+	vncPort    func(vm string) (int, error)
+	caRoot     string
+	links      *linkStore
+	pubLimiter *limiter
 }
 
 func newServer(cfg Config) *Server {
@@ -64,6 +67,8 @@ func newServer(cfg Config) *Server {
 		web:     sub,
 	}
 	s.admin = s.isAdmin
+	s.links = newLinkStore(linksFile)
+	s.pubLimiter = newLimiter(10, 10*time.Minute)
 	s.vncPort = s.vncWebSocketPort
 	s.caRoot = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
 	if s.cfg.ISODir == "" {
@@ -114,6 +119,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/tools", s.auth(s.handleTools))
 	mux.HandleFunc("POST /api/tools", s.auth(s.handleToolInstall))
 	mux.HandleFunc("GET /api/streaming", s.auth(s.handleStreaming))
+	mux.HandleFunc("GET /api/files", s.auth(s.handleFiles))
+	mux.HandleFunc("GET /api/links", s.auth(s.handleLinks))
+	mux.HandleFunc("POST /api/links", s.auth(s.handleLinkCreate))
+	mux.HandleFunc("POST /api/links/delete", s.auth(s.handleLinkDelete))
+	mux.HandleFunc("POST /api/links/public", s.auth(s.handlePublicSetup))
 	mux.HandleFunc("GET /api/proxy", s.auth(s.handleProxy))
 	mux.HandleFunc("POST /api/proxy", s.auth(s.handleProxyAction))
 	mux.HandleFunc("GET /api/proxy/ca", s.auth(s.handleProxyCA))
@@ -164,6 +174,7 @@ func main() {
 	flag.StringVar(&cfg.Listen, "listen", ":443", "HTTPS listen address")
 	flag.StringVar(&cfg.HTTPRedirect, "http", ":80", "HTTP address that redirects to HTTPS (empty to disable)")
 	flag.StringVar(&cfg.State, "state", "/var/lib/aouateos/panel", "directory for the TLS certificate")
+	flag.StringVar(&cfg.Public, "public", "127.0.0.1:8088", "localhost address for the public share-link server (empty to disable)")
 	flag.BoolVar(&trustProxy, "trust-proxy", false, "believe X-Forwarded-For from a proxy on this machine")
 	flag.Parse()
 
@@ -177,6 +188,21 @@ func main() {
 
 	s := newServer(cfg)
 	go s.metrics.loop()
+	if cfg.Public != "" {
+		go func() {
+			ps := &http.Server{Addr: cfg.Public, Handler: s.publicRoutes(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+			log.Printf("public share links on http://%s (reach it through a tunnel)", cfg.Public)
+			if err := ps.ListenAndServe(); err != nil {
+				log.Printf("public listener: %v", err)
+			}
+		}()
+		go func() {
+			for {
+				s.links.purge(time.Now())
+				time.Sleep(6 * time.Hour)
+			}
+		}()
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,

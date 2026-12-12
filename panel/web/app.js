@@ -42,6 +42,8 @@ const ICONS = {
   tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.5-.5-2.2z",
   network: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M3 12h18|M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z",
   names: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  files: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M3 10h18",
+  links: "M12 3v12|M7 8l5-5 5 5|M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
   apps: "M4 4h7v7H4z|M13 4h7v7h-7z|M4 13h7v7H4z|M16.5 13v7|M13 16.5h7",
@@ -183,7 +185,7 @@ function showLogin(msg) {
 
 /* ---------- shell ---------- */
 const NAV = [
-  ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"],
+  ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
   ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
@@ -524,6 +526,84 @@ PAGES.names = el => {
         h("p", { class: "muted", style: "font-size:.85rem" }, "Plex is 127.0.0.1:32400, Pi-hole is https://127.0.0.1:8443, Cockpit-style tools usually https://127.0.0.1:9090.")),
         [{ label: "Cancel" }, { label: "Add", primary: true, close: false, fn: async close => {
           const r = await act(() => api("/api/proxy", { action: "add", name: name.value.trim().toLowerCase(), target: target.value.trim() }), "Added"); if (r) { close(); load(); } return false; } }]);
+    }
+  });
+};
+
+PAGES.files = el => {
+  let share = "", path = "";
+  const load = async () => {
+    const d = await api("/api/files" + (share ? `?share=${encodeURIComponent(share)}&path=${encodeURIComponent(path)}` : ""));
+    if (!share) {
+      put(el, h("h1", null, "Files"), h("p", { class: "sub" }, "Browse your shared folders and make download links for people outside your network."),
+        h("div", { class: "card tight" }, table(["Share", ""], (d.shares || []).map(n => h("tr", null, h("td", null, h("strong", null, n)),
+          h("td", { class: "act" }, h("button", { class: "sm primary", onclick: () => { share = n; path = ""; load(); } }, "Open")))), "No shares yet. Add one on the Shares page.")));
+      return;
+    }
+    const parts = path ? path.split("/") : [];
+    const crumbs = [h("a", { href: "#", onclick: e => { e.preventDefault(); share = ""; path = ""; load(); } }, "Shares"), " / ",
+      h("a", { href: "#", onclick: e => { e.preventDefault(); path = ""; load(); } }, share)];
+    parts.forEach((p, i) => crumbs.push(" / ", h("a", { href: "#", onclick: e => { e.preventDefault(); path = parts.slice(0, i + 1).join("/"); load(); } }, p)));
+    const rows = d.entries.map(f => h("tr", null,
+      h("td", null, f.dir ? h("a", { href: "#", onclick: e => { e.preventDefault(); path = (path ? path + "/" : "") + f.name; load(); } }, "📁 " + f.name) : "📄 " + f.name),
+      h("td", null, f.dir ? "" : bytes(f.size)), h("td", null, new Date(f.time * 1000).toLocaleDateString()),
+      h("td", { class: "act" }, h("button", { class: "sm", onclick: () => linkForm(share, (path ? path + "/" : "") + f.name, f.name, f.dir) }, "Share link"))));
+    put(el, h("h1", null, "Files"), h("p", { class: "sub" }, crumbs),
+      h("div", { class: "toolbar" }, path ? h("button", { onclick: () => linkForm(share, path, parts[parts.length - 1], true) }, "Share this folder") : null),
+      h("div", { class: "card tight" }, table(["Name", "Size", "Changed", ""], rows, "This folder is empty.")));
+  };
+  load();
+};
+
+function linkForm(shareName, p, name, dir, done) {
+  const hours = h("select", null, [["1", "1 hour"], ["24", "1 day"], ["168", "7 days"], ["720", "30 days"], ["8760", "1 year"]].map(([v, t]) => h("option", { value: v, selected: v === "168" }, t))),
+    pw = h("input", { type: "text", placeholder: "Optional, 8+ characters", autocomplete: "off" }),
+    max = h("input", { type: "number", min: 0, value: 0 });
+  modal("Share " + name, h("div", null, h("p", { class: "muted" }, dir ? "Anyone with the link can download this folder as a .zip." : "Anyone with the link can download this file."),
+    field("Link stops working after", hours), field("Password", pw), field("Download limit (0 = unlimited)", max),
+    h("p", { class: "muted", style: "font-size:.85rem" }, "Give the password to people separately from the link.")),
+    [{ label: "Cancel" }, { label: "Create link", primary: true, close: false, fn: async close => {
+      const r = await act(() => api("/api/links", { share: shareName, path: p, hours: Number(hours.value), password: pw.value, maxDownloads: Number(max.value) }));
+      if (r) { close(); linkCreated(r.link); if (done) done(); }
+      return false; } }]);
+}
+function linkCreated(l) {
+  const box = h("input", { class: "mono", readonly: true, value: l.url });
+  modal("Link ready", h("div", null, h("p", { class: "muted" }, "Copy it now or find it later under Share links."), box),
+    [{ label: "Close" }, { label: "Copy", primary: true, close: false, fn: async () => { try { await navigator.clipboard.writeText(l.url); toast("Copied"); } catch { box.select(); toast("Press Ctrl+C to copy", true); } return false; } }]);
+  box.select();
+}
+
+PAGES.links = el => {
+  const load = live(el, 10000, async () => {
+    const d = await api("/api/links");
+    const t = d.tunnel || {}, on = t.active === "active" && d.publicURL;
+    const rows = d.links.map(l => h("tr", null,
+      h("td", null, h("strong", null, l.name), h("div", { class: "muted" }, l.share + "/" + l.path)),
+      h("td", null, l.active ? badge("active", "ok") : badge("ended", "")), h("td", null, new Date(l.expires * 1000).toLocaleString()),
+      h("td", null, l.count + (l.maxDownloads ? " of " + l.maxDownloads : "")), h("td", null, l.password ? "yes" : "no"),
+      h("td", { class: "act" }, l.url ? h("button", { class: "sm", onclick: async () => { try { await navigator.clipboard.writeText(l.url); toast("Copied"); } catch { toast(l.url); } } }, "Copy link") : null, " ",
+        h("button", { class: "sm danger", onclick: () => confirmBox(`Withdraw the link to ${l.name}?`, "The address stops working immediately. The file is not touched.", "Withdraw", async () => { await act(() => api("/api/links/delete", { id: l.id }), "Link withdrawn"); load(); }, true) }, "Withdraw"))));
+    put(el, h("h1", null, "Share links"), h("p", { class: "sub" }, "Let people outside your network download a file or folder over HTTPS. Pick the file on the Files page."),
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Public access is "), badge(on ? "connected" : "not connected", on ? "ok" : "warn"), d.publicURL ? h("span", { class: "muted mono" }, "  " + d.publicURL) : null),
+        h("button", { class: on ? "" : "primary", onclick: on ? disconnect : connectForm }, on ? "Disconnect" : "Set up")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "Uses a Cloudflare Tunnel: this server makes an outbound connection, so you open no ports and your home address stays hidden. Only these links are reachable from outside. The admin panel is not.")),
+      h("div", { class: "card tight" }, table(["Item", "State", "Expires", "Downloads", "Password", ""], rows, "No links yet.")));
+    function disconnect() {
+      confirmBox("Disconnect public access?", "All links stop working from outside until you set it up again.", "Disconnect", async () => { await act(() => api("/api/links/public", { action: "disconnect" }), "Disconnected"); load(); }, true);
+    }
+    function connectForm() {
+      const url = h("input", { class: "mono", placeholder: "https://files.example.com" }), token = h("input", { class: "mono", placeholder: "Paste the tunnel token", autocomplete: "off" });
+      modal("Set up public access", h("div", null,
+        h("ol", { class: "muted", style: "padding-left:1.2em;font-size:.9rem" },
+          h("li", null, "In Cloudflare, open Zero Trust → Networks → Tunnels and create a tunnel (type: Cloudflared)."),
+          h("li", null, "Copy the token it shows for installing the connector."),
+          h("li", null, "Add a public hostname, for example files.example.com, with service type HTTP and URL localhost:8088."),
+          h("li", null, "Paste the address and token below.")),
+        field("Public address", url), field("Tunnel token", token)),
+        [{ label: "Cancel" }, { label: "Connect", primary: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/links/public", { action: "connect", url: url.value.trim(), token: token.value.trim() }), "Connected"); if (r) { close(); load(); } return false; } }], true);
     }
   });
 };

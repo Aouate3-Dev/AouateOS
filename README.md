@@ -285,6 +285,26 @@ without more setup. Certificates come from Caddy's private CA; download the root
 certificate from the page and trust it on your own devices to remove browser
 warnings. Turning it off puts the panel back on ports 80/443.
 
+## Share links (outside access)
+
+**Files** in the panel browses your Samba shares; **Share link** on any file or
+folder makes a link people outside your network can open. Each link can expire
+(1 hour to 1 year), have a password, and stop after N downloads. Folders download
+as a .zip. You can withdraw a link at any time on **Share links**.
+
+How it stays safe:
+
+- The internet never reaches the admin panel. A separate listener on
+  `127.0.0.1:8088` knows only `/s/<token>`; a Cloudflare Tunnel (outbound
+  connection, no open ports, HTTPS by Cloudflare) forwards to it.
+- Tokens are 192 random bits. Passwords are stored as PBKDF2 hashes. Wrong
+  passwords and token guessing are rate limited per visitor.
+- Links only reach the folder they were made for. Symlinks that leave it are
+  refused and left out of zips.
+- Set up under **Share links → Set up**: make a tunnel in Cloudflare Zero Trust
+  (public hostname pointing to `http://localhost:8088`), paste its token and the
+  address. Needs a free Cloudflare account and a domain on it.
+
 ## Toolkits and game streaming
 
 `aouateos-tools list` shows the software bundles; `sudo aouateos-tools install <name>`
