@@ -499,7 +499,8 @@ func (s *Server) handleAppAction(w http.ResponseWriter, r *http.Request, ss *ses
 var toolIDs = map[string]bool{
 	"pentest": true, "netmon": true, "hardening": true, "devtools": true, "embedded": true,
 	"adminutils": true, "vscode": true, "android-studio": true, "makers": true,
-	"fabrication": true, "printserver": true,
+	"fabrication": true, "printserver": true, "wireless": true, "webtest": true,
+	"recon": true, "exploit": true, "forensics": true,
 }
 
 func (s *Server) handleTools(w http.ResponseWriter, r *http.Request, ss *session) {

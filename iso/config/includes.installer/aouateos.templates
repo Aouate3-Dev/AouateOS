@@ -28,16 +28,16 @@ Description: Extra software to install on first boot
 
 Template: aouateos/toolkits
 Type: multiselect
-Choices-C: pentest, netmon, hardening, devtools, embedded, adminutils, vscode, android-studio, makers, fabrication, printserver
-Choices: Penetration testing (nmap / Wireshark / Hydra / John / Hashcat / SQLmap and more), Network monitoring (iftop / nethogs / vnStat / iperf3 / Suricata), Security hardening and auditing (Lynis / auditd / AIDE / ClamAV), Programming tools (Git / Python / Go / Node / Java / Rust / PHP / clang), Embedded and firmware (PlatformIO / esptool / OpenOCD / ARM and AVR compilers), Admin tools (btop / Ansible / WireGuard / Tailscale / restic), Visual Studio Code, Android Studio (needs a desktop), Electronics and CAD (KiCad / FreeCAD / OpenSCAD / Inkscape), 3D printing and CNC desktop (PrusaSlicer / OrcaSlicer / Cura / LinuxCNC / Blender), Machine control server (OctoPrint / CNCjs for 3D printers / CNC mills / lasers)
+Choices-C: pentest, wireless, webtest, recon, exploit, forensics, netmon, hardening, devtools, embedded, adminutils, vscode, android-studio, makers, fabrication, printserver
+Choices: Penetration testing basics (nmap / Wireshark / Hydra / John / Hashcat / SQLmap), Wi-Fi and Bluetooth auditing (Aircrack-ng / Kismet / Reaver), Web application testing (ZAP / SQLmap / ffuf / Nikto), Recon and OSINT (theHarvester / Amass / Recon-ng), Exploitation (Metasploit / Impacket / Responder / SecLists), Forensics and reverse engineering (Sleuth Kit / Ghidra / Volatility / radare2), Network monitoring (iftop / nethogs / vnStat / iperf3 / Suricata), Security hardening and auditing (Lynis / auditd / AIDE / ClamAV), Programming tools (Git / Python / Go / Node / Java / Rust / PHP / clang), Embedded and firmware (PlatformIO / esptool / OpenOCD / ARM and AVR compilers), Admin tools (btop / Ansible / WireGuard / Tailscale / restic), Visual Studio Code, Android Studio (needs a desktop), Electronics and CAD (KiCad / FreeCAD / OpenSCAD / Inkscape), 3D printing and CNC desktop (PrusaSlicer / OrcaSlicer / Cura / LinuxCNC / Blender), Machine control server (OctoPrint / CNCjs for 3D printers / CNC mills / lasers)
 Default:
 Description: Software toolkits to install on first boot
  Pick any bundles you want. Nothing is selected by default. Toolkits are
  downloaded on first boot and can also be installed later from the web
  panel or with: sudo aouateos-tools install <name>
  .
- Penetration testing tools are for systems you own or are authorized to
- test. Visual Studio Code, Android Studio and the desktop CAD and slicer
+ Hacking and penetration-testing tools are for systems and networks you
+ own or are authorized to test. Visual Studio Code, Android Studio and the desktop CAD and slicer
  bundles need a desktop environment.
 
 Template: aouateos/gamer-autologin

@@ -12,6 +12,11 @@ STATE=$AOUATEOS_STATE/tools
 BUNDLES='
 pentest|0|Penetration testing: nmap, Wireshark, Hydra, John, Hashcat, SQLmap, Nikto, Aircrack-ng, radare2 and more
 netmon|0|Network monitoring: iftop, nethogs, vnStat, iperf3, mtr, arp-scan, tshark, Suricata IDS
+wireless|0|Wi-Fi and Bluetooth auditing: Aircrack-ng, Kismet, Reaver, hcxtools, MDK4, Wifite, BlueZ tools
+webtest|0|Web application testing: OWASP ZAP, SQLmap, Nikto, Wapiti, Commix, ffuf, Gobuster, WhatWeb, mitmproxy
+recon|0|Recon and OSINT: theHarvester, Recon-ng, Amass, Sublist3r, DNS tools, Shodan CLI, Whois
+exploit|0|Exploitation and post-exploitation: Metasploit, Searchsploit, Impacket, Responder, SecLists, John, Hashcat
+forensics|0|Forensics and reverse engineering: Sleuth Kit, Volatility, Ghidra, radare2, binwalk, foremost, TestDisk
 hardening|0|Security hardening and auditing: Lynis, auditd, AppArmor, AIDE, rkhunter, ClamAV, debsums
 devtools|0|Programming: build tools, Git and GitHub CLI, Python, Go, Node.js, Java, Rust, PHP, clang, shellcheck, databases
 embedded|0|Embedded and firmware: PlatformIO, esptool, OpenOCD, ARM and AVR compilers, CAN and serial tools
@@ -106,6 +111,46 @@ install_one() {
         systemctl enable --now vnstat >/dev/null 2>&1 || true
         # Suricata needs the interface set in /etc/suricata/suricata.yaml first.
         systemctl disable --now suricata >/dev/null 2>&1 || true ;;
+    wireless)
+        apt_install_available aircrack-ng kismet reaver bully hcxtools hcxdumptool mdk4 wifite pixiewps \
+            cowpatty macchanger iw wireless-tools rfkill bluez bluez-tools ubertooth spooftooph hcitool \
+            asleap
+        serial_fixes ;;
+    webtest)
+        apt_install_available zaproxy sqlmap nikto wapiti commix ffuf gobuster dirb wfuzz whatweb \
+            wafw00f mitmproxy sslscan testssl.sh skipfish arjun python3-requests curl jq
+        ;;
+    recon)
+        apt_install_available theharvester recon-ng amass sublist3r dnsrecon dnsenum fierce dnsutils \
+            whois nmap masscan nbtscan snmp ike-scan python3-shodan metagoofil exiftool spiderfoot \
+            maltego-teeth proxychains4 tor ;;
+    exploit)
+        apt_install_available exploitdb seclists wordlists python3-impacket impacket-scripts responder \
+            john hashcat hydra medusa ncrack evil-winrm crackmapexec netexec smbmap enum4linux-ng \
+            chisel socat netcat-openbsd proxychains4 powershell-empire
+        # Metasploit: Rapid7's own apt repository (not packaged by Debian).
+        if [ ! -s /usr/share/keyrings/metasploit-framework.gpg ]; then
+            retry 3 curl -fsSL https://apt.metasploit.com/metasploit-framework.gpg.key \
+                | gpg --dearmor > /usr/share/keyrings/metasploit-framework.gpg || true
+        fi
+        if [ -s /usr/share/keyrings/metasploit-framework.gpg ]; then
+            cat > /etc/apt/sources.list.d/metasploit-framework.sources <<'EOF'
+Types: deb
+URIs: https://apt.metasploit.com
+Suites: lucid
+Components: main
+Signed-By: /usr/share/keyrings/metasploit-framework.gpg
+EOF
+            retry 3 apt-get update -q || true
+            apt_install_available metasploit-framework
+        else
+            log "Metasploit repository could not be added; skipped"
+        fi ;;
+    forensics)
+        apt_install_available sleuthkit autopsy volatility3 ghidra radare2 cutter binwalk foremost scalpel \
+            testdisk photorec extundelete ddrescue gddrescue bulk-extractor yara python3-yara libewf-dev \
+            ewf-tools afflib-tools chntpw hashdeep exiftool strings binutils gdb ltrace strace \
+            apktool jadx ;;
     hardening)
         apt_install_available lynis auditd audispd-plugins apparmor apparmor-utils apparmor-profiles \
             apparmor-profiles-extra aide rkhunter chkrootkit debsums needrestart libpam-pwquality \

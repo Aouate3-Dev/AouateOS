@@ -227,8 +227,13 @@ step_desktop() {
 
 step_toolkits() {
     local t
-    t=$(ui_check "Software toolkits to install. Pen-testing tools are for systems you own or are authorized to test." "${NEW[toolkits]:-$TOOLKITS}" \
-        pentest "Penetration testing (nmap, Wireshark, Hydra, John, Hashcat...)" \
+    t=$(ui_check "Software toolkits to install. Hacking tools are for systems you own or are authorized to test." "${NEW[toolkits]:-$TOOLKITS}" \
+        pentest "Penetration testing basics (nmap, Wireshark, Hydra, John, Hashcat)" \
+        wireless "Wi-Fi and Bluetooth auditing (Aircrack-ng, Kismet, Reaver)" \
+        webtest "Web application testing (ZAP, SQLmap, ffuf, Nikto)" \
+        recon "Recon and OSINT (theHarvester, Amass, Recon-ng)" \
+        exploit "Exploitation (Metasploit, Impacket, Responder, SecLists)" \
+        forensics "Forensics and reverse engineering (Sleuth Kit, Ghidra, Volatility)" \
         netmon "Network monitoring (iftop, nethogs, vnStat, iperf3, Suricata)" \
         hardening "Security hardening and auditing (Lynis, auditd, AIDE, ClamAV)" \
         devtools "Programming tools (Git, Python, Go, Node, Java, Rust, PHP, clang)" \

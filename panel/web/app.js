@@ -401,7 +401,7 @@ PAGES.apps = el => {
 const TOOL_NAMES = {
   pentest: "Penetration testing", netmon: "Network monitoring", hardening: "Security hardening", devtools: "Programming tools",
   embedded: "Embedded and firmware", adminutils: "Admin tools", vscode: "Visual Studio Code", "android-studio": "Android Studio",
-  makers: "Electronics and CAD", fabrication: "3D printing and CNC (desktop)", printserver: "Machine control server",
+  makers: "Electronics and CAD", wireless: "Wi-Fi and Bluetooth auditing", webtest: "Web application testing", recon: "Recon and OSINT", exploit: "Exploitation (Metasploit and more)", forensics: "Forensics and reverse engineering", fabrication: "3D printing and CNC (desktop)", printserver: "Machine control server",
 };
 
 PAGES.tools = el => {
@@ -413,7 +413,7 @@ PAGES.tools = el => {
         h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, TOOL_NAMES[t.id] || t.id), badge(t.installed ? "Installed" : "Not installed", t.installed ? "ok" : "")),
         h("p", { class: "muted" }, t.desc), t.desktop ? h("p", { class: "muted", style: "font-size:.82rem" }, "Needs a desktop environment.") : null,
         h("button", { class: t.installed ? "" : "primary", onclick: () => confirmBox(`${t.installed ? "Re-run" : "Install"} ${TOOL_NAMES[t.id] || t.id}?`,
-          t.id === "pentest" ? "Only use these tools on systems you own or are authorized to test. This downloads a lot of software." : "This downloads and installs software and can take several minutes.",
+          ["pentest", "wireless", "webtest", "recon", "exploit", "forensics"].includes(t.id) ? "Only use these tools on systems you own or are authorized to test. This downloads a lot of software." : "This downloads and installs software and can take several minutes.",
           "Install", () => startJob("/api/tools", { tool: t.id }, `Installing ${TOOL_NAMES[t.id] || t.id}`, load)) }, t.installed ? "Run again" : "Install")))));
   });
 };
