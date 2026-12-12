@@ -354,3 +354,29 @@ func TestSnapshotAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestClientIPProxyTrust(t *testing.T) {
+	mk := func(remote, xff string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		return r
+	}
+	defer func() { trustProxy = false }()
+	trustProxy = false
+	if got := clientIP(mk("127.0.0.1:5000", "10.0.0.9")); got != "127.0.0.1" {
+		t.Errorf("without -trust-proxy the header must be ignored, got %s", got)
+	}
+	trustProxy = true
+	if got := clientIP(mk("127.0.0.1:5000", "6.6.6.6, 10.0.0.9")); got != "10.0.0.9" {
+		t.Errorf("last forwarded address expected, got %s", got)
+	}
+	if got := clientIP(mk("192.168.1.5:5000", "10.0.0.9")); got != "192.168.1.5" {
+		t.Errorf("header from a non-local peer must be ignored, got %s", got)
+	}
+	if got := clientIP(mk("127.0.0.1:5000", "garbage")); got != "127.0.0.1" {
+		t.Errorf("bad header falls back, got %s", got)
+	}
+}

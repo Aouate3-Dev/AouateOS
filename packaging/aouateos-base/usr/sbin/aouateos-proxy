@@ -1,0 +1,205 @@
+#!/bin/bash
+# aouateos-proxy — friendly HTTPS names for the things running on this server.
+#
+#   aouateos-proxy status                  key=value lines
+#   aouateos-proxy list                    name|target|url, one per line
+#   aouateos-proxy add NAME TARGET         NAME.<domain> -> TARGET (host:port, http:// or https://)
+#   aouateos-proxy remove NAME
+#   aouateos-proxy enable [--detach]       install Caddy, move the panel behind it, add DNS
+#   aouateos-proxy disable [--detach]      put the panel back on 80/443
+#   aouateos-proxy check-args NAME TARGET  validation only (used by tests)
+#
+# Caddy owns ports 80 and 443 and issues certificates from its own private
+# CA ("tls internal"). The panel moves to 127.0.0.1:9443 behind it.
+set -euo pipefail
+
+CONF=/etc/aouateos/proxy.conf
+ROUTES=/etc/caddy/aouateos.d
+CADDYFILE=/etc/caddy/Caddyfile
+DROPIN_DIR=/etc/systemd/system/aouateos-panel.service.d
+DROPIN=$DROPIN_DIR/proxy.conf
+PANEL_PORT=9443
+CA_ROOT=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+# shellcheck source=/dev/null
+[ -r /usr/lib/aouateos/lib.sh ] && . /usr/lib/aouateos/lib.sh
+
+die() { echo "aouateos-proxy: $*" >&2; exit 1; }
+
+valid_name() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$ ]] || die "name must be lowercase letters, digits and dashes (e.g. plex)"; }
+
+# Accept host:port, http://host:port or https://host:port (optional path-less).
+valid_target() {
+    local t=$1 rest host port
+    rest=${t#http://}; rest=${rest#https://}
+    [[ "$rest" =~ ^([A-Za-z0-9.-]{1,253}):([0-9]{1,5})$ ]] || die "target must look like 127.0.0.1:32400 or https://host:8443"
+    host=${BASH_REMATCH[1]}; port=${BASH_REMATCH[2]}
+    [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "port out of range"
+    [[ "$host" != .* && "$host" != *..* && "$host" != -* ]] || die "bad host"
+}
+
+domain() {
+    local d=""
+    [ -r "$CONF" ] && d=$(sed -n 's/^DOMAIN=//p' "$CONF" | head -n1)
+    if [ -z "$d" ]; then d="$(hostname -s).lan"; fi
+    echo "$d"
+}
+
+enabled() { [ -e "$DROPIN" ] && systemctl is-active -q caddy 2>/dev/null; }
+
+caddyfile_text() {
+    local d=$1
+    cat <<CF
+# Managed by aouateos-proxy. Add sites with: aouateos-proxy add NAME TARGET
+{
+	auto_https disable_redirects
+	default_sni panel.$d
+}
+
+# Anything on plain HTTP goes to HTTPS.
+http:// {
+	redir https://{host}{uri} permanent
+}
+
+# The admin panel, by name and by IP address.
+panel.$d, :443 {
+	tls internal {
+		on_demand
+	}
+	reverse_proxy https://127.0.0.1:$PANEL_PORT {
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+}
+
+import $ROUTES/*.caddy
+CF
+}
+
+write_route() {
+    local name=$1 target=$2 d scheme=http rest=$2
+    d=$(domain)
+    case $target in https://*) scheme=https; rest=${target#https://} ;; http://*) rest=${target#http://} ;; esac
+    install -d -m 0755 "$ROUTES"
+    {
+        echo "$name.$d {"
+        echo "	tls internal"
+        if [ "$scheme" = https ]; then
+            printf '\treverse_proxy https://%s {\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}\n' "$rest"
+        else
+            printf '\treverse_proxy %s\n' "$rest"
+        fi
+        echo "}"
+    } > "$ROUTES/$name.caddy.tmp"
+    mv "$ROUTES/$name.caddy.tmp" "$ROUTES/$name.caddy"
+}
+
+reload_caddy() {
+    caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1 || {
+        caddy validate --config "$CADDYFILE" --adapter caddyfile >&2 || true
+        return 1
+    }
+    systemctl reload caddy 2>/dev/null || systemctl restart caddy
+}
+
+# Wildcard DNS for the whole domain so new names need no extra step.
+set_dns() {
+    local d=$1 ip
+    ip=$(primary_ipv4)
+    command -v podman >/dev/null 2>&1 && podman container exists pihole 2>/dev/null || { log "Pi-hole isn't running; add DNS for *.$d yourself"; return 0; }
+    podman exec pihole pihole-FTL --config misc.dnsmasq_lines "[\"address=/$d/$ip\"]" >/dev/null 2>&1 \
+        || { log "couldn't set Pi-hole DNS for *.$d; add a wildcard record yourself"; return 0; }
+    systemctl restart pihole.service 2>/dev/null || true
+}
+
+do_enable() {
+    local d
+    d=$(domain)
+    install -d -m 0755 /etc/aouateos "$ROUTES"
+    [ -s "$CONF" ] || printf 'DOMAIN=%s\n' "$d" > "$CONF"
+    if ! command -v caddy >/dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y caddy >/dev/null || die "couldn't install caddy"
+    fi
+    systemctl disable --now caddy >/dev/null 2>&1 || true
+    [ -e "$CADDYFILE.orig" ] || { [ -e "$CADDYFILE" ] && cp "$CADDYFILE" "$CADDYFILE.orig"; } || true
+    caddyfile_text "$d" > "$CADDYFILE"
+    caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1 || die "generated Caddyfile didn't validate"
+    install -d "$DROPIN_DIR"
+    cat > "$DROPIN" <<UNIT
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/aouateos-panel -listen 127.0.0.1:$PANEL_PORT -http "" -trust-proxy -state /var/lib/aouateos/panel
+UNIT
+    systemctl daemon-reload
+    systemctl stop aouateos-panel.service
+    systemctl enable caddy >/dev/null 2>&1 || true
+    systemctl restart aouateos-panel.service
+    if ! systemctl restart caddy; then
+        log "Caddy failed to start; putting the panel back"
+        do_disable_now
+        die "caddy didn't start"
+    fi
+    set_dns "$d"
+    aouateos-firewall enable panel >/dev/null 2>&1 || true
+    log "Web names on. Panel: https://panel.$d/"
+}
+
+do_disable_now() {
+    systemctl disable --now caddy >/dev/null 2>&1 || true
+    rm -f "$DROPIN"
+    systemctl daemon-reload
+    systemctl restart aouateos-panel.service
+}
+
+detached() {
+    # The panel restarts underneath the request that asked for this.
+    systemd-run --quiet --on-active=3 --unit="aouateos-proxy-$1-$$" "$0" "$1" >/dev/null
+}
+
+cmd=${1:-status}
+[ $# -gt 0 ] && shift
+case $cmd in
+status)
+    d=$(domain)
+    echo "enabled=$(enabled && echo yes || echo no)"
+    echo "installed=$(command -v caddy >/dev/null 2>&1 && echo yes || echo no)"
+    echo "domain=$d"
+    echo "ca=$([ -r "$CA_ROOT" ] && echo yes || echo no)"
+    ;;
+list)
+    d=$(domain)
+    for f in "$ROUTES"/*.caddy; do
+        [ -e "$f" ] || continue
+        n=$(basename "$f" .caddy)
+        t=$(awk '/reverse_proxy/ {print $2; exit}' "$f")
+        grep -q tls_insecure_skip_verify "$f" && t="https://${t#https://}"
+        printf '%s|%s|https://%s.%s/\n' "$n" "$t" "$n" "$d"
+    done
+    ;;
+check-args)
+    [ $# -eq 2 ] || die "usage: check-args NAME TARGET"
+    valid_name "$1"; valid_target "$2"
+    ;;
+add)
+    [ $# -eq 2 ] || die "usage: add NAME TARGET"
+    valid_name "$1"; valid_target "$2"
+    [ "$1" != panel ] || die "'panel' is reserved"
+    enabled || die "turn web names on first"
+    write_route "$1" "$2"
+    reload_caddy || { rm -f "$ROUTES/$1.caddy"; die "Caddy rejected that route"; }
+    ;;
+remove)
+    [ $# -eq 1 ] || die "usage: remove NAME"
+    valid_name "$1"
+    [ -e "$ROUTES/$1.caddy" ] || die "no such name"
+    rm -f "$ROUTES/$1.caddy"
+    reload_caddy
+    ;;
+enable)
+    if [ "${1:-}" = --detach ]; then detached enable; else do_enable; fi
+    ;;
+disable)
+    if [ "${1:-}" = --detach ]; then detached disable; else do_disable_now; fi
+    ;;
+*) die "unknown command: $cmd" ;;
+esac

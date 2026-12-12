@@ -252,6 +252,39 @@ Changes from the panel are applied a few seconds later and undone after 90
 seconds unless you press **Keep it**, so a wrong address can't lock you out.
 Wi-Fi is handled by the desktop's network applet (NetworkManager installs).
 
+## Snapshots and rollback
+
+On a fresh install the system disk is btrfs. The system lives in an `@rootfs`
+subvolume, while your data (`/home`, `/srv`, `/var/log`, VM disks, containers,
+Plex) sits in subvolumes of its own. A **rollback** restores the system and
+leaves your data alone.
+
+- Panel: **Snapshots** page. CLI: `sudo aouateos-snapshot list | create | rollback ID | delete ID`.
+- Taken automatically before package changes (at most one per 5 minutes), every
+  Sunday, and once after first boot. Old automatic ones are pruned.
+- Rolling back needs a reboot. The state you rolled back from is kept as its
+  own snapshot, so a rollback can be undone.
+- Existing ext4 installs have no snapshots; reinstall to get them.
+
+## Virtual machines
+
+The **Virtual machines** page creates KVM guests (Linux, or Windows 10/11 with
+UEFI, Secure Boot and a TPM), keeps an install-disc library in `/srv/isos`
+(download by https link or copy files in), and opens a VM's screen in a browser
+tab. The console is a WebSocket tunnel that only signed-in panel users can use;
+the VNC port itself listens on localhost only. VMs are ordinary libvirt
+domains, so `virsh` and virt-manager still work on them.
+
+## Web names (HTTPS)
+
+**Web names** in the panel (or `sudo aouateos-proxy enable`) installs Caddy and
+puts the panel behind it. Then `sudo aouateos-proxy add plex 127.0.0.1:32400`
+makes `https://plex.<hostname>.lan/` work. Pi-hole answers for the whole
+`<hostname>.lan` domain, so devices that use this server for DNS find the names
+without more setup. Certificates come from Caddy's private CA; download the root
+certificate from the page and trust it on your own devices to remove browser
+warnings. Turning it off puts the panel back on ports 80/443.
+
 ## Toolkits and game streaming
 
 `aouateos-tools list` shows the software bundles; `sudo aouateos-tools install <name>`

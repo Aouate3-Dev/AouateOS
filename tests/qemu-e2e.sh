@@ -166,6 +166,8 @@ check "ISO folder exists for VMs"    "test -d /srv/isos && stat -c %G /srv/isos 
 check "noVNC console files installed" "test -s /usr/share/novnc/vnc.html"
 check "Panel VM creation needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -X POST https://127.0.0.1/api/vms/create)\" = 401 && test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/novnc/vnc.html)\" = 401"
 check "Generated VM definition is valid libvirt XML" "qemu-img create -f qcow2 /tmp/e2e.qcow2 1G && printf '%s' \"<domain type='kvm'><name>e2etest</name><memory unit='MiB'>256</memory><vcpu>1</vcpu><os firmware='efi'><type arch='x86_64' machine='q35'>hvm</type></os><devices><graphics type='vnc' port='-1' autoport='yes' websocket='-1' listen='127.0.0.1'/></devices></domain>\" > /tmp/e2e.xml && virsh -c qemu:///system define /tmp/e2e.xml && virsh -c qemu:///system undefine e2etest --nvram; rm -f /tmp/e2e.qcow2 /tmp/e2e.xml"
+check "Web names tool reports status" "aouateos-proxy status | grep -q '^enabled=no'"
+check "Panel web names API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/proxy)\" = 401"
 check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"
 check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
 check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"

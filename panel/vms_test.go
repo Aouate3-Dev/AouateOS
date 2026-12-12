@@ -277,3 +277,41 @@ func TestVMConsoleTunnel(t *testing.T) {
 		t.Error("backend never saw the handshake")
 	}
 }
+
+func TestProxyAPI(t *testing.T) {
+	s, calls := testServer(t)
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	*calls = nil
+	for name, body := range map[string]string{
+		"upper":       `{"action":"add","name":"Plex","target":"127.0.0.1:32400"}`,
+		"reserved":    `{"action":"add","name":"panel","target":"127.0.0.1:32400"}`,
+		"inject name": `{"action":"add","name":"a b","target":"127.0.0.1:1"}`,
+		"inject tgt":  `{"action":"add","name":"x","target":"127.0.0.1:80 {\nrespond 1}"}`,
+		"no port":     `{"action":"add","name":"x","target":"host"}`,
+		"path in tgt": `{"action":"add","name":"x","target":"host:80/evil"}`,
+		"remove bad":  `{"action":"remove","name":"../x"}`,
+		"unknown":     `{"action":"explode"}`,
+	} {
+		if w := do(h, "POST", "/api/proxy", body, hdr, c); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", name, w.Code)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Errorf("rejected request ran a command: %v", *calls)
+	}
+	if w := do(h, "POST", "/api/proxy", `{"action":"add","name":"plex","target":"https://nas.lan:8443"}`, hdr, c); w.Code != 200 {
+		t.Errorf("good add: %d %s", w.Code, w.Body)
+	}
+	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "aouateos-proxy add plex https://nas.lan:8443") {
+		t.Errorf("expected add call, got %s", got)
+	}
+	rs := parseProxyRoutes("plex|127.0.0.1:32400|https://plex.box.lan/\nbad name|x|y\n")
+	if len(rs) != 1 || rs[0].Name != "plex" {
+		t.Errorf("parse: %+v", rs)
+	}
+	if w := do(h, "GET", "/api/proxy/ca", "", nil, c); w.Code != 404 {
+		t.Errorf("missing CA should be 404, got %d", w.Code)
+	}
+}

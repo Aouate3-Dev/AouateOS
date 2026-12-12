@@ -48,6 +48,7 @@ type Server struct {
 	web     fs.FS
 	version string
 	vncPort func(vm string) (int, error)
+	caRoot  string
 }
 
 func newServer(cfg Config) *Server {
@@ -64,6 +65,7 @@ func newServer(cfg Config) *Server {
 	}
 	s.admin = s.isAdmin
 	s.vncPort = s.vncWebSocketPort
+	s.caRoot = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
 	if s.cfg.ISODir == "" {
 		s.cfg.ISODir = defaultISODir
 	}
@@ -112,6 +114,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/tools", s.auth(s.handleTools))
 	mux.HandleFunc("POST /api/tools", s.auth(s.handleToolInstall))
 	mux.HandleFunc("GET /api/streaming", s.auth(s.handleStreaming))
+	mux.HandleFunc("GET /api/proxy", s.auth(s.handleProxy))
+	mux.HandleFunc("POST /api/proxy", s.auth(s.handleProxyAction))
+	mux.HandleFunc("GET /api/proxy/ca", s.auth(s.handleProxyCA))
 	mux.HandleFunc("GET /api/snapshots", s.auth(s.handleSnapshots))
 	mux.HandleFunc("POST /api/snapshots", s.auth(s.handleSnapshotAction))
 	mux.HandleFunc("GET /api/network", s.auth(s.handleNetwork))
@@ -159,6 +164,7 @@ func main() {
 	flag.StringVar(&cfg.Listen, "listen", ":443", "HTTPS listen address")
 	flag.StringVar(&cfg.HTTPRedirect, "http", ":80", "HTTP address that redirects to HTTPS (empty to disable)")
 	flag.StringVar(&cfg.State, "state", "/var/lib/aouateos/panel", "directory for the TLS certificate")
+	flag.BoolVar(&trustProxy, "trust-proxy", false, "believe X-Forwarded-For from a proxy on this machine")
 	flag.Parse()
 
 	if err := os.MkdirAll(cfg.State, 0o700); err != nil {

@@ -174,10 +174,24 @@ func (l *limiter) ok(ip string) {
 	l.mu.Unlock()
 }
 
+// trustProxy is set with -trust-proxy when the panel sits behind the local
+// web-names proxy (Caddy). Only then, and only for connections that come from
+// this machine, is the forwarded client address believed.
+var trustProxy bool
+
 func clientIP(r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
+	}
+	if trustProxy {
+		if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+			// Caddy appends the address it saw, so the last entry is the one to trust.
+			parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+			if f := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); f != nil {
+				return f.String()
+			}
+		}
 	}
 	return h
 }

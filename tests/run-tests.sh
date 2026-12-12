@@ -75,6 +75,32 @@ CASES
 rm -f "$nettool"
 [ "$netfail" = 0 ] && pass "aouateos-net validates addresses, gateways and DNS"
 
+echo "== web names tool input checks"
+proxyfail=0
+proxytool=packaging/aouateos-base/usr/sbin/aouateos-proxy
+while IFS='|' read -r want n t; do
+    [ -n "$want" ] || continue
+    if [ "$want" = ok ]; then
+        bash "$proxytool" check-args "$n" "$t" >/dev/null 2>&1 || { bad "aouateos-proxy refused good input: $n $t"; proxyfail=1; }
+    else
+        bash "$proxytool" check-args "$n" "$t" >/dev/null 2>&1 && { bad "aouateos-proxy accepted bad input: $n $t"; proxyfail=1; }
+    fi
+done <<'CASES'
+ok|plex|127.0.0.1:32400
+ok|my-app|https://nas.lan:8443
+ok|a|http://host:80
+no|Plex|127.0.0.1:32400
+no|a_b|127.0.0.1:32400
+no|-x|127.0.0.1:32400
+no|plex|127.0.0.1
+no|plex|127.0.0.1:0
+no|plex|127.0.0.1:70000
+no|plex|127.0.0.1:80/x
+no|plex|host:80;rm
+no|plex|ftp://host:80
+CASES
+[ "$proxyfail" = 0 ] && pass "aouateos-proxy validates names and targets"
+
 echo "== branding"
 if out=$(python3 tests/check-branding.py 2>&1); then pass "os-release, boot theme, splash and wallpaper files"; else bad "branding files: $out"; fi
 

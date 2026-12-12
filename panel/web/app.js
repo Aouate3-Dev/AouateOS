@@ -41,6 +41,7 @@ const ICONS = {
   containers: "M21 8l-9-5-9 5v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8",
   tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.5-.5-2.2z",
   network: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M3 12h18|M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z",
+  names: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
   apps: "M4 4h7v7H4z|M13 4h7v7h-7z|M4 13h7v7H4z|M16.5 13v7|M13 16.5h7",
@@ -184,7 +185,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -492,6 +493,38 @@ PAGES.streaming = el => {
           h("dt", null, "Sunshine ports"), h("dd", null, yes(s.firewallSunshine, "Open to LAN", "Closed")))),
       ),
       h("p", { class: "muted" }, "Change what is installed with: sudo aouateos-setup  (Desktop step), or open ports on the Firewall page."));
+  });
+};
+
+PAGES.names = el => {
+  const load = live(el, 8000, async () => {
+    const d = await api("/api/proxy");
+    const rows = (d.routes || []).map(r => h("tr", null,
+      h("td", null, h("a", { href: r.url, target: "_blank", rel: "noopener" }, r.url.replace(/^https:\/\//, "").replace(/\/$/, ""))),
+      h("td", { class: "mono" }, r.target),
+      h("td", { class: "act" }, h("button", { class: "sm danger", onclick: () => confirmBox(`Remove ${r.name}?`, "The address stops working. The program behind it is not touched.", "Remove", async () => { await act(() => api("/api/proxy", { action: "remove", name: r.name }), "Removed"); load(); }, true) }, "Remove"))));
+    const toggle = on => confirmBox(on ? "Turn on web names?" : "Turn off web names?",
+      on ? "Installs Caddy and puts the panel behind it. The panel restarts and this page reloads in a few seconds. It keeps working at the same address."
+         : "The panel goes back to answering directly and your names stop working.",
+      on ? "Turn on" : "Turn off", async () => { await act(() => api("/api/proxy", { action: on ? "enable" : "disable" })); toast("Working. Reload this page in about 20 seconds"); }, !on);
+    put(el, h("h1", null, "Web names"), h("p", { class: "sub" }, "Open your services with names like https://plex.", d.domain || "box.lan", " instead of IP addresses and port numbers, with real HTTPS."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Web names are "), badge(d.enabled ? "on" : "off", d.enabled ? "ok" : "")),
+        h("button", { class: d.enabled ? "" : "primary", onclick: () => toggle(!d.enabled) }, d.enabled ? "Turn off" : "Turn on")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "Uses Caddy with its own private certificate authority, and Pi-hole answers for every name under ", h("span", { class: "mono" }, d.domain || ""), ". Devices that use this server for DNS find the names automatically.")),
+      d.enabled ? [
+        h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: addForm }, "Add a name"),
+          d.ca ? h("a", { class: "btn", href: "/api/proxy/ca", download: "aouateos-root-ca.crt" }, "Download the certificate") : null),
+        h("div", { class: "card tight" }, table(["Address", "Goes to", ""], rows, "No names yet. Add one, for example plex → 127.0.0.1:32400.")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "To get rid of browser warnings, install the certificate once on each device (Trusted Root / Authorities). Only trust it on devices you own.")] : null);
+    function addForm() {
+      const name = h("input", { placeholder: "plex", autocomplete: "off" }), target = h("input", { class: "mono", placeholder: "127.0.0.1:32400" });
+      modal("Add a name", h("div", null, field("Name", name), field("Where it points (address:port, or https://address:port)", target),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "Plex is 127.0.0.1:32400, Pi-hole is https://127.0.0.1:8443, Cockpit-style tools usually https://127.0.0.1:9090.")),
+        [{ label: "Cancel" }, { label: "Add", primary: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/proxy", { action: "add", name: name.value.trim().toLowerCase(), target: target.value.trim() }), "Added"); if (r) { close(); load(); } return false; } }]);
+    }
   });
 };
 
