@@ -26,7 +26,7 @@ apt-get update -qq
 names=$(python3 - <<'PY'
 import glob, re
 
-skip = {"plexmediaserver"}           # from repo.plex.tv, not Debian
+skip = {"plexmediaserver", "code", "tailscale"}   # from third-party repos, not Debian
 ours = re.compile(r"^aouateos(-|$)")
 found = set()
 
