@@ -1,0 +1,22 @@
+[Unit]
+Description=AouateOS web admin panel
+After=network-online.target aouateos-firewall.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/aouateos-panel -listen :443 -http :80 -state /var/lib/aouateos/panel
+Restart=on-failure
+RestartSec=3
+# Needs root to check passwords, manage services and run apt, but never
+# gains new privileges and keeps its own private /tmp.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+LockPersonality=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

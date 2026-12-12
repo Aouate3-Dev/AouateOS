@@ -23,6 +23,13 @@ for dir in "$ROOT"/packaging/*/; do
 
     sed -i "s/@VERSION@/$DISTRO_VERSION/g" "$stage/DEBIAN/control"
 
+    # The web panel is a compiled Go binary: build it into the package.
+    if [ "$name" = "$DISTRO_ID-panel" ]; then
+        command -v go >/dev/null || { echo "build-debs: Go is needed to build the panel (apt install golang-go)" >&2; exit 1; }
+        (cd "$ROOT/panel" && CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath -ldflags "-s -w" \
+            -o "$stage/usr/sbin/$DISTRO_ID-panel" .)
+    fi
+
     # Deterministic permissions: dirs 755, files 644, executables 755.
     find "$stage" -type d -exec chmod 0755 {} +
     find "$stage" -type f -exec chmod 0644 {} +

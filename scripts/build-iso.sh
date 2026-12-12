@@ -22,7 +22,7 @@ if [ "${1:-}" != "--native" ] && ! native_ok; then
     exec "$engine" run --rm --privileged \
         -v "$ROOT:/src" -w /src "docker.io/library/debian:$DEBIAN_SUITE" \
         bash -c "apt-get update -qq && \
-                 apt-get install -y -qq live-build dpkg-dev xz-utils ca-certificates >/dev/null && \
+                 apt-get install -y -qq live-build dpkg-dev xz-utils ca-certificates golang-go >/dev/null && \
                  scripts/build-iso.sh --native"
 fi
 

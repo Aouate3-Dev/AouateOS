@@ -33,6 +33,17 @@ for deb in build/debs/*.deb; do
 done
 pass "control fields and permissions"
 
+echo "== web panel (Go)"
+if have go; then
+    if (cd panel && test -z "$(gofmt -l .)" && go vet ./... && go test ./... >/tmp/gotest.log 2>&1); then
+        pass "gofmt, go vet, go test"
+    else
+        bad "panel Go checks"; cat /tmp/gotest.log 2>/dev/null
+    fi
+else
+    skip "panel Go checks" "go not installed"
+fi
+
 echo "== shell scripts"
 mapfile -t scripts < <(grep -rlE '^#!(/usr/bin/env bash|/bin/bash|/bin/sh)' packaging scripts tests iso/auto iso/config/hooks iso/config/includes.installer | grep -v '/build/')
 for s in "${scripts[@]}"; do

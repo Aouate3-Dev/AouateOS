@@ -17,6 +17,9 @@ fi
 [ -e /var/lib/aouateos/network-fallback ] && \
     echo "Network:     WARNING: br0 bridge setup failed, running on plain ifupdown"
 echo
+if systemctl is-enabled -q aouateos-panel 2>/dev/null; then
+    echo "Web panel:   https://$ip/   [$(state aouateos-panel)]  (log in with your admin account)"
+fi
 if dpkg -s plexmediaserver >/dev/null 2>&1; then
     echo "Plex:        http://$ip:32400/web   [$(state plexmediaserver)]"
 fi

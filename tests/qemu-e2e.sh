@@ -145,6 +145,11 @@ check "Plex answers on 32400"        "curl -fsS -m 10 http://127.0.0.1:32400/ide
 check "Pi-hole running"              "systemctl is-active pihole"
 check "Pi-hole resolves DNS"         "ip=\$(ip -4 -o addr show br0 | awk '{split(\$4,a,\"/\");print a[1]}'); podman exec pihole dig +short +time=5 @\$ip example.com | grep -q ."
 check "Pi-hole admin on 8443"        "curl -fsSk -m 10 -o /dev/null https://127.0.0.1:8443/admin/"
+check "Web panel running"           "systemctl is-active aouateos-panel"
+check "Web panel serves HTTPS"       "curl -fsSk -m 10 https://127.0.0.1/ | grep -q AouateOS"
+check "Web panel API needs login"    "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/overview)\" = 401"
+check "Web panel HTTP redirects"     "curl -sI -m 10 http://127.0.0.1/ | grep -qi '^location: https'"
+check "Panel firewall preset"        "test -e /etc/aouateos/firewall.d/panel.nft"
 check "SSH root login disabled"      "sshd -T | grep -q '^permitrootlogin no'"
 check "aouateos-check has no FAIL"   "aouateos-check; test \$? -lt 2"
 if [ "$PROFILE" = desktop ]; then

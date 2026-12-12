@@ -6,8 +6,9 @@ Section: metapackages
 Priority: optional
 Depends: aouateos-base (= @VERSION@), aouateos-nas (= @VERSION@),
  aouateos-virt (= @VERSION@), aouateos-containers (= @VERSION@),
- aouateos-apps (= @VERSION@), aouateos-desktop (= @VERSION@)
+ aouateos-apps (= @VERSION@), aouateos-desktop (= @VERSION@),
+ aouateos-panel (= @VERSION@)
 Description: AouateOS server (everything)
  Metapackage that installs the full AouateOS stack: NAS, virtual
- machines, containers, Plex, Pi-hole, backups, alerts and the optional
+ machines, containers, Plex, Pi-hole, the web panel, backups, alerts and the optional
  desktop/Steam first-boot setup.

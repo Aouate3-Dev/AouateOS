@@ -1,0 +1,13 @@
+Package: aouateos-panel
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Chris Aouate <chris.aouate@outlook.com>
+Section: admin
+Priority: optional
+Depends: aouateos-base (= @VERSION@), systemd
+Recommends: aouateos-nas (= @VERSION@)
+Description: AouateOS web admin panel
+ A single static HTTPS web panel (Go, standard library only) for
+ managing disks, SMB shares, virtual machines, containers, apps,
+ services, the firewall, updates and backups. Sign in with an
+ administrator account (group sudo or admins).

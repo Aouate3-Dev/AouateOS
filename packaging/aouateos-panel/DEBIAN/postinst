@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    install -d -m 0700 /var/lib/aouateos/panel
+
+    # Fresh install: open the panel to the LAN (ports 80/443).
+    if [ -z "$2" ]; then
+        install -d /etc/aouateos/firewall.d
+        ln -sf /usr/lib/aouateos/firewall/available/panel.nft \
+            /etc/aouateos/firewall.d/panel.nft
+    fi
+
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable aouateos-panel.service >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+        systemctl reload aouateos-firewall.service >/dev/null 2>&1 || true
+        systemctl restart aouateos-panel.service || true
+    fi
+fi
+
+exit 0

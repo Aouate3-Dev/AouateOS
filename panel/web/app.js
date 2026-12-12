@@ -1,0 +1,475 @@
+"use strict";
+// AouateOS panel front end. No frameworks, no inline scripts; all text goes
+// in through textContent so nothing from the server is ever parsed as HTML.
+
+const $app = document.getElementById("app");
+let csrf = "", me = "", hostName = "", timer = null, page = "";
+
+/* ---------- helpers ---------- */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "html") throw new Error("no raw html");
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const svgNS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs, ...kids) {
+  const el = document.createElementNS(svgNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  kids.forEach(k => el.append(k));
+  return el;
+}
+function icon(path) {
+  const s = svg("svg", { viewBox: "0 0 24 24" });
+  path.split("|").forEach(d => s.append(svg("path", { d })));
+  return s;
+}
+const ICONS = {
+  dashboard: "M3 3h7v9H3z|M14 3h7v5h-7z|M14 12h7v9h-7z|M3 16h7v5H3z",
+  storage: "M3 12h18|M5 4h14l2 8v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7z|M7 16h.01|M11 16h.01",
+  shares: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  vms: "M4 4h16v12H4z|M8 20h8|M12 16v4",
+  containers: "M21 8l-9-5-9 5v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8",
+  apps: "M4 4h7v7H4z|M13 4h7v7h-7z|M4 13h7v7H4z|M16.5 13v7|M13 16.5h7",
+  services: "M22 12h-4l-3 9L9 3l-3 9H2",
+  firewall: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z|M9 12l2 2 4-4",
+  updates: "M21 12a9 9 0 0 1-15.5 6.2|M3 12A9 9 0 0 1 18.5 5.8|M18 2v4h-4|M6 22v-4h4",
+  backups: "M3 4h18v4H3z|M5 8v12h14V8|M10 12h4",
+  logs: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z|M14 3v6h6|M8 13h8|M8 17h8",
+  power: "M12 3v9|M6.4 6.4a8 8 0 1 0 11.2 0",
+  menu: "M4 6h16|M4 12h16|M4 18h16",
+};
+
+function bytes(n) {
+  if (n == null) return "–";
+  const u = ["B", "KB", "MB", "GB", "TB", "PB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)) + " " + u[i];
+}
+function dur(s) {
+  const d = Math.floor(s / 86400), hr = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${hr}h` : hr ? `${hr}h ${m}m` : `${m}m`;
+}
+const rate = n => bytes(n) + "/s";
+
+async function api(path, body) {
+  const opt = { headers: {} };
+  if (body !== undefined) {
+    opt.method = "POST"; opt.headers["Content-Type"] = "application/json";
+    opt.headers["X-CSRF-Token"] = csrf; opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  let data = {};
+  try { data = await r.json(); } catch (e) { /* empty body */ }
+  if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("Signed out"); }
+  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+  return data;
+}
+
+function toast(msg, bad) {
+  let box = document.querySelector(".toasts");
+  if (!box) { box = h("div", { class: "toasts" }); document.body.append(box); }
+  const t = h("div", { class: "toast" + (bad ? " err" : "") }, msg);
+  box.append(t); setTimeout(() => t.remove(), bad ? 7000 : 3500);
+}
+async function act(fn, ok) {
+  try { const r = await fn(); if (ok) toast(ok); return r; }
+  catch (e) { toast(e.message, true); }
+}
+
+function modal(title, body, buttons, wide) {
+  const close = () => veil.remove();
+  const foot = h("div", { class: "foot" }, (buttons || [{ label: "Close" }]).map(b =>
+    h("button", { class: b.primary ? "primary" : b.danger ? "danger" : "", onclick: async () => {
+      if (b.fn) { const keep = await b.fn(close); if (keep === false) return; }
+      if (b.fn === undefined || b.close !== false) close();
+    } }, b.label)));
+  const veil = h("div", { class: "veil", onmousedown: e => { if (e.target === veil) close(); } },
+    h("div", { class: "modal" + (wide ? " wide" : ""), role: "dialog", "aria-label": title }, h("h2", null, title), body, foot));
+  document.body.append(veil);
+  const first = veil.querySelector("input,select"); if (first) first.focus();
+  return { close, veil };
+}
+function confirmBox(title, text, label, fn, danger) {
+  modal(title, h("p", { class: "muted" }, text), [{ label: "Cancel" }, { label, danger, primary: !danger, fn }]);
+}
+
+/* run a background job and stream its output */
+function jobModal(jobId, title, onDone) {
+  const pre = h("pre", { class: "log" }, "Starting…\n");
+  const status = h("span", { class: "badge warn" }, "Running");
+  const m = modal(title, h("div", null, h("div", { class: "row sp", style: "margin-bottom:10px" }, status), pre), [{ label: "Close" }], true);
+  let from = 0, stop = false;
+  m.veil.addEventListener("remove", () => { stop = true; });
+  (async function poll() {
+    while (!stop && document.body.contains(m.veil)) {
+      try {
+        const j = await api(`/api/jobs/${jobId}?from=${from}`);
+        if (j.output) { if (from === 0) pre.textContent = ""; pre.append(document.createTextNode(j.output)); pre.scrollTop = pre.scrollHeight; }
+        from = j.next;
+        if (j.done) {
+          status.className = "badge " + (j.rc === 0 ? "ok" : "bad"); status.textContent = j.rc === 0 ? "Finished" : "Failed";
+          if (onDone) onDone(j.rc === 0);
+          return;
+        }
+      } catch (e) { pre.append(document.createTextNode("\n" + e.message)); return; }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  })();
+}
+async function startJob(path, body, title, onDone) {
+  const r = await act(() => api(path, body));
+  if (r && r.job) jobModal(r.job, title, onDone);
+}
+
+function badge(text, kind) { return h("span", { class: "badge " + (kind || "") }, text); }
+function table(heads, rows, empty) {
+  if (!rows.length) return h("div", { class: "empty" }, empty || "Nothing here yet.");
+  return h("div", { class: "scroll" }, h("table", null,
+    h("thead", null, h("tr", null, heads.map(x => h("th", null, x)))),
+    h("tbody", null, rows)));
+}
+function field(label, input) { return h("div", null, h("label", null, label), input); }
+
+function spark(values, color) {
+  const W = 200, H = 42, s = svg("svg", { class: "spark", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
+  if (!values || values.length < 2) return s;
+  const max = Math.max(...values, 1) * 1.1, step = W / (values.length - 1);
+  const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(H - v / max * (H - 4) - 2).toFixed(1)}`);
+  s.append(svg("polygon", { points: `0,${H} ${pts.join(" ")} ${W},${H}`, fill: color, opacity: ".16" }));
+  s.append(svg("polyline", { points: pts.join(" "), fill: "none", stroke: color, "stroke-width": "2", "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+  return s;
+}
+function meter(pct) { return h("div", { class: "bar" + (pct > 90 ? " bad" : pct > 75 ? " warn" : "") }, h("i", { style: `width:${Math.min(100, pct)}%` })); }
+
+/* ---------- login ---------- */
+const LOGO = () => { const s = svg("svg", { viewBox: "0 0 32 32" }); s.append(svg("path", { d: "M16 6l8 20h-4l-1.6-4.2h-4.8L12 26H8z M14.4 18.4h3.2L16 13.6z" })); return h("div", { class: "logo" }, s); };
+
+function showLogin(msg) {
+  clearInterval(timer); csrf = "";
+  const err = h("p", { class: "err" }, msg || "");
+  const u = h("input", { autocomplete: "username", autocapitalize: "none", spellcheck: "false", placeholder: "admin user name" });
+  const p = h("input", { type: "password", autocomplete: "current-password", placeholder: "password" });
+  const go = async e => {
+    e.preventDefault(); err.textContent = "";
+    try {
+      const r = await api("/api/login", { user: u.value, password: p.value });
+      csrf = r.csrf; me = r.user; boot();
+    } catch (ex) { err.textContent = ex.message; p.value = ""; p.focus(); }
+  };
+  $app.replaceChildren(h("div", { class: "login" }, h("form", { class: "box card", onsubmit: go },
+    h("div", { class: "brand" }, LOGO(), "AouateOS"),
+    field("User", u), field("Password", p), h("button", { class: "primary", type: "submit" }, "Sign in"), err,
+    h("p", { class: "muted", style: "text-align:center;margin:16px 0 0;font-size:.82rem" }, "Use an administrator account of this server."))));
+  u.focus();
+}
+
+/* ---------- shell ---------- */
+const NAV = [
+  ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"],
+  ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"],
+  ["--", "System"], ["services", "Services"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+];
+
+function shell() {
+  const side = h("aside", { class: "side" }, h("div", { class: "brand" }, LOGO(), "AouateOS"),
+    h("nav", { class: "nav" }, NAV.map(([id, label]) => id === "--" ? h("div", { class: "grp" }, label)
+      : h("a", { href: "#" + id, "data-id": id, onclick: () => side.classList.remove("open") }, icon(ICONS[id]), label))));
+  const main = h("main", { class: "main" },
+    h("div", { class: "top" },
+      h("div", { class: "row" }, h("button", { class: "menu-btn sm", "aria-label": "Menu", onclick: () => side.classList.toggle("open") }, icon(ICONS.menu)),
+        h("strong", null, hostName)),
+      h("div", { class: "who" }, h("span", null, me),
+        h("button", { class: "sm", onclick: powerMenu }, "Power"),
+        h("button", { class: "sm", onclick: async () => { await act(() => api("/api/logout", {})); showLogin(); } }, "Sign out"))),
+    h("div", { class: "content", id: "content" }));
+  $app.replaceChildren(h("div", { class: "shell" }, side, main));
+}
+
+function powerMenu() {
+  modal("Power", h("p", { class: "muted" }, "Restarting or shutting down stops every service, VM and container on this server."), [
+    { label: "Cancel" },
+    { label: "Restart", fn: () => confirmBox("Restart now?", "The panel will be unreachable for a minute or two.", "Restart", () => act(() => api("/api/power", { action: "reboot" }), "Restarting…"), true) },
+    { label: "Shut down", danger: true, fn: () => confirmBox("Shut down?", "You will need physical access or wake-on-LAN to start it again.", "Shut down", () => act(() => api("/api/power", { action: "shutdown" }), "Shutting down…"), true) },
+  ]);
+}
+
+function route() {
+  clearInterval(timer);
+  page = (location.hash || "#dashboard").slice(1);
+  if (!PAGES[page]) page = "dashboard";
+  document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.id === page));
+  const el = document.getElementById("content");
+  el.replaceChildren(h("p", { class: "muted" }, "Loading…"));
+  PAGES[page](el);
+}
+
+async function boot() {
+  const s = await api("/api/session");
+  if (!s.user) return showLogin();
+  csrf = s.csrf; me = s.user; hostName = s.host;
+  shell(); route();
+}
+window.addEventListener("hashchange", () => { if (csrf) route(); });
+
+/* a page that reloads itself */
+function live(el, every, load) {
+  let busy = false;
+  const tick = async () => {
+    if (busy || !document.body.contains(el)) return; busy = true;
+    try { await load(); } catch (e) { if (e.message !== "Signed out") toast(e.message, true); }
+    busy = false;
+  };
+  tick(); timer = setInterval(tick, every);
+  return tick;
+}
+
+/* ---------- pages ---------- */
+const PAGES = {};
+
+PAGES.dashboard = el => {
+  live(el, 3000, async () => {
+    const o = await api("/api/overview"), sv = await api("/api/services");
+    const cpu = o.history.cpu || [], mem = o.history.mem || [], cpuNow = cpu.at(-1) ?? 0, memNow = mem.at(-1) ?? 0;
+    const failed = sv.filter(x => x.active === "failed"), up = sv.filter(x => x.active === "active").length;
+    const notes = [];
+    if (o.rebootNeeded) notes.push(h("div", { class: "banner" }, h("span", null, "A restart is needed to finish installing updates."), h("a", { href: "#updates" }, "Updates →")));
+    if (!o.firstbootDone) notes.push(h("div", { class: "banner info" }, h("span", null, "First-boot setup is still running (installing Plex, Pi-hole and your extras). This can take several minutes."), h("a", { href: "#logs" }, "Watch the log →")));
+    else if (!o.setupDone) notes.push(h("div", { class: "banner info" }, h("span", null, "Setup wizard not finished. Run it on the server: "), h("code", { class: "mono" }, "sudo aouateos-setup")));
+    const tile = (label, val, unit, hist, color) => h("div", { class: "card stat" }, h("div", { class: "lbl" }, label),
+      h("div", { class: "val" }, val, h("small", null, unit)), spark(hist, color));
+    el.replaceChildren(
+      h("h1", null, "Dashboard"), h("p", { class: "sub" }, `${o.os} · kernel ${o.kernel} · up ${dur(o.uptime)}`), ...notes,
+      h("div", { class: "grid g4" },
+        tile("CPU", cpuNow.toFixed(0), "%", cpu, "#3b82f6"),
+        tile("Memory", memNow.toFixed(0), `% of ${bytes(o.memTotal)}`, mem, "#a78bfa"),
+        tile("Network in", rate((o.history.rx || []).at(-1) ?? 0), "", o.history.rx || [], "#22c55e"),
+        tile("Network out", rate((o.history.tx || []).at(-1) ?? 0), "", o.history.tx || [], "#f59e0b")),
+      h("div", { class: "gap" }),
+      h("div", { class: "grid g2" },
+        h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", null, "Storage"), h("a", { href: "#storage" }, "Disks →")),
+          (o.disks || []).length ? o.disks.map(d => h("div", { style: "margin-bottom:14px" },
+            h("div", { class: "row sp" }, h("span", null, d.mount), h("span", { class: "muted" }, `${bytes(d.used)} of ${bytes(d.total)}`)), meter(d.pct))) : h("p", { class: "muted" }, "No disks found.")),
+        h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", null, "Services"), h("a", { href: "#services" }, "Manage →")),
+          h("div", { class: "row wrap" }, badge(`${up} running`, "ok"), failed.length ? badge(`${failed.length} failed`, "bad") : null),
+          failed.length ? h("ul", null, failed.map(f => h("li", null, f.label))) : h("p", { class: "muted" }, "Everything that should be running is.")),
+        h("div", { class: "card" }, h("h2", null, "System"), h("dl", { class: "kv" },
+          h("dt", null, "Host"), h("dd", null, o.host), h("dt", null, "AouateOS"), h("dd", null, o.version || "–"),
+          h("dt", null, "CPU"), h("dd", null, `${o.cpuModel || "–"} (${o.cores} threads)`),
+          h("dt", null, "Load"), h("dd", null, (o.load || []).join("  ")),
+          h("dt", null, "Swap"), h("dd", null, o.swapTotal ? `${bytes(o.swapTotal - o.swapFree)} of ${bytes(o.swapTotal)}` : "none"))),
+        h("div", { class: "card" }, h("h2", null, "Temperatures"),
+          (o.temps || []).length ? h("dl", { class: "kv" }, o.temps.flatMap(t => [h("dt", null, t.label), h("dd", null, t.c.toFixed(0) + " °C")])) : h("p", { class: "muted" }, "No sensors exposed (normal in a VM)."))));
+  });
+};
+
+PAGES.storage = el => {
+  live(el, 15000, async () => {
+    const d = await api("/api/storage");
+    const rows = [];
+    const walk = (n, depth) => {
+      const health = d.smart && d.smart[n.path];
+      rows.push(h("tr", null,
+        h("td", { style: `padding-left:${16 + depth * 22}px` }, n.name),
+        h("td", null, bytes(Number(n.size))), h("td", null, n.type), h("td", null, n.fstype || ""),
+        h("td", null, n.mountpoint || ""), h("td", null, [n.model, n.tran].filter(Boolean).join(" · ")),
+        h("td", null, health ? badge(health === "PASSED" ? "Healthy" : health === "FAILED" ? "FAILING" : "No data", health === "PASSED" ? "ok" : health === "FAILED" ? "bad" : "") : "")));
+      (n.children || []).forEach(c => walk(c, depth + 1));
+    };
+    ((d.lsblk && d.lsblk.blockdevices) || []).filter(n => n.type !== "loop" && n.type !== "rom").forEach(n => walk(n, 0));
+    const md = /^md\d+/m.test(d.mdstat || "");
+    el.replaceChildren(h("h1", null, "Disks"), h("p", { class: "sub" }, "Drives, partitions and their health (SMART)."),
+      d.lsblkError ? h("div", { class: "banner" }, d.lsblkError) : null,
+      h("div", { class: "card tight" }, table(["Device", "Size", "Type", "Filesystem", "Mounted at", "Model", "Health"], rows, "No disks found.")),
+      md ? h("div", { class: "card", style: "margin-top:16px" }, h("h2", null, "RAID"), h("pre", { class: "log" }, d.mdstat)) : null);
+  });
+};
+
+PAGES.shares = el => {
+  const load = live(el, 20000, async () => {
+    const d = await api("/api/shares");
+    const rows = d.shares.map(s => h("tr", null,
+      h("td", null, h("strong", null, s.name), s.comment ? h("div", { class: "muted" }, s.comment) : null),
+      h("td", { class: "mono" }, s.path), h("td", null, s.users || "everyone with a Samba login"),
+      h("td", null, badge(s.readonly ? "Read-only" : "Read/write", s.readonly ? "warn" : "ok")),
+      h("td", { class: "act" }, h("button", { class: "sm danger", onclick: () => confirmBox(`Stop sharing “${s.name}”?`, "The folder and its files are not touched; it just stops being shared.", "Stop sharing", async () => { await act(() => api("/api/shares/delete", { name: s.name }), "Share removed"); load(); }, true) }, "Remove"))));
+    const urows = d.users.map(u => h("tr", null, h("td", null, u.name),
+      h("td", { class: "act" }, h("button", { class: "sm", onclick: () => userForm(u.name) }, "Change password"), " ",
+        h("button", { class: "sm danger", onclick: () => confirmBox(`Remove Samba login for ${u.name}?`, "The system account stays; they just can't connect to shares.", "Remove", async () => { await act(() => api("/api/samba/user/delete", { user: u.name }), "Removed"); load(); }, true) }, "Remove"))));
+    el.replaceChildren(h("h1", null, "Shares"), h("p", { class: "sub" }, "Folders shared over the network with Windows, Mac and Linux (SMB)."),
+      h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: shareForm }, "Add share")),
+      h("div", { class: "card tight" }, table(["Share", "Folder", "Who can connect", "Access", ""], rows, "No shares yet.")),
+      h("div", { class: "gap" }), h("div", { class: "toolbar" }, h("h2", { class: "grow", style: "margin:0" }, "Samba logins"),
+        h("button", { onclick: () => userForm("") }, "Add login")),
+      h("div", { class: "card tight" }, table(["User", ""], urows, "No Samba logins yet. Add one so people can connect.")));
+    function shareForm() {
+      const name = h("input", { placeholder: "Photos" }), path = h("input", { placeholder: "/srv/photos", class: "mono" }),
+        com = h("input", { placeholder: "Family photos (optional)" }), users = h("input", { placeholder: "alice bob @family  (blank = any Samba login)" }),
+        ro = h("input", { type: "checkbox" });
+      modal("Add share", h("div", null, field("Name", name), field("Folder on the server (must already exist)", path), field("Description", com), field("Allowed users", users),
+        h("label", { class: "chk" }, ro, "Read-only")), [{ label: "Cancel" }, { label: "Add share", primary: true, close: false,
+        fn: async close => { const r = await act(() => api("/api/shares", { name: name.value, path: path.value, comment: com.value, users: users.value, readonly: ro.checked }), "Share added"); if (r) { close(); load(); } return false; } }]);
+    }
+    function userForm(existing) {
+      const u = h("input", { value: existing, readonly: !!existing, placeholder: "system user name" }), p = h("input", { type: "password", autocomplete: "new-password" });
+      modal(existing ? `Password for ${existing}` : "Add Samba login", h("div", null, field("User (must be an existing system user)", u), field("Samba password (8+ characters)", p)),
+        [{ label: "Cancel" }, { label: "Save", primary: true, close: false, fn: async close => { const r = await act(() => api("/api/samba/user", { user: u.value, password: p.value }), "Saved"); if (r) { close(); load(); } return false; } }]);
+    }
+  });
+};
+
+const stateKind = s => /running|active/.test(s) ? "ok" : /paused|suspend/.test(s) ? "warn" : /fail|crash/.test(s) ? "bad" : "";
+
+PAGES.vms = el => {
+  const load = live(el, 5000, async () => {
+    const d = await api("/api/vms");
+    const call = (name, action, ok) => async () => { await act(() => api("/api/vms", { name, action }), ok); load(); };
+    const rows = d.vms.map(v => {
+      const on = /running/.test(v.state);
+      return h("tr", null, h("td", null, h("strong", null, v.name)), h("td", null, badge(v.state, stateKind(v.state))),
+        h("td", null, v.cpus || "–"), h("td", null, v.memory || "–"),
+        h("td", null, h("label", { class: "chk", style: "margin:0" }, h("input", { type: "checkbox", checked: !!v.autostart, onchange: call(v.name, v.autostart ? "noautostart" : "autostart") }), "Start at boot")),
+        h("td", { class: "act" }, on ? [
+          h("button", { class: "sm", onclick: call(v.name, "shutdown", "Shutdown sent") }, "Shut down"), " ",
+          h("button", { class: "sm", onclick: call(v.name, "reboot", "Reboot sent") }, "Restart"), " ",
+          h("button", { class: "sm danger", onclick: () => confirmBox(`Force off ${v.name}?`, "Like pulling the power plug. Use it only if the VM is stuck.", "Force off", call(v.name, "destroy", "Powered off"), true) }, "Force off")]
+          : h("button", { class: "sm primary", onclick: call(v.name, "start", "Starting…") }, "Start")));
+    });
+    el.replaceChildren(h("h1", null, "Virtual machines"), h("p", { class: "sub" }, "KVM guests managed by libvirt."),
+      d.error ? h("div", { class: "banner" }, "libvirt isn't answering: " + d.error) : null,
+      h("div", { class: "card tight" }, table(["Name", "State", "vCPUs", "Memory", "", ""], rows, "No virtual machines yet. Create one with virt-manager on the desktop or virt-install on the command line; it will show up here.")));
+  });
+};
+
+PAGES.containers = el => {
+  const load = live(el, 6000, async () => {
+    const d = await api("/api/containers");
+    const list = Array.isArray(d.containers) ? d.containers : [];
+    const call = (name, action, ok) => async () => { await act(() => api("/api/containers", { name, action }), ok); load(); };
+    const rows = list.map(c => {
+      const name = (c.Names && c.Names[0]) || (c.Id || "").slice(0, 12), on = c.State === "running";
+      const ports = (c.Ports || []).map(p => p.host_port ? `${p.host_port}→${p.container_port}` : p.container_port).join(", ");
+      return h("tr", null, h("td", null, h("strong", null, name)), h("td", { class: "mono" }, c.Image || ""),
+        h("td", null, badge(c.State || "?", on ? "ok" : c.State === "exited" ? "warn" : "")), h("td", { class: "muted" }, c.Status || ""), h("td", { class: "mono" }, ports),
+        h("td", { class: "act" }, h("button", { class: "sm", onclick: () => logsModal(name) }, "Logs"), " ",
+          on ? [h("button", { class: "sm", onclick: call(name, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: call(name, "stop", "Stopped") }, "Stop")]
+            : h("button", { class: "sm primary", onclick: call(name, "start", "Started") }, "Start")));
+    });
+    el.replaceChildren(h("h1", null, "Containers"), h("p", { class: "sub" }, "Podman containers: Pi-hole and the apps you install."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "card tight" }, table(["Name", "Image", "State", "Status", "Ports", ""], rows, "No containers.")));
+  });
+  async function logsModal(name) {
+    const pre = h("pre", { class: "log" }, "Loading…");
+    modal(`Logs: ${name}`, pre, [{ label: "Close" }], true);
+    try { const r = await api("/api/containers?logs=" + encodeURIComponent(name)); pre.textContent = r.logs || "(no output)"; pre.scrollTop = pre.scrollHeight; }
+    catch (e) { pre.textContent = e.message; }
+  }
+};
+
+PAGES.apps = el => {
+  const load = live(el, 30000, async () => {
+    const d = await api("/api/apps");
+    const apps = [
+      ["homeassistant", "Home Assistant", "Home automation hub for lights, sensors and routines."],
+      ["jellyfin", "Jellyfin", "A second media server that runs next to Plex."],
+      ["arr", "Media automation", "Sonarr, Radarr, Prowlarr and qBittorrent."],
+    ];
+    const installed = a => new RegExp(`^\\s*${a}\\b.*\\b(installed|running|active)\\b`, "mi").test(d.text || "") && !new RegExp(`^\\s*${a}\\b.*not installed`, "mi").test(d.text || "");
+    el.replaceChildren(h("h1", null, "Apps"), h("p", { class: "sub" }, "One-click apps that run as containers and are reachable from your LAN only."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "grid g2" }, apps.map(([id, name, blurb]) => { const on = installed(id);
+        return h("div", { class: "card" }, h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, name), badge(on ? "Installed" : "Not installed", on ? "ok" : "")),
+          h("p", { class: "muted" }, blurb), on
+            ? h("button", { class: "danger", onclick: () => confirmBox(`Remove ${name}?`, "The app stops and its firewall rules close. Its data in /srv/apps is kept.", "Remove", () => startJob("/api/apps", { app: id, action: "remove" }, `Removing ${name}`, load), true) }, "Remove")
+            : h("button", { class: "primary", onclick: () => startJob("/api/apps", { app: id, action: "install" }, `Installing ${name}`, load) }, "Install")); })),
+      h("div", { class: "gap" }), h("div", { class: "card" }, h("h2", null, "Status"), h("pre", { class: "log" }, d.text || "")));
+  });
+};
+
+PAGES.services = el => {
+  const load = live(el, 5000, async () => {
+    const sv = await api("/api/services");
+    const call = (unit, action, ok) => async () => { await act(() => api("/api/services", { unit, action }), ok); load(); };
+    const rows = sv.map(s => h("tr", null, h("td", null, h("strong", null, s.label), h("div", { class: "muted mono" }, s.unit)),
+      h("td", null, badge(s.active === "active" ? "Running" : s.active === "failed" ? "Failed" : s.active === "activating" ? "Starting" : "Stopped", s.active === "active" ? "ok" : s.active === "failed" ? "bad" : s.active === "activating" ? "warn" : "")),
+      h("td", null, h("label", { class: "chk", style: "margin:0" }, h("input", { type: "checkbox", checked: s.enabled === "enabled", onchange: call(s.unit, s.enabled === "enabled" ? "disable" : "enable") }), "At boot")),
+      h("td", { class: "act" }, h("button", { class: "sm", onclick: () => { location.hash = "logs"; sessionStorage.setItem("logUnit", s.unit); } }, "Logs"), " ",
+        s.active === "active" ? [h("button", { class: "sm", onclick: call(s.unit, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: call(s.unit, "stop", "Stopped") }, "Stop")]
+          : h("button", { class: "sm primary", onclick: call(s.unit, "start", "Started") }, "Start"))));
+    el.replaceChildren(h("h1", null, "Services"), h("p", { class: "sub" }, "Everything AouateOS runs for you."), h("div", { class: "card tight" }, table(["Service", "Status", "Start", ""], rows)));
+  });
+};
+
+PAGES.firewall = el => {
+  const load = live(el, 15000, async () => {
+    const f = await api("/api/firewall");
+    const nice = { ssh: "SSH", smb: "File sharing (SMB)", nfs: "File sharing (NFS)", mdns: "Name discovery", plex: "Plex (home network)", "plex-remote": "Plex remote streaming (any network)", pihole: "Pi-hole DNS and admin", "pihole-dhcp": "Pi-hole as DHCP server", panel: "This web panel", rdp: "Remote desktop (RDP)", steam: "Steam streaming", homeassistant: "Home Assistant", jellyfin: "Jellyfin", arr: "Media automation", torrent: "Torrent peers", "virt-internal": "VM networking" };
+    const rows = f.map(p => h("tr", null, h("td", null, h("strong", null, nice[p.name] || p.name), h("div", { class: "muted" }, p.desc)),
+      h("td", null, badge(p.on ? "Open" : "Closed", p.on ? "ok" : "")),
+      h("td", { class: "act" }, p.name === "panel" ? h("span", { class: "muted" }, "locked on") : h("button", { class: "sm " + (p.on ? "" : "primary"), onclick: async () => { await act(() => api("/api/firewall", { preset: p.name, on: !p.on }), p.on ? "Closed" : "Opened"); load(); } }, p.on ? "Close" : "Open"))));
+    el.replaceChildren(h("h1", null, "Firewall"), h("p", { class: "sub" }, "Everything is blocked by default. These are the doors you've opened, and they only open to your home network unless noted."),
+      h("div", { class: "card tight" }, table(["Service", "State", ""], rows)));
+  });
+};
+
+PAGES.updates = el => {
+  const load = live(el, 60000, async () => {
+    const u = await api("/api/updates");
+    const rows = u.packages.map(p => h("tr", null, h("td", null, p.name), h("td", { class: "mono muted" }, p.old), h("td", { class: "mono" }, p.new)));
+    el.replaceChildren(h("h1", null, "Updates"), h("p", { class: "sub" }, u.lastCheck ? "Last checked " + new Date(u.lastCheck).toLocaleString() : "Not checked yet."),
+      u.rebootNeeded ? h("div", { class: "banner" }, h("span", null, "A restart is needed to finish installing updates."), h("button", { onclick: powerMenu }, "Restart…")) : null,
+      h("div", { class: "toolbar" }, h("button", { onclick: () => startJob("/api/updates", { action: "check" }, "Checking for updates", load) }, "Check now"),
+        u.packages.length ? h("button", { class: "primary", onclick: () => confirmBox(`Install ${u.packages.length} updates?`, "Services may restart briefly. Security updates are also installed automatically every night.", "Install", () => startJob("/api/updates", { action: "apply" }, "Installing updates", load)) }, `Install ${u.packages.length} updates`) : null),
+      h("div", { class: "card tight" }, table(["Package", "Installed", "Available"], rows, "Everything is up to date.")));
+  });
+};
+
+PAGES.backups = el => {
+  const load = live(el, 30000, async () => {
+    const b = await api("/api/backup");
+    el.replaceChildren(h("h1", null, "Backups"), h("p", { class: "sub" }, "Daily snapshots with Back In Time, or encrypted cloud backups."),
+      h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: () => startJob("/api/backup", { action: "run" }, "Backing up", load) }, "Back up now"),
+        h("button", { onclick: () => startJob("/api/backup", { action: "check" }, "Verifying backups") }, "Verify"),
+        h("button", { onclick: showList }, "Show snapshots")),
+      b.error ? h("div", { class: "banner" }, b.error) : null,
+      h("div", { class: "card" }, h("h2", null, "Status"), h("pre", { class: "log" }, b.status || "Backups are not set up yet. Run: sudo aouateos-backup setup /mnt/backup")),
+      h("p", { class: "muted" }, "To choose where backups go, use the setup wizard (sudo aouateos-setup) or: sudo aouateos-backup setup <target>."));
+  });
+  async function showList() {
+    const pre = h("pre", { class: "log" }, "Loading…"); modal("Snapshots", pre, [{ label: "Close" }], true);
+    try { pre.textContent = (await api("/api/backup?list=1")).list || "(none yet)"; } catch (e) { pre.textContent = e.message; }
+  }
+};
+
+PAGES.logs = el => {
+  const units = ["kernel", "aouateos-firstboot", "aouateos-backup", "aouateos-panel"];
+  let sv = [];
+  (async () => {
+    try { sv = await api("/api/services"); } catch (e) { /* ignore */ }
+    const sel = h("select", null, [...units.map(u => h("option", { value: u }, u === "kernel" ? "Kernel" : u)), ...sv.map(s => h("option", { value: s.unit }, s.label))]);
+    const want = sessionStorage.getItem("logUnit"); sessionStorage.removeItem("logUnit");
+    if (want) sel.value = want; else sel.value = "aouateos-firstboot";
+    const n = h("select", null, [100, 200, 500, 1000].map(x => h("option", { value: x, selected: x === 200 }, `${x} lines`)));
+    const pre = h("pre", { class: "log", style: "max-height:70vh" }, "Loading…");
+    const load = async () => {
+      try { const r = await api(`/api/logs?unit=${encodeURIComponent(sel.value)}&lines=${n.value}`); pre.textContent = r.log || "(empty)"; pre.scrollTop = pre.scrollHeight; }
+      catch (e) { pre.textContent = e.message; }
+    };
+    sel.onchange = n.onchange = load;
+    el.replaceChildren(h("h1", null, "Logs"), h("p", { class: "sub" }, "Recent messages from the system journal."),
+      h("div", { class: "toolbar" }, h("div", { style: "width:260px" }, sel), h("div", { style: "width:140px" }, n), h("button", { onclick: load }, "Refresh")), pre);
+    load();
+  })();
+};
+
+boot();

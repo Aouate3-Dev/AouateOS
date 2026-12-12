@@ -1,0 +1,193 @@
+// aouateos-panel: the AouateOS web admin panel. One static binary, standard
+// library only. HTTPS on the LAN (the firewall preset restricts who can
+// reach it), logins checked against the system's own accounts, and every
+// action runs a fixed command with validated arguments (no shell).
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+//go:embed web
+var webFS embed.FS
+
+type Config struct {
+	Listen       string
+	HTTPRedirect string
+	State        string
+	AdminGroups  []string
+	SharesFile   string
+}
+
+type Server struct {
+	cfg     Config
+	run     func(ctx context.Context, stdin, name string, args ...string) (string, error)
+	checkPW func(user, pw string) bool
+	admin   func(user string) bool
+	sess    *sessions
+	limiter *limiter
+	jobs    *jobStore
+	metrics *metrics
+	web     fs.FS
+	version string
+}
+
+func newServer(cfg Config) *Server {
+	sub, _ := fs.Sub(webFS, "web")
+	s := &Server{
+		cfg:     cfg,
+		run:     execRun,
+		checkPW: unixCheckPassword,
+		sess:    newSessions(8 * time.Hour),
+		limiter: newLimiter(5, 5*time.Minute),
+		jobs:    newJobStore(),
+		metrics: newMetrics(),
+		web:     sub,
+	}
+	s.admin = s.isAdmin
+	if b, err := os.ReadFile("/usr/share/aouateos/version"); err == nil {
+		s.version = strings.TrimSpace(string(b))
+	}
+	return s
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	static := http.FileServer(http.FS(s.web))
+	mux.Handle("/", static)
+
+	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/logout", s.auth(s.handleLogout))
+	mux.HandleFunc("GET /api/session", s.handleSession)
+
+	mux.HandleFunc("GET /api/overview", s.auth(s.handleOverview))
+	mux.HandleFunc("GET /api/storage", s.auth(s.handleStorage))
+	mux.HandleFunc("GET /api/shares", s.auth(s.handleShares))
+	mux.HandleFunc("POST /api/shares", s.auth(s.handleShareAdd))
+	mux.HandleFunc("POST /api/shares/delete", s.auth(s.handleShareDelete))
+	mux.HandleFunc("POST /api/samba/user", s.auth(s.handleSambaUser))
+	mux.HandleFunc("POST /api/samba/user/delete", s.auth(s.handleSambaUserDelete))
+	mux.HandleFunc("GET /api/services", s.auth(s.handleServices))
+	mux.HandleFunc("POST /api/services", s.auth(s.handleServiceAction))
+	mux.HandleFunc("GET /api/firewall", s.auth(s.handleFirewall))
+	mux.HandleFunc("POST /api/firewall", s.auth(s.handleFirewallSet))
+	mux.HandleFunc("GET /api/vms", s.auth(s.handleVMs))
+	mux.HandleFunc("POST /api/vms", s.auth(s.handleVMAction))
+	mux.HandleFunc("GET /api/containers", s.auth(s.handleContainers))
+	mux.HandleFunc("POST /api/containers", s.auth(s.handleContainerAction))
+	mux.HandleFunc("GET /api/apps", s.auth(s.handleApps))
+	mux.HandleFunc("POST /api/apps", s.auth(s.handleAppAction))
+	mux.HandleFunc("GET /api/updates", s.auth(s.handleUpdates))
+	mux.HandleFunc("POST /api/updates", s.auth(s.handleUpdatesAction))
+	mux.HandleFunc("GET /api/backup", s.auth(s.handleBackup))
+	mux.HandleFunc("POST /api/backup", s.auth(s.handleBackupAction))
+	mux.HandleFunc("GET /api/logs", s.auth(s.handleLogs))
+	mux.HandleFunc("GET /api/jobs/{id}", s.auth(s.handleJob))
+	mux.HandleFunc("POST /api/power", s.auth(s.handlePower))
+
+	return secure(mux)
+}
+
+// secure adds the response headers every page gets.
+func secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		h.Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func main() {
+	cfg := Config{AdminGroups: []string{"sudo", "admins"}, SharesFile: "/etc/samba/aouateos-shares.conf"}
+	flag.StringVar(&cfg.Listen, "listen", ":443", "HTTPS listen address")
+	flag.StringVar(&cfg.HTTPRedirect, "http", ":80", "HTTP address that redirects to HTTPS (empty to disable)")
+	flag.StringVar(&cfg.State, "state", "/var/lib/aouateos/panel", "directory for the TLS certificate")
+	flag.Parse()
+
+	if err := os.MkdirAll(cfg.State, 0o700); err != nil {
+		log.Fatal(err)
+	}
+	cert, err := loadOrCreateCert(filepath.Join(cfg.State, "cert.pem"), filepath.Join(cfg.State, "key.pem"))
+	if err != nil {
+		log.Fatalf("tls: %v", err)
+	}
+
+	s := newServer(cfg)
+	go s.metrics.loop()
+
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           s.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		TLSConfig: &tls.Config{
+			MinVersion:     tls.VersionTLS12,
+			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert.get() },
+		},
+	}
+	if cfg.HTTPRedirect != "" {
+		go func() {
+			red := &http.Server{
+				Addr:              cfg.HTTPRedirect,
+				ReadHeaderTimeout: 5 * time.Second,
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					host := r.Host
+					if h, _, err := net.SplitHostPort(host); err == nil {
+						host = h
+					}
+					http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusMovedPermanently)
+				}),
+			}
+			if err := red.ListenAndServe(); err != nil {
+				log.Printf("http redirect: %v", err)
+			}
+		}()
+	}
+
+	done := make(chan os.Signal, 1)
+	signal.Notify(done, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-done
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+
+	log.Printf("aouateos-panel %s listening on %s", s.version, cfg.Listen)
+	if err := srv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+	fmt.Fprintln(os.Stderr, "stopped")
+}

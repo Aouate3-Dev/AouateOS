@@ -2,7 +2,7 @@
 
 A Debian 13 (trixie) server distro: NAS (Samba/NFS), KVM virtual machines,
 Podman containers, Plex Media Server and Pi-hole, all set up out of the box
-behind a default-deny firewall. A custom Go web panel comes in Phase 2.
+behind a default-deny firewall. A custom Go web panel (HTTPS, port 443) manages it all from a browser.
 
 Names live in `distro.conf`. Package and file names use the id `aouateos`.
 
@@ -12,7 +12,7 @@ Names live in `distro.conf`. Package and file names use the id `aouateos`.
 | --- | --- | --- |
 | 0 | Build pipeline: packages, ISO, CI, test VM | Done, needs first real ISO build |
 | 1 | Headless appliance: NAS, VMs, containers, Plex, Pi-hole, firewall | Done, needs testing in a VM |
-| 2 | Go web panel (`paneld` + `panel-agent`) | Next |
+| 2 | Go web panel (`panel/`, single static binary) | v1 built: dashboard, disks, shares, VMs, containers, apps, services, firewall, updates, backups, logs |
 
 ## Quick start
 
@@ -105,7 +105,7 @@ sudo aouateos-firewall disable ssh
 | steam | UDP 27031-27036; TCP 27036, 27037 | on when Steam is picked |
 | homeassistant / jellyfin / arr | app web UIs | on when the app is installed |
 | torrent | TCP/UDP 6881 from anywhere | on with the arr apps |
-| panel | TCP 80, 443 | off until Phase 2 |
+| panel | TCP 80, 443 (80 only redirects) | on |
 
 For direct Plex remote streaming, enable `plex-remote` (or tick it in the
 setup wizard) and forward TCP 32400 on your router. Without it, Plex remote
@@ -221,3 +221,14 @@ tests/run-tests.sh          static checks
 - Pi-hole settings that AouateOS passes in (upstream DNS, password,
   interface) are read-only in Pi-hole's web UI; change them with the setup
   wizard.
+
+## Web panel
+
+Open `https://<server-ip>/` (the panel uses a self-signed certificate, so the
+browser warns once; accept it). Sign in with any account in the `sudo` or
+`admins` group. Passwords are checked by the system itself (`unix_chkpwd`),
+sessions are cookie + CSRF protected, and five wrong passwords lock an address
+out for five minutes. The panel refuses to stop itself or the firewall.
+
+Developing it: `cd panel && go test ./...`; it needs only the Go standard
+library. Run locally with `go run . -listen 127.0.0.1:8443 -http "" -state /tmp/panel`.
