@@ -51,6 +51,10 @@ install_app() {
         echo "vpn-torrent needs a VPN profile first: sudo aouateos-app vpn-config FILE.ovpn (or use the panel's Apps page)" >&2
         exit 1
     fi
+    if [ "$app" = vpn-torrent ] && [ -z "$(primary_ipv4)" ]; then
+        echo "vpn-torrent needs this server to have a LAN address first" >&2
+        exit 1
+    fi
     tz=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
     puid=$(id -u "$APPUSER"); pgid=$(getent group media | cut -d: -f3)
     install -d -m 2775 -o root -g media /srv/downloads

@@ -62,9 +62,7 @@ http:// {
 
 # The admin panel, by name and by IP address.
 panel.$d, :443 {
-	tls internal {
-		on_demand
-	}
+	tls internal
 	reverse_proxy https://127.0.0.1:$PANEL_PORT {
 		transport http {
 			tls_insecure_skip_verify
