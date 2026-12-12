@@ -654,11 +654,44 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request, ss *sessio
 }
 
 func (s *Server) handleBackupAction(w http.ResponseWriter, r *http.Request, ss *session) {
-	var in struct{ Action string }
+	var in struct {
+		Action, Target string
+		Creds          map[string]string
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	switch in.Action {
+	case "setup":
+		if !backupTargetRe.MatchString(in.Target) || !validBackupTarget(in.Target) {
+			fail(w, 400, "that backup target isn't valid. Use /mnt/drive, user@host:/path, sftp:user@host:/path, b2:bucket:path or s3:endpoint/bucket/path")
+			return
+		}
+		var lines []string
+		for k, v := range in.Creds {
+			if !backupCredKeys[k] || !backupCredRe.MatchString(v) {
+				fail(w, 400, "bad cloud key: "+k)
+				return
+			}
+			lines = append(lines, k+"="+v)
+		}
+		s.audit(ss, r, "backup setup "+in.Target)
+		if len(lines) > 0 {
+			sort.Strings(lines)
+			if _, err := s.cmdIn(20*time.Second, strings.Join(lines, "\n")+"\n", "/usr/sbin/aouateos-backup", "credentials"); err != nil {
+				fail(w, 500, err.Error())
+				return
+			}
+		}
+		s.startJob(w, r, ss, "backup", "Set up backups", "/usr/sbin/aouateos-backup", "setup", in.Target)
+	case "password":
+		out, err := s.cmd(10*time.Second, "/usr/sbin/aouateos-backup", "show-password")
+		if err != nil {
+			fail(w, 404, "no encrypted cloud backup is set up")
+			return
+		}
+		s.audit(ss, r, "backup password shown")
+		writeJSON(w, 200, map[string]string{"password": strings.TrimSpace(out)})
 	case "run":
 		s.startJob(w, r, ss, "backup", "Back up now", "/usr/sbin/aouateos-backup", "run")
 	case "check":
@@ -779,4 +812,28 @@ func (s *Server) handleVPNConfig(w http.ResponseWriter, r *http.Request, ss *ses
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+var (
+	backupTargetRe = regexp.MustCompile(`^[A-Za-z0-9@:/._~+=,-]{1,300}$`)
+	backupCredRe   = regexp.MustCompile(`^[A-Za-z0-9/+=._@:-]{1,200}$`)
+	backupCredKeys = map[string]bool{"B2_ACCOUNT_ID": true, "B2_ACCOUNT_KEY": true, "AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true,
+		"AWS_DEFAULT_REGION": true, "AZURE_ACCOUNT_NAME": true, "AZURE_ACCOUNT_KEY": true}
+)
+
+// validBackupTarget mirrors what aouateos-backup setup accepts.
+func validBackupTarget(t string) bool {
+	if strings.HasPrefix(t, "-") || strings.Contains(t, "..") {
+		return false
+	}
+	for _, p := range []string{"s3:", "b2:", "sftp:"} {
+		if strings.HasPrefix(t, p) {
+			return len(t) > len(p)
+		}
+	}
+	if strings.HasPrefix(t, "/") {
+		return true
+	}
+	at, colon := strings.Index(t, "@"), strings.Index(t, ":")
+	return at > 0 && colon > at+1 && colon+1 < len(t) && t[colon+1] == '/'
 }

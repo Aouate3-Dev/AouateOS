@@ -272,3 +272,35 @@ func TestVPNConfigAPI(t *testing.T) {
 		t.Errorf("ollama install: %d", w.Code)
 	}
 }
+
+func TestBackupSetupAPI(t *testing.T) {
+	for tgt, want := range map[string]bool{
+		"/mnt/backup": true, "chris@t-plex:/backups": true, "sftp:chris@host:/b": true, "b2:bucket:path": true, "s3:s3.example.com/bkt/p": true,
+		"": false, "-o": false, "relative": false, "host:/x": false, "a@b:rel": false, "/mnt/../etc": false, "s3:": false,
+	} {
+		if got := backupTargetRe.MatchString(tgt) && validBackupTarget(tgt); got != want {
+			t.Errorf("%q: got %v want %v", tgt, got, want)
+		}
+	}
+	s, calls := testServer(t)
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	for name, body := range map[string]string{
+		"bad target": `{"action":"setup","target":"x y"}`,
+		"bad key":    `{"action":"setup","target":"b2:b:p","creds":{"PATH":"/tmp"}}`,
+		"bad value":  `{"action":"setup","target":"b2:b:p","creds":{"B2_ACCOUNT_ID":"a;b"}}`,
+	} {
+		if w := do(h, "POST", "/api/backup", body, hdr, c); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", name, w.Code)
+		}
+	}
+	for _, call := range *calls {
+		if strings.Contains(call, "aouateos-backup") {
+			t.Errorf("rejected request ran the tool: %s", call)
+		}
+	}
+	if w := do(h, "POST", "/api/backup", `{"action":"setup","target":"b2:b:p","creds":{"B2_ACCOUNT_ID":"abc123","B2_ACCOUNT_KEY":"K00x/yz"}}`, hdr, c); w.Code != 200 {
+		t.Errorf("good setup: %d %s", w.Code, w.Body)
+	}
+}

@@ -183,6 +183,16 @@ snapshots, also visible in the Back In Time GUI on desktop installs.
 Cloud targets (`s3:...`, `b2:...`) use restic with encryption instead.
 Failures send an alert if ntfy alerts are on (`sudo aouateos-notify --setup`).
 
+## Offsite backups
+
+**Backups → Choose where backups go** sets the destination without the
+command line: a local or USB drive, another computer over SSH (Back In Time),
+or encrypted offsite backups with restic to a server over SSH, Backblaze B2 or
+S3-compatible storage. Offsite data is encrypted before it leaves; the
+repository password is generated for you. **Show cloud password** displays it,
+and you must keep a copy off this server, because without it the backup can't
+be restored. CLI: `sudo aouateos-backup setup <target>`.
+
 ## Layout
 
 ```

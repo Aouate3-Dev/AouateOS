@@ -815,12 +815,40 @@ PAGES.backups = el => {
     const b = await api("/api/backup");
     put(el, h("h1", null, "Backups"), h("p", { class: "sub" }, "Daily snapshots with Back In Time, or encrypted cloud backups."),
       h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: () => startJob("/api/backup", { action: "run" }, "Backing up", load) }, "Back up now"),
+        h("button", { onclick: () => setupForm(load) }, "Choose where backups go"),
+        h("button", { onclick: showPassword }, "Show cloud password"),
         h("button", { onclick: () => startJob("/api/backup", { action: "check" }, "Verifying backups") }, "Verify"),
         h("button", { onclick: showList }, "Show snapshots")),
       b.error ? h("div", { class: "banner" }, b.error) : null,
       h("div", { class: "card" }, h("h2", null, "Status"), h("pre", { class: "log" }, b.status || "Backups are not set up yet. Run: sudo aouateos-backup setup /mnt/backup")),
-      h("p", { class: "muted" }, "To choose where backups go, use the setup wizard (sudo aouateos-setup) or: sudo aouateos-backup setup <target>."));
+      h("p", { class: "muted" }, "Cloud and SSH-server backups are encrypted before they leave this server."));
   });
+  async function showPassword() {
+    try { const r = await api("/api/backup", { action: "password" }); modal("Cloud backup password", h("div", null, h("p", { class: "muted" }, "Without this password a cloud backup can't be restored. Keep a copy somewhere that isn't this server."), h("pre", { class: "log", style: "user-select:all" }, r.password)), [{ label: "Close" }]); }
+    catch (e) { toast(e.message, true); }
+  }
+  function setupForm(reload) {
+    const kind = h("select", null, [["local", "A drive on this server (USB or disk)"], ["ssh", "Another computer over SSH (Back In Time)"], ["sftp", "Another computer over SSH, encrypted (restic)"], ["b2", "Backblaze B2, encrypted"], ["s3", "Amazon S3 or compatible, encrypted"]].map(([v, t]) => h("option", { value: v }, t)));
+    const a = h("input", { class: "mono", autocomplete: "off" }), b = h("input", { class: "mono", autocomplete: "off" }), k1 = h("input", { class: "mono", autocomplete: "off" }), k2 = h("input", { type: "password", class: "mono", autocomplete: "new-password" });
+    const labels = { local: ["Folder of the mounted drive", "/mnt/backup", null, null, null],
+      ssh: ["user@host:/path", "chris@t-plex:/backups", null, null, null], sftp: ["user@host:/path", "chris@nas:/restic", null, null, null],
+      b2: ["Bucket", "my-bucket", "Folder in the bucket", "Key ID", "Application key"], s3: ["Endpoint/bucket/folder", "s3.amazonaws.com/my-bucket/server", null, "Access key ID", "Secret access key"] };
+    const rows = [h("div", null), h("div", null), h("div", null), h("div", null)];
+    const lab = [h("label", null), h("label", null), h("label", null), h("label", null)];
+    const draw = () => { const [l1, p1, l2, l3, l4] = labels[kind.value]; a.placeholder = p1;
+      rows[0].replaceChildren(h("label", null, l1), a);
+      rows[1].replaceChildren(...(l2 ? [h("label", null, l2), b] : [])); rows[2].replaceChildren(...(l3 ? [h("label", null, l3), k1] : [])); rows[3].replaceChildren(...(l4 ? [h("label", null, l4), k2] : [])); };
+    kind.onchange = draw; draw();
+    const note = h("p", { class: "muted", style: "font-size:.85rem" }, "Servers over SSH need this server's root to log in with a key first; if it can't, the job tells you the commands to run. The daily backup runs at about 02:30.");
+    modal("Where should backups go?", h("div", null, field("Destination", kind), ...rows, note),
+      [{ label: "Cancel" }, { label: "Save and set up", primary: true, close: false, fn: async close => {
+        const t = a.value.trim(), kd = kind.value; let target = t, creds = {};
+        if (kd === "b2") { target = `b2:${t}:${b.value.trim() || "server"}`; creds = { B2_ACCOUNT_ID: k1.value.trim(), B2_ACCOUNT_KEY: k2.value.trim() }; }
+        else if (kd === "s3") { target = `s3:${t}`; creds = { AWS_ACCESS_KEY_ID: k1.value.trim(), AWS_SECRET_ACCESS_KEY: k2.value.trim() }; }
+        else if (kd === "sftp") target = `sftp:${t}`;
+        if ((kd === "b2" || kd === "s3") && (!creds[Object.keys(creds)[0]] || !creds[Object.keys(creds)[1]])) { toast("Enter both keys", true); return false; }
+        close(); startJob("/api/backup", { action: "setup", target, creds }, "Setting up backups", reload); return false; } }], true);
+  }
   async function showList() {
     const pre = h("pre", { class: "log" }, "Loading…"); modal("Snapshots", pre, [{ label: "Close" }], true);
     try { pre.textContent = (await api("/api/backup?list=1")).list || "(none yet)"; } catch (e) { pre.textContent = e.message; }

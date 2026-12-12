@@ -7,6 +7,9 @@
 #        chris@t-plex:/backups             Back In Time to a server over SSH
 #        s3:<endpoint>/<bucket>/<path>     restic, encrypted, to S3/Backblaze B2
 #        b2:<bucket>:<path>                restic, encrypted, to Backblaze B2
+#        sftp:user@host:/path              restic, encrypted, to a server over SSH (key login)
+#   sudo aouateos-backup credentials       store cloud keys (KEY=VALUE lines on standard input)
+#   sudo aouateos-backup show-password     show the restic repository password
 #   sudo aouateos-backup run               back up now
 #   sudo aouateos-backup status            last result, next run, target
 #   sudo aouateos-backup list              snapshots
@@ -137,12 +140,28 @@ write_bit_config() {
 
 cmd=${1:-status}
 case "$cmd" in
+    credentials)
+        install -d -m 0700 "$DIR"
+        tmp=$(mktemp "$DIR/credentials.XXXXXX")
+        n=0
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            [[ "$line" =~ ^(B2_ACCOUNT_ID|B2_ACCOUNT_KEY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_DEFAULT_REGION|AZURE_ACCOUNT_NAME|AZURE_ACCOUNT_KEY)=[A-Za-z0-9/+=._@:-]{1,200}$ ]] \
+                || { rm -f "$tmp"; echo "unexpected line in credentials (only known keys, simple values)" >&2; exit 1; }
+            echo "$line" >> "$tmp"; n=$((n + 1))
+        done
+        [ "$n" -gt 0 ] || { rm -f "$tmp"; echo "no credentials given" >&2; exit 1; }
+        chmod 0600 "$tmp"; mv "$tmp" "$DIR/credentials.env"
+        echo "saved $n credential(s)" ;;
+    show-password)
+        [ -r "$PWFILE" ] || { echo "no restic backup is set up" >&2; exit 1; }
+        cat "$PWFILE"; echo ;;
     setup)
         [ $# -eq 2 ] || { echo "usage: aouateos-backup setup <target>" >&2; exit 2; }
         TARGET=$2
         [[ "$TARGET" =~ ^[A-Za-z0-9@:/._~+=,-]+$ ]] || { echo "target has characters that aren't allowed (spaces, quotes, \$...)" >&2; exit 2; }
         case "$TARGET" in
-            s3:*|b2:*|azure:*|gs:*|rest:*|swift:*) ENGINE=restic ;;
+            s3:*|b2:*|azure:*|gs:*|rest:*|swift:*|sftp:*) ENGINE=restic ;;
             /*)                                    ENGINE=backintime ;;
             *@*:*)                                 ENGINE=backintime ;;
             *) echo "target must be an absolute path, user@host:/path, or a restic cloud URL" >&2; exit 2 ;;
@@ -175,7 +194,7 @@ EOF
             bit check-config
         else
             [ -s "$PWFILE" ] || ( umask 077; head -c 48 /dev/urandom | base64 | tr -d '\n' > "$PWFILE" )
-            if [ ! -r "$DIR/credentials.env" ]; then
+            if [[ "$TARGET" != sftp:* ]] && [ ! -r "$DIR/credentials.env" ]; then
                 echo "Put your cloud keys in $DIR/credentials.env (mode 600), e.g.:" >&2
                 echo "  B2_ACCOUNT_ID=...   B2_ACCOUNT_KEY=...   (or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)" >&2
                 echo "then run this setup again." >&2
