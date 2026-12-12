@@ -20,5 +20,5 @@ case "$vendors" in
     *0x1002*) apt_install_available firmware-amd-graphics radeontop ;;
 esac
 add_user_groups render video input
-for u in plex; do id "$u" >/dev/null 2>&1 && usermod -aG render,video "$u" || true; done
+if id plex >/dev/null 2>&1; then usermod -aG render,video plex; fi
 log "GPU encoders ready (check with: vainfo)"
