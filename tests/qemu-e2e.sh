@@ -150,6 +150,10 @@ check "Web panel serves HTTPS"       "curl -fsSk -m 10 https://127.0.0.1/ | grep
 check "Web panel API needs login"    "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/overview)\" = 401"
 check "Web panel HTTP redirects"     "curl -sI -m 10 http://127.0.0.1/ | grep -qi '^location: https'"
 check "Panel firewall preset"        "test -e /etc/aouateos/firewall.d/panel.nft"
+check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"
+check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
+check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"
+check "Console banner is AouateOS"   "grep -q AouateOS /etc/issue && ! grep -qi debian /etc/issue"
 check "SSH root login disabled"      "sshd -T | grep -q '^permitrootlogin no'"
 check "aouateos-check has no FAIL"   "aouateos-check; test \$? -lt 2"
 if [ "$PROFILE" = desktop ]; then

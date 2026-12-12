@@ -1,0 +1,41 @@
+#!/bin/sh
+# Brand the installer ISO's boot menus (GRUB for UEFI, syslinux for BIOS).
+# Runs on the build host after live-build has written binary/.
+set -e
+: "${DISTRO_NAME:=AouateOS}"
+
+echo "brand: boot files before:"
+find binary/boot/grub binary/isolinux -maxdepth 2 -type f 2>/dev/null | sort | head -60
+
+# Rename menu entries and titles in every boot config.
+for f in $(find binary/boot/grub binary/isolinux binary/EFI -type f \( -name '*.cfg' -o -name '*.conf' \) 2>/dev/null); do
+    sed -i \
+        -e "s/Debian GNU\/Linux/$DISTRO_NAME/g" \
+        -e "s/Debian GNU\/Hurd/$DISTRO_NAME/g" \
+        -e "s/Debian [Ll]ive/$DISTRO_NAME/g" \
+        -e "s/Debian [Ii]nstaller/$DISTRO_NAME installer/g" \
+        -e "s/Debian [Ii]nstall/$DISTRO_NAME install/g" \
+        -e "s/^\\(menuentry \"\\)Install\"/\\1Install $DISTRO_NAME\"/" \
+        -e "s/^\\(menuentry \"\\)Graphical Install\"/\\1Install $DISTRO_NAME (graphical)\"/" \
+        -e "s/^\\(menuentry \"\\)Live system/\\1$DISTRO_NAME live system/" \
+        -e "s/^\\( *[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Install\$/\\1Install $DISTRO_NAME/" \
+        -e "s/^\\( *[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Graphical Install\$/\\1Install $DISTRO_NAME (graphical)/" \
+        -e "s/^\\( *[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Live system/\\1$DISTRO_NAME live system/" \
+        "$f"
+done
+
+# Our background in place of whatever the template shipped.
+if [ -d binary/isolinux ] && [ -f config/includes.binary/isolinux/splash.png ]; then
+    cp config/includes.binary/isolinux/splash.png binary/isolinux/splash.png
+fi
+for d in binary/boot/grub/live-theme binary/boot/grub/theme; do
+    [ -d "$d" ] || continue
+    cp config/includes.binary/boot/grub/aouateos-bg.png "$d/background.png"
+    # Our logo is part of the picture: drop template titles that would overlap.
+    [ -f "$d/theme.txt" ] && sed -i -e 's/^\(title-text:\).*/\1 ""/' "$d/theme.txt"
+done
+
+echo "brand: boot menus after:"
+grep -rnE '^\s*(menuentry|[Mm][Ee][Nn][Uu] [Tt][Ii][Tt][Ll][Ee]|[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll])' \
+    binary/boot/grub binary/isolinux 2>/dev/null | head -40
+exit 0

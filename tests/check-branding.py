@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Branding files exist, are non-empty and say AouateOS."""
+import os, re, sys
+sys.dont_write_bytecode = True
+base = "packaging/aouateos-branding"
+rel = open(f"{base}/usr/lib/os-release").read()
+kv = dict(l.split("=", 1) for l in rel.splitlines() if "=" in l)
+assert kv["ID"] == "aouateos" and kv["ID_LIKE"] == "debian" and kv["VERSION_CODENAME"] == "trixie", kv
+files = ["usr/share/plymouth/themes/aouateos/logo.png", "usr/share/plymouth/themes/aouateos/bar-fill.png",
+         "usr/share/plymouth/themes/aouateos/bar-track.png", "usr/share/plymouth/themes/aouateos/aouateos.script",
+         "usr/share/backgrounds/aouateos/default.png", "usr/share/backgrounds/aouateos/login.png",
+         "boot/grub/themes/aouateos/background.png", "boot/grub/themes/aouateos/select_c.png",
+         "boot/grub/themes/aouateos/select_w.png", "boot/grub/themes/aouateos/select_e.png"]
+for f in files:
+    assert os.path.getsize(f"{base}/{f}") > 0, f
+for f in ["iso/config/includes.binary/isolinux/splash.png", "iso/config/includes.binary/boot/grub/aouateos-bg.png"]:
+    assert os.path.getsize(f) > 0, f
+theme = open(f"{base}/boot/grub/themes/aouateos/theme.txt").read()
+assert 'desktop-image: "background.png"' in theme
+assert 'GRUB_DISTRIBUTOR="AouateOS"' in open(f"{base}/etc/default/grub.d/90-aouateos.cfg").read()
+assert "Theme=aouateos" in open(f"{base}/etc/plymouth/plymouthd.conf").read()
+assert "AouateOS" in open(f"{base}/etc/issue").read()
+plym = open(f"{base}/usr/share/plymouth/themes/aouateos/aouateos.plymouth").read()
+assert "ModuleName=script" in plym
+print("ok")

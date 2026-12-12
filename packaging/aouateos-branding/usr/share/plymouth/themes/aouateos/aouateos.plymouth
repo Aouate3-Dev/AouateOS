@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=AouateOS
+Description=AouateOS boot splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/aouateos
+ScriptFile=/usr/share/plymouth/themes/aouateos/aouateos.script

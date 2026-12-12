@@ -7,6 +7,7 @@ Priority: optional
 Depends: aouateos-base (= @VERSION@), aouateos-nas (= @VERSION@),
  aouateos-virt (= @VERSION@), aouateos-containers (= @VERSION@),
  aouateos-apps (= @VERSION@), aouateos-desktop (= @VERSION@),
+ aouateos-branding (= @VERSION@),
  aouateos-panel (= @VERSION@)
 Description: AouateOS server (everything)
  Metapackage that installs the full AouateOS stack: NAS, virtual

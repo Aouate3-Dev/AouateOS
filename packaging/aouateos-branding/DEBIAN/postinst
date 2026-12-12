@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # /etc/os-release must stay a link to the (now AouateOS) usr/lib file.
+    [ -L /etc/os-release ] || ln -sf ../usr/lib/os-release /etc/os-release
+
+    # Boot splash: make the initramfs carry the theme, then refresh GRUB.
+    if command -v update-initramfs >/dev/null 2>&1 && [ -d /boot ] && ls /boot/vmlinuz-* >/dev/null 2>&1; then
+        update-initramfs -u >/dev/null 2>&1 || true
+    fi
+    if command -v update-grub >/dev/null 2>&1 && [ -f /boot/grub/grub.cfg ]; then
+        update-grub >/dev/null 2>&1 || true
+    fi
+fi
+
+exit 0

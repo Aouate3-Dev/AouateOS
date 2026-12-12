@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "abort-install" ] || [ "$1" = "disappear" ]; then
+    for f in /usr/lib/os-release /etc/issue /etc/issue.net /etc/motd; do
+        if dpkg-divert --list "aouateos-branding" | grep -q " $f\$"; then
+            rm -f "$f"
+            dpkg-divert --package aouateos-branding --remove --rename "$f"
+        fi
+    done
+fi
+exit 0

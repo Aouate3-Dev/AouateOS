@@ -1,0 +1,11 @@
+Package: aouateos-branding
+Version: @VERSION@
+Architecture: all
+Maintainer: Chris Aouate <chris.aouate@outlook.com>
+Section: misc
+Priority: optional
+Depends: plymouth, initramfs-tools
+Description: AouateOS look and identity
+ The AouateOS name and logo as the system sees them: /etc/os-release,
+ the console banner and login message, the boot menu theme, the boot
+ splash (Plymouth), the login screen and the default wallpaper.

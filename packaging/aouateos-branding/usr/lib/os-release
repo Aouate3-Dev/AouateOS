@@ -1,0 +1,12 @@
+PRETTY_NAME="AouateOS 0.1.0"
+NAME="AouateOS"
+VERSION_ID="0.1.0"
+VERSION="0.1.0 (Debian 13 base)"
+VERSION_CODENAME=trixie
+DEBIAN_CODENAME=trixie
+ID=aouateos
+ID_LIKE=debian
+HOME_URL="https://github.com/Aouate3-Dev/AouateOS"
+SUPPORT_URL="https://github.com/Aouate3-Dev/AouateOS/issues"
+BUG_REPORT_URL="https://github.com/Aouate3-Dev/AouateOS/issues"
+LOGO=aouateos

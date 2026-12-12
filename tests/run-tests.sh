@@ -44,6 +44,9 @@ else
     skip "panel Go checks" "go not installed"
 fi
 
+echo "== branding"
+if out=$(python3 tests/check-branding.py 2>&1); then pass "os-release, boot theme, splash and wallpaper files"; else bad "branding files: $out"; fi
+
 echo "== shell scripts"
 mapfile -t scripts < <(grep -rlE '^#!(/usr/bin/env bash|/bin/bash|/bin/sh)' packaging scripts tests iso/auto iso/config/hooks iso/config/includes.installer | grep -v '/build/')
 for s in "${scripts[@]}"; do
