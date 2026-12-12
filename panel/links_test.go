@@ -352,3 +352,40 @@ func TestWireGuardAPI(t *testing.T) {
 		t.Errorf("parse: %+v", ps)
 	}
 }
+
+func TestDiskEncryptValidation(t *testing.T) {
+	s, calls := testServer(t)
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	for name, body := range map[string]string{
+		"partition":     `{"device":"/dev/sdb1","name":"x","confirm":"/dev/sdb1"}`,
+		"traversal":     `{"device":"/dev/../etc/passwd","name":"x","confirm":"/dev/../etc/passwd"}`,
+		"option":        `{"device":"--help","name":"x","confirm":"--help"}`,
+		"bad name":      `{"device":"/dev/sdb","name":"a b","confirm":"/dev/sdb"}`,
+		"no confirm":    `{"device":"/dev/sdb","name":"x"}`,
+		"wrong confirm": `{"device":"/dev/sdb","name":"x","confirm":"/dev/sdc"}`,
+	} {
+		if w := do(h, "POST", "/api/storage/encrypt", body, hdr, c); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", name, w.Code)
+		}
+	}
+	for _, call := range *calls {
+		if strings.Contains(call, "aouateos-disk") {
+			t.Errorf("rejected request ran the tool: %s", call)
+		}
+	}
+	if w := do(h, "POST", "/api/storage/encrypt", `{"device":"/dev/nvme1n1","name":"data","confirm":"/dev/nvme1n1","wipe":true}`, hdr, c); w.Code != 200 {
+		t.Errorf("good request: %d %s", w.Code, w.Body)
+	}
+	// Jobs start their process in the background; give it a moment.
+	var got string
+	for i := 0; i < 50; i++ {
+		got = snap(calls)
+		if strings.Contains(got, "aouateos-disk encrypt /dev/nvme1n1 data --wipe") {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("expected call, got %s", got)
+}

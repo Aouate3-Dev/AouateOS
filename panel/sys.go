@@ -69,9 +69,13 @@ type job struct {
 type jobStore struct {
 	mu   sync.Mutex
 	jobs map[string]*job
+	// command builds the process for a job; tests replace it so no real tool runs.
+	command func(name string, args ...string) *exec.Cmd
 }
 
-func newJobStore() *jobStore { return &jobStore{jobs: map[string]*job{}} }
+func newJobStore() *jobStore {
+	return &jobStore{jobs: map[string]*job{}, command: exec.Command}
+}
 
 func (j *job) Write(p []byte) (int, error) {
 	j.mu.Lock()
@@ -100,7 +104,7 @@ func (js *jobStore) start(kind, title string, name string, args ...string) (*job
 	j := &job{ID: randToken(9), Title: title, Kind: kind, Started: time.Now()}
 	js.jobs[j.ID] = j
 	go func() {
-		cmd := exec.Command(name, args...)
+		cmd := js.command(name, args...)
 		cmd.Env = append(os.Environ(), "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive")
 		cmd.Stdout, cmd.Stderr = j, j
 		err := cmd.Run()

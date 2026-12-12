@@ -1,0 +1,71 @@
+#!/bin/bash
+# aouateos-disk — put a spare data disk to work, encrypted.
+#
+#   sudo aouateos-disk encrypt DEVICE NAME [--wipe]
+#       Formats DEVICE (a whole disk, e.g. /dev/sdb) with LUKS2 encryption and
+#       btrfs, mounts it at /srv/NAME, and unlocks it automatically at boot.
+#       ERASES everything on DEVICE. Without --wipe it refuses a disk that
+#       already has partitions or a filesystem.
+#
+# Protects against someone walking away with the drive. The unlock key lives
+# on the system disk, so it does not protect a stolen whole server. A
+# recovery passphrase is printed once: keep it somewhere safe.
+set -euo pipefail
+
+KEYDIR=/etc/aouateos/keys
+die() { echo "aouateos-disk: $*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "run with sudo"
+
+[ "${1:-}" = encrypt ] || die "usage: $0 encrypt DEVICE NAME [--wipe]"
+shift
+[ $# -ge 2 ] || die "usage: $0 encrypt DEVICE NAME [--wipe]"
+DEV=$1; NAME=$2; WIPE=no
+[ "${3:-}" = --wipe ] && WIPE=yes
+[[ "$DEV" =~ ^/dev/(sd[a-z]{1,2}|vd[a-z]{1,2}|nvme[0-9]{1,2}n[0-9]{1,2})$ ]] || die "DEVICE must be a whole disk like /dev/sdb or /dev/nvme1n1"
+[[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,20}$ ]] || die "NAME: lowercase letters, digits and dashes"
+[ -b "$DEV" ] || die "$DEV doesn't exist"
+[ "$(lsblk -dno TYPE "$DEV")" = disk ] || die "$DEV is not a whole disk"
+[ ! -e "/srv/$NAME" ] || die "/srv/$NAME already exists"
+[ ! -e "/dev/mapper/crypt-$NAME" ] || die "crypt-$NAME already exists"
+
+# Never touch a disk that is in use.
+if lsblk -rno MOUNTPOINTS "$DEV" | grep -q .; then die "$DEV has mounted filesystems or swap in use"; fi
+root_src=$(findmnt -no SOURCE / || true)
+root_disk=$(lsblk -no PKNAME "$root_src" 2>/dev/null | head -n1 || true)
+[ "$root_disk" != "$(basename "$DEV")" ] || die "$DEV holds the operating system"
+if [ -r /proc/mdstat ] && grep -qE "$(basename "$DEV")" /proc/mdstat; then die "$DEV is part of a RAID array"; fi
+if lsblk -rno FSTYPE "$DEV" | grep -qE 'LVM2_member|linux_raid_member|zfs_member'; then die "$DEV is part of a RAID, LVM or ZFS set"; fi
+if [ "$WIPE" = no ] && { lsblk -rno FSTYPE "$DEV" | grep -q . || [ "$(lsblk -rno NAME "$DEV" | wc -l)" -gt 1 ] || [ -n "$(wipefs -n "$DEV" 2>/dev/null)" ]; }; then
+    die "$DEV already has partitions or a filesystem. Check it is the right disk, then run again with --wipe to erase it"
+fi
+
+install -d -m 0700 "$KEYDIR"
+key="$KEYDIR/$NAME.key"
+[ ! -e "$key" ] || die "a key for $NAME already exists"
+( umask 077; head -c 64 /dev/urandom > "$key" )
+chmod 0400 "$key"
+rec=$(head -c 40 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 28)
+
+echo "Erasing $DEV and setting up encryption..."
+wipefs -a "$DEV" >/dev/null
+cryptsetup luksFormat --type luks2 --batch-mode --key-file "$key" "$DEV"
+printf '%s' "$rec" | cryptsetup luksAddKey --key-file "$key" "$DEV" -
+cryptsetup open --key-file "$key" "$DEV" "crypt-$NAME"
+mkfs.btrfs -q -f -L "$NAME" "/dev/mapper/crypt-$NAME"
+uuid=$(cryptsetup luksUUID "$DEV")
+install -d -m 0755 "/srv/$NAME"
+# nofail: a missing data disk must not stop the server from booting.
+echo "crypt-$NAME UUID=$uuid $key luks,nofail" >> /etc/crypttab
+echo "/dev/mapper/crypt-$NAME /srv/$NAME btrfs defaults,nofail,compress=zstd 0 0" >> /etc/fstab
+systemctl daemon-reload
+mount "/srv/$NAME"
+chmod 0755 "/srv/$NAME"
+cryptsetup luksHeaderBackup "$DEV" --header-backup-file "$KEYDIR/$NAME.header" 2>/dev/null && chmod 0400 "$KEYDIR/$NAME.header" || true
+
+echo
+echo "Done. $DEV is encrypted and mounted at /srv/$NAME (unlocks by itself at boot)."
+echo
+echo "RECOVERY PASSPHRASE (shown once; keep it off this server):"
+echo "    $rec"
+echo
+echo "To use the disk elsewhere: cryptsetup open $DEV myvolume  (then enter that passphrase)."

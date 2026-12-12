@@ -304,20 +304,35 @@ PAGES.storage = el => {
   live(el, 15000, async () => {
     const d = await api("/api/storage");
     const rows = [];
+    const inUse = n => !!n.mountpoint || (n.children || []).some(inUse);
+    const encryptForm = n => {
+      const name = h("input", { placeholder: "backup-disk", autocomplete: "off" }), conf = h("input", { class: "mono", placeholder: n.path, autocomplete: "off" }), wipe = h("input", { type: "checkbox" });
+      const hasData = (n.children || []).length > 0 || !!n.fstype;
+      modal(`Encrypt ${n.path}`, h("div", null,
+        h("div", { class: "banner" }, `This ERASES everything on ${n.path} (${bytes(Number(n.size))}${n.model ? ", " + n.model : ""}).`),
+        field("Name for the new storage (it will be at /srv/name)", name),
+        hasData ? h("label", { class: "chk" }, wipe, "This disk already has data or partitions, and I want it erased") : null,
+        field(`Type ${n.path} to confirm`, conf),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "You get a recovery passphrase once. It unlocks the disk automatically at boot. It protects against someone taking the drive, not the whole server.")),
+        [{ label: "Cancel" }, { label: "Erase and encrypt", danger: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/storage/encrypt", { device: n.path, name: name.value.trim(), confirm: conf.value.trim(), wipe: wipe.checked }));
+          if (r && r.job) { close(); jobModal(r.job, `Encrypting ${n.path}`, () => {}); } return false; } }], true);
+    };
     const walk = (n, depth) => {
       const health = d.smart && d.smart[n.path];
       rows.push(h("tr", null,
         h("td", { style: `padding-left:${16 + depth * 22}px` }, n.name),
         h("td", null, bytes(Number(n.size))), h("td", null, n.type), h("td", null, n.fstype || ""),
         h("td", null, n.mountpoint || ""), h("td", null, [n.model, n.tran].filter(Boolean).join(" · ")),
-        h("td", null, health ? badge(health === "PASSED" ? "Healthy" : health === "FAILED" ? "FAILING" : "No data", health === "PASSED" ? "ok" : health === "FAILED" ? "bad" : "") : "")));
+        h("td", null, health ? badge(health === "PASSED" ? "Healthy" : health === "FAILED" ? "FAILING" : "No data", health === "PASSED" ? "ok" : health === "FAILED" ? "bad" : "") : ""),
+        h("td", { class: "act" }, n.type === "disk" && !inUse(n) ? h("button", { class: "sm", onclick: () => encryptForm(n) }, "Encrypt…") : (n.type === "crypt" ? badge("Encrypted", "ok") : ""))));
       (n.children || []).forEach(c => walk(c, depth + 1));
     };
     ((d.lsblk && d.lsblk.blockdevices) || []).filter(n => n.type !== "loop" && n.type !== "rom").forEach(n => walk(n, 0));
     const md = /^md\d+/m.test(d.mdstat || "");
     put(el, h("h1", null, "Disks"), h("p", { class: "sub" }, "Drives, partitions and their health (SMART)."),
       d.lsblkError ? h("div", { class: "banner" }, d.lsblkError) : null,
-      h("div", { class: "card tight" }, table(["Device", "Size", "Type", "Filesystem", "Mounted at", "Model", "Health"], rows, "No disks found.")),
+      h("div", { class: "card tight" }, table(["Device", "Size", "Type", "Filesystem", "Mounted at", "Model", "Health", ""], rows, "No disks found.")),
       md ? h("div", { class: "card", style: "margin-top:16px" }, h("h2", null, "RAID"), h("pre", { class: "log" }, d.mdstat)) : null);
   });
 };

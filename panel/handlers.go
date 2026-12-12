@@ -837,3 +837,36 @@ func validBackupTarget(t string) bool {
 	at, colon := strings.Index(t, "@"), strings.Index(t, ":")
 	return at > 0 && colon > at+1 && colon+1 < len(t) && t[colon+1] == '/'
 }
+
+var diskDevRe = regexp.MustCompile(`^/dev/(sd[a-z]{1,2}|vd[a-z]{1,2}|nvme[0-9]{1,2}n[0-9]{1,2})$`)
+var diskNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,20}$`)
+
+// handleDiskEncrypt formats a spare disk with LUKS and mounts it under /srv.
+// It erases the disk, so the request must repeat the device name.
+func (s *Server) handleDiskEncrypt(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct {
+		Device, Name, Confirm string
+		Wipe                  bool
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !diskDevRe.MatchString(in.Device) {
+		fail(w, 400, "choose a whole disk such as /dev/sdb")
+		return
+	}
+	if !diskNameRe.MatchString(in.Name) {
+		fail(w, 400, "name: lowercase letters, digits and dashes")
+		return
+	}
+	if in.Confirm != in.Device {
+		fail(w, 400, "type the device name exactly to confirm")
+		return
+	}
+	args := []string{"encrypt", in.Device, in.Name}
+	if in.Wipe {
+		args = append(args, "--wipe")
+	}
+	s.audit(ss, r, "disk encrypt "+in.Device+" as "+in.Name)
+	s.startJob(w, r, ss, "disk", "Encrypt "+in.Device, "/usr/sbin/aouateos-disk", args...)
+}

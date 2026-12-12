@@ -211,6 +211,16 @@ anywhere. Forward UDP 51820 on your router to the server. Each device has its
 own keys and can be removed at any time. Admin tools' Tailscale is separate:
 run `sudo tailscale up` if you prefer it.
 
+## Encrypted data disks
+
+On **Disks**, a spare disk that isn't in use has an **Encrypt…** button (or
+`sudo aouateos-disk encrypt /dev/sdb mydata`). It erases the disk, sets up
+LUKS2 encryption with btrfs, mounts it at `/srv/mydata` and unlocks it by
+itself at boot (the key is on the system disk, so this protects against
+someone taking the drive, not the whole server). You get a recovery
+passphrase once. It refuses the system disk, anything mounted, and RAID, LVM or
+ZFS members; a disk with existing data needs an extra confirmation.
+
 ## Layout
 
 ```

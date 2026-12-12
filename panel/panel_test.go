@@ -4,16 +4,26 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
+// callsMu guards the recorded command list: jobs record from a goroutine.
+var callsMu sync.Mutex
+
+func snap(calls *[]string) string {
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	return strings.Join(*calls, "\n")
+}
+
 func testServer(t *testing.T) (*Server, *[]string) {
 	t.Helper()
 	s := newServer(Config{AdminGroups: []string{"sudo"}, SharesFile: t.TempDir() + "/shares.conf"})
-	var mu sync.Mutex
+	mu := &callsMu
 	calls := &[]string{}
 	s.run = func(ctx context.Context, stdin, name string, args ...string) (string, error) {
 		mu.Lock()
@@ -23,6 +33,13 @@ func testServer(t *testing.T) (*Server, *[]string) {
 			return "ssh              on   SSH from the LAN\npanel            on   Web panel\nplex             off  Plex\n", nil
 		}
 		return "", nil
+	}
+	// Background jobs are recorded, not run: a test must never start a real tool.
+	s.jobs.command = func(name string, args ...string) *exec.Cmd {
+		mu.Lock()
+		*calls = append(*calls, name+" "+strings.Join(args, " "))
+		mu.Unlock()
+		return exec.Command("true")
 	}
 	s.checkPW = func(u, p string) bool { return u == "chris" && p == "correct horse" }
 	s.admin = func(u string) bool { return u == "chris" }
