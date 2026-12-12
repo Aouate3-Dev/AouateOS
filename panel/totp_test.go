@@ -48,8 +48,10 @@ func TestTOTPLoginFlow(t *testing.T) {
 	if w := do(h, "POST", "/api/2fa/enable", `{"code":"000000"}`, hdr, c); w.Code != 400 {
 		t.Errorf("wrong code enabled 2fa: %d", w.Code)
 	}
-	code := func() string { c, _ := totpCode(setup.Secret, time.Now().Unix()/30); return c }
-	w = do(h, "POST", "/api/2fa/enable", `{"code":"`+code()+`"}`, hdr, c)
+	// One fixed code for enabling and for the replay attempt, so the test can't
+	// straddle a 30-second boundary.
+	enableCode, _ := totpCode(setup.Secret, time.Now().Unix()/30)
+	w = do(h, "POST", "/api/2fa/enable", `{"code":"`+enableCode+`"}`, hdr, c)
 	if w.Code != 200 {
 		t.Fatalf("enable: %d %s", w.Code, w.Body)
 	}
@@ -71,7 +73,7 @@ func TestTOTPLoginFlow(t *testing.T) {
 		t.Errorf("wrong code: %d", w.Code)
 	}
 	// The code used to enable it can't be replayed to sign in.
-	if w := do(h, "POST", "/api/login", `{"user":"chris","password":"correct horse","code":"`+code()+`"}`, hd, nil); w.Code != 401 {
+	if w := do(h, "POST", "/api/login", `{"user":"chris","password":"correct horse","code":"`+enableCode+`"}`, hd, nil); w.Code != 401 {
 		t.Errorf("replayed code accepted: %d", w.Code)
 	}
 	// A recovery code works once.
