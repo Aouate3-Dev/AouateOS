@@ -95,6 +95,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/session", s.handleSession)
 
 	mux.HandleFunc("GET /api/overview", s.auth(s.handleOverview))
+	mux.HandleFunc("GET /api/metrics/history", s.auth(s.handleHistory))
 	mux.HandleFunc("GET /api/storage", s.auth(s.handleStorage))
 	mux.HandleFunc("GET /api/shares", s.auth(s.handleShares))
 	mux.HandleFunc("POST /api/shares", s.auth(s.handleShareAdd))
@@ -199,6 +200,8 @@ func main() {
 	}
 
 	s := newServer(cfg)
+	s.metrics.loadLong(historyFile(cfg.State))
+	s.metrics.histFile = historyFile(cfg.State)
 	go s.metrics.loop()
 	if cfg.Public != "" {
 		go func() {

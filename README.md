@@ -221,6 +221,14 @@ someone taking the drive, not the whole server). You get a recovery
 passphrase once. It refuses the system disk, anything mounted, and RAID, LVM or
 ZFS members; a disk with existing data needs an extra confirmation.
 
+## History charts
+
+The **History** page charts CPU, memory and network over the last hour, 6
+hours, 24 hours or 7 days. The panel averages the readings to one point a
+minute and saves them to `/var/lib/aouateos/metrics-history.json` every few
+minutes, so a restart or reboot doesn't blank the charts (at most the last
+few minutes are lost).
+
 ## Layout
 
 ```

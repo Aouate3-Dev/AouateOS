@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,6 +29,9 @@ type metrics struct {
 	prevIdle, prevTot uint64
 	prevRx, prevTx    uint64
 	prevAt            time.Time
+	long              []histPoint
+	acc               minuteAcc
+	histFile          string
 }
 
 func newMetrics() *metrics { return &metrics{} }
@@ -41,8 +45,15 @@ func push(a []float64, v float64) []float64 {
 }
 
 func (m *metrics) loop() {
+	lastSave := time.Now()
 	for {
 		m.sample()
+		if m.histFile != "" && time.Since(lastSave) > 5*time.Minute {
+			lastSave = time.Now()
+			if err := m.saveLong(m.histFile); err != nil {
+				log.Printf("metrics history: %v", err)
+			}
+		}
 		time.Sleep(3 * time.Second)
 	}
 }
@@ -136,20 +147,27 @@ func (m *metrics) sample() {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var cpuV, memV, rxV, txV *float64
 	if m.prevTot != 0 && tot > m.prevTot {
-		busy := 1 - float64(idle-m.prevIdle)/float64(tot-m.prevTot)
-		m.cpu = push(m.cpu, round1(busy*100))
+		busy := round1((1 - float64(idle-m.prevIdle)/float64(tot-m.prevTot)) * 100)
+		m.cpu = push(m.cpu, busy)
+		cpuV = &busy
 	}
 	if mt > 0 {
-		m.mem = push(m.mem, round1(float64(mt-ma)/float64(mt)*100))
+		used := round1(float64(mt-ma) / float64(mt) * 100)
+		m.mem = push(m.mem, used)
+		memV = &used
 	}
 	if !m.prevAt.IsZero() {
 		dt := now.Sub(m.prevAt).Seconds()
 		if dt > 0 && rx >= m.prevRx && tx >= m.prevTx {
-			m.rx = push(m.rx, float64(rx-m.prevRx)/dt)
-			m.tx = push(m.tx, float64(tx-m.prevTx)/dt)
+			r, t := float64(rx-m.prevRx)/dt, float64(tx-m.prevTx)/dt
+			m.rx = push(m.rx, r)
+			m.tx = push(m.tx, t)
+			rxV, txV = &r, &t
 		}
 	}
+	m.addLong(now, cpuV, memV, rxV, txV)
 	m.prevIdle, m.prevTot, m.prevRx, m.prevTx, m.prevAt = idle, tot, rx, tx, now
 }
 

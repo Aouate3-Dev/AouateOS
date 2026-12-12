@@ -114,3 +114,8 @@ pre.log { background: #070a10; color: #cdd6e8; border: 1px solid var(--line); bo
   .menu-btn { display: inline-block; }
   .content { padding: 18px 14px 50px; } .top { padding: 12px 14px; }
 }
+
+.chart { position: relative; padding: 4px 0 6px 0; }
+.linechart { width: 100%; height: 150px; display: block; }
+.chart .ymax, .chart .ymin { position: absolute; left: 6px; font-size: .75rem; pointer-events: none; }
+.chart .ymax { top: 6px; } .chart .ymin { bottom: 10px; }

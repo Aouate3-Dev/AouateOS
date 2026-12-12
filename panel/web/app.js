@@ -34,6 +34,7 @@ function icon(path) {
   return s;
 }
 const ICONS = {
+  history: "M3 3v18h18|M7 15l4-5 3 3 5-7",
   dashboard: "M3 3h7v9H3z|M14 3h7v5h-7z|M14 12h7v9h-7z|M3 16h7v5H3z",
   storage: "M3 12h18|M5 4h14l2 8v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7z|M7 16h.01|M11 16h.01",
   shares: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
@@ -192,7 +193,7 @@ function showLogin(msg) {
 
 /* ---------- shell ---------- */
 const NAV = [
-  ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
+  ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
   ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
@@ -928,6 +929,45 @@ PAGES.backups = el => {
     const pre = h("pre", { class: "log" }, "Loading…"); modal("Snapshots", pre, [{ label: "Close" }], true);
     try { pre.textContent = (await api("/api/backup?list=1")).list || "(none yet)"; } catch (e) { pre.textContent = e.message; }
   }
+};
+
+/* ---------- history ---------- */
+function lineChart(series, fmt, fixedMax) {
+  const W = 600, H = 150, box = h("div", { class: "chart" });
+  const pts = series.flatMap(x => x.values);
+  const max = fixedMax || Math.max(...pts, 1) * 1.1;
+  const s = svg("svg", { class: "linechart", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
+  for (let i = 1; i < 4; i++) s.append(svg("line", { x1: 0, x2: W, y1: H / 4 * i, y2: H / 4 * i, stroke: "currentColor", opacity: ".08", "vector-effect": "non-scaling-stroke" }));
+  series.forEach(x => {
+    if (x.values.length < 2) return;
+    const step = W / (x.values.length - 1);
+    const line = x.values.map((v, i) => `${(i * step).toFixed(1)},${(H - Math.min(v, max) / max * (H - 6) - 3).toFixed(1)}`).join(" ");
+    s.append(svg("polyline", { points: line, fill: "none", stroke: x.color, "stroke-width": "2", "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+  });
+  box.append(h("span", { class: "ymax muted" }, fmt(max)), s, h("span", { class: "ymin muted" }, fmt(0)));
+  return box;
+}
+PAGES.history = el => {
+  let range = "24h";
+  const body = h("div");
+  const tabs = h("div", { class: "row wrap" });
+  const label = t => new Date(t * 1000).toLocaleString([], range === "7d" ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  const stats = v => v.length ? `avg ${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(0)}% · peak ${Math.max(...v).toFixed(0)}%` : "";
+  const load = async () => {
+    const r = await api("/api/metrics/history?range=" + range);
+    const P = r.points || [];
+    put(tabs, ...["1h", "6h", "24h", "7d"].map(k => h("button", { class: k === range ? "primary" : "", onclick: () => { range = k; load().catch(e => toast(e.message, true)); } }, { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "7d": "7 days" }[k])));
+    if (P.length < 2) { put(body, h("div", { class: "card" }, h("p", { class: "muted" }, "Not enough history yet. The panel records one point a minute, so charts fill in over the first few minutes."))); return; }
+    const cpu = P.map(p => p.cpu), mem = P.map(p => p.mem), rx = P.map(p => p.rx), tx = P.map(p => p.tx);
+    const axis = h("div", { class: "row sp muted", style: "font-size:.8rem" }, h("span", null, label(P[0].t)), h("span", null, label(P[P.length - 1].t)));
+    const key = items => h("div", { class: "row wrap", style: "gap:16px;font-size:.85rem" }, items.map(([c, n, extra]) => h("span", null, h("i", { style: `display:inline-block;width:10px;height:10px;border-radius:50%;background:${c};margin-right:6px` }), n, extra ? h("span", { class: "muted" }, " · " + extra) : null)));
+    put(body,
+      h("div", { class: "card" }, h("h2", null, "CPU and memory"), key([["#3b82f6", "CPU", stats(cpu)], ["#a78bfa", "Memory", stats(mem)]]), lineChart([{ values: mem, color: "#a78bfa" }, { values: cpu, color: "#3b82f6" }], v => v.toFixed(0) + "%", 100), axis),
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("h2", null, "Network"), key([["#22c55e", "In", `avg ${rate(rx.reduce((a, b) => a + b, 0) / rx.length)}`], ["#f59e0b", "Out", `avg ${rate(tx.reduce((a, b) => a + b, 0) / tx.length)}`]]), lineChart([{ values: rx, color: "#22c55e" }, { values: tx, color: "#f59e0b" }], rate), axis.cloneNode(true)));
+  };
+  put(el, h("h1", null, "History"), h("p", { class: "sub" }, "Averages, one point a minute, kept for 7 days."), tabs, h("div", { class: "gap" }), body);
+  live(el, 60000, load);
 };
 
 PAGES.logs = el => {
