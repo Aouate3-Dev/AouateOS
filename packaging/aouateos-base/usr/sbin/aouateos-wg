@@ -1,0 +1,165 @@
+#!/bin/bash
+# aouateos-wg — WireGuard remote access: connect phones and laptops to your
+# home network (and its Pi-hole) from anywhere.
+#
+#   sudo aouateos-wg init ENDPOINT   set up the server; ENDPOINT is your public
+#                                    address or dynamic-DNS name
+#   sudo aouateos-wg add NAME        new device; prints its config
+#   sudo aouateos-wg show NAME       print a device's config
+#   sudo aouateos-wg remove NAME
+#   aouateos-wg list                 name|address|last handshake (seconds ago)
+#   aouateos-wg status
+#   sudo aouateos-wg off
+#
+# Forward UDP port 51820 on your router to this server.
+set -euo pipefail
+# shellcheck source=/dev/null
+. /usr/lib/aouateos/lib.sh
+
+WGDIR=/etc/wireguard
+CONF=/etc/aouateos/wg.conf
+PEERS=$WGDIR/peers.d
+CLIENTS=$WGDIR/clients
+SUBNET=10.8.0
+PORT=51820
+die() { echo "aouateos-wg: $*" >&2; exit 1; }
+root() { [ "$(id -u)" -eq 0 ] || die "run with sudo"; }
+valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "device name: lowercase letters, digits and dashes"; }
+load() {
+    [ -r "$CONF" ] || die "not set up yet: sudo aouateos-wg init <your public address>"
+    # shellcheck source=/dev/null
+    . "$CONF"
+}
+
+lan_cidr() {
+    local dev
+    dev=$(primary_iface)
+    ip -o -4 route show dev "$dev" scope link 2>/dev/null | awk '{print $1; exit}'
+}
+
+# Rebuild wg0.conf from the interface part and every peer file.
+rebuild() {
+    {
+        cat "$WGDIR/wg0.base"
+        for f in "$PEERS"/*.conf; do [ -e "$f" ] && { echo; cat "$f"; }; done
+    } > "$WGDIR/wg0.conf.new"
+    chmod 600 "$WGDIR/wg0.conf.new"
+    mv "$WGDIR/wg0.conf.new" "$WGDIR/wg0.conf"
+    if systemctl is-active -q wg-quick@wg0; then
+        wg syncconf wg0 <(wg-quick strip wg0)
+    fi
+}
+
+case "${1:-status}" in
+init)
+    root
+    [ $# -eq 2 ] || die "usage: init ENDPOINT"
+    [[ "$2" =~ ^[A-Za-z0-9.-]{1,253}$ ]] || die "endpoint should be a public address or name, like home.example.com"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools qrencode >/dev/null || die "couldn't install WireGuard"
+    install -d -m 0700 "$WGDIR" "$PEERS" "$CLIENTS" /etc/aouateos
+    lan=$(lan_cidr); [ -n "$lan" ] || lan=""
+    [ -s "$WGDIR/server.key" ] || ( umask 077; wg genkey > "$WGDIR/server.key" )
+    wg pubkey < "$WGDIR/server.key" > "$WGDIR/server.pub"
+    cat > "$CONF" <<EOF2
+ENDPOINT=$2
+LAN_CIDR=$lan
+DNS=$(primary_ipv4)
+EOF2
+    cat > "$WGDIR/wg0.base" <<EOF2
+[Interface]
+Address = $SUBNET.1/24
+ListenPort = $PORT
+PrivateKey = $(cat "$WGDIR/server.key")
+# Let devices reach the LAN: forward and masquerade out of the other interfaces.
+PostUp = nft add table ip aouateos_wg; nft 'add chain ip aouateos_wg post { type nat hook postrouting priority 100; }'; nft add rule ip aouateos_wg post ip saddr $SUBNET.0/24 oifname != \"wg0\" masquerade
+PostDown = nft delete table ip aouateos_wg
+EOF2
+    chmod 600 "$WGDIR/wg0.base"
+    printf 'net.ipv4.ip_forward = 1\n' > /etc/sysctl.d/91-aouateos-wg.conf
+    sysctl -q -p /etc/sysctl.d/91-aouateos-wg.conf
+    rebuild
+    systemctl enable --now wg-quick@wg0.service >/dev/null
+    aouateos-firewall enable wireguard >/dev/null
+    echo "WireGuard is on. Forward UDP $PORT on your router to this server, then add devices."
+    ;;
+add)
+    root; load
+    [ $# -eq 2 ] || die "usage: add NAME"
+    valid_name "$2"
+    [ ! -e "$PEERS/$2.conf" ] || die "a device named $2 already exists"
+    n=2
+    while grep -qs "AllowedIPs = $SUBNET.$n/32" "$PEERS"/*.conf 2>/dev/null; do n=$((n + 1)); done
+    [ "$n" -le 254 ] || die "no free addresses"
+    key=$(wg genkey); pub=$(echo "$key" | wg pubkey); psk=$(wg genpsk)
+    cat > "$PEERS/$2.conf" <<EOF2
+[Peer]
+# aouateos device: $2
+PublicKey = $pub
+PresharedKey = $psk
+AllowedIPs = $SUBNET.$n/32
+EOF2
+    chmod 600 "$PEERS/$2.conf"
+    allowed="$SUBNET.0/24"
+    [ -n "${LAN_CIDR:-}" ] && allowed="$allowed, $LAN_CIDR"
+    ( umask 077; cat > "$CLIENTS/$2.conf" <<EOF2
+[Interface]
+PrivateKey = $key
+Address = $SUBNET.$n/32
+DNS = $DNS
+
+[Peer]
+PublicKey = $(cat "$WGDIR/server.pub")
+PresharedKey = $psk
+Endpoint = $ENDPOINT:$PORT
+AllowedIPs = $allowed
+PersistentKeepalive = 25
+EOF2
+    )
+    rebuild
+    echo "added $2 ($SUBNET.$n)"
+    ;;
+show)
+    root
+    [ $# -eq 2 ] || die "usage: show NAME"
+    valid_name "$2"
+    [ -r "$CLIENTS/$2.conf" ] || die "no such device"
+    cat "$CLIENTS/$2.conf"
+    ;;
+remove)
+    root
+    [ $# -eq 2 ] || die "usage: remove NAME"
+    valid_name "$2"
+    [ -e "$PEERS/$2.conf" ] || die "no such device"
+    rm -f "$PEERS/$2.conf" "$CLIENTS/$2.conf"
+    rebuild
+    echo "removed $2"
+    ;;
+list)
+    root
+    [ -d "$PEERS" ] || exit 0
+    now=$(date +%s)
+    for f in "$PEERS"/*.conf; do
+        [ -e "$f" ] || continue
+        name=$(basename "$f" .conf)
+        pub=$(sed -n 's/^PublicKey = //p' "$f")
+        ip=$(sed -n 's/^AllowedIPs = \(.*\)\/32$/\1/p' "$f")
+        hs=$(wg show wg0 latest-handshakes 2>/dev/null | awk -v k="$pub" '$1 == k {print $2}')
+        if [ -n "${hs:-}" ] && [ "$hs" -gt 0 ]; then ago=$((now - hs)); else ago=never; fi
+        printf '%s|%s|%s\n' "$name" "$ip" "$ago"
+    done
+    ;;
+status)
+    echo "installed=$(command -v wg >/dev/null 2>&1 && echo yes || echo no)"
+    echo "configured=$([ -r "$CONF" ] && echo yes || echo no)"
+    echo "active=$(systemctl is-active wg-quick@wg0.service 2>/dev/null || true)"
+    [ -r "$CONF" ] && sed -n 's/^ENDPOINT=/endpoint=/p' "$CONF"
+    echo "port=$PORT"
+    ;;
+off)
+    root
+    systemctl disable --now wg-quick@wg0.service >/dev/null 2>&1 || true
+    aouateos-firewall disable wireguard >/dev/null 2>&1 || true
+    echo "WireGuard is off (devices and keys are kept)."
+    ;;
+*) die "usage: $0 init|add|show|remove|list|status|off" ;;
+esac

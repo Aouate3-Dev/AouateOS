@@ -1,0 +1,3 @@
+# WireGuard remote access (UDP 51820). Open to the internet on purpose: only
+# devices holding a key you issued can do anything.
+add rule inet aouateos presets udp dport 51820 accept comment "preset:wireguard"

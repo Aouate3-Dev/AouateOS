@@ -321,3 +321,34 @@ func TestUPSAPI(t *testing.T) {
 		t.Errorf("setup: %d", w.Code)
 	}
 }
+
+func TestWireGuardAPI(t *testing.T) {
+	s, calls := testServer(t)
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	for name, body := range map[string]string{
+		"bad endpoint":  `{"action":"init","endpoint":"a b"}`,
+		"dash endpoint": `{"action":"init","endpoint":"-x"}`,
+		"inject":        `{"action":"init","endpoint":"a;reboot"}`,
+		"upper name":    `{"action":"add","name":"Phone"}`,
+		"path name":     `{"action":"show","name":"../x"}`,
+		"unknown":       `{"action":"wipe"}`,
+	} {
+		if w := do(h, "POST", "/api/wg", body, hdr, c); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", name, w.Code)
+		}
+	}
+	for _, call := range *calls {
+		if strings.Contains(call, "aouateos-wg") && !strings.HasSuffix(call, "status") {
+			t.Errorf("rejected request ran the tool: %s", call)
+		}
+	}
+	if w := do(h, "POST", "/api/wg", `{"action":"add","name":"chris-phone"}`, hdr, c); w.Code != 200 {
+		t.Errorf("add: %d", w.Code)
+	}
+	ps := parseWGPeers("phone|10.8.0.2|never\nbad name|x|y\nlaptop|10.8.0.3|42\n")
+	if len(ps) != 2 || ps[1].Handshake != "42" {
+		t.Errorf("parse: %+v", ps)
+	}
+}

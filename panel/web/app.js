@@ -44,6 +44,7 @@ const ICONS = {
   names: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   files: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M3 10h18",
   links: "M12 3v12|M7 8l5-5 5 5|M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
+  remote: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M12 8v4|M12 15h.01",
   ups: "M13 2L4 14h7l-1 8 9-12h-7z",
   security: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M9 12l2 2 4-4",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
@@ -193,7 +194,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["ups", "UPS"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -639,6 +640,43 @@ PAGES.links = el => {
         field("Public address", url), field("Tunnel token", token)),
         [{ label: "Cancel" }, { label: "Connect", primary: true, close: false, fn: async close => {
           const r = await act(() => api("/api/links/public", { action: "connect", url: url.value.trim(), token: token.value.trim() }), "Connected"); if (r) { close(); load(); } return false; } }], true);
+    }
+  });
+};
+
+PAGES.remote = el => {
+  const load = live(el, 10000, async () => {
+    const d = await api("/api/wg"), on = d.active === "active";
+    const ago = x => x === "never" ? "never connected" : Number(x) < 90 ? "connected now" : Number(x) < 3600 ? Math.round(x / 60) + " min ago" : Number(x) < 86400 ? Math.round(x / 3600) + " h ago" : Math.round(x / 86400) + " days ago";
+    const rows = (d.peers || []).map(p => h("tr", null, h("td", null, h("strong", null, p.name)), h("td", { class: "mono" }, p.address), h("td", null, ago(p.handshake)),
+      h("td", { class: "act" }, h("button", { class: "sm", onclick: () => showDevice(p.name) }, "Show setup"), " ",
+        h("button", { class: "sm danger", onclick: () => confirmBox(`Remove ${p.name}?`, "That device can no longer connect.", "Remove", async () => { await act(() => api("/api/wg", { action: "remove", name: p.name }), "Removed"); load(); }, true) }, "Remove"))));
+    put(el, h("h1", null, "Remote access"), h("p", { class: "sub" }, "Connect your phone or laptop to your home network and its Pi-hole from anywhere, over WireGuard."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Remote access is "), badge(d.configured ? (on ? "on" : "off") : "not set up", on ? "ok" : "warn"), d.endpoint ? h("span", { class: "muted mono" }, "  " + d.endpoint + ":" + d.port) : null),
+        !d.configured || !on ? h("button", { class: "primary", onclick: setup }, d.configured ? "Turn on" : "Set up") : h("button", { onclick: () => confirmBox("Turn off remote access?", "Devices can't connect until you turn it back on. Their keys are kept.", "Turn off", async () => { await act(() => api("/api/wg", { action: "off" }), "Turned off"); load(); }, true) }, "Turn off")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "On your router, forward UDP port 51820 to this server. Only devices with a key from here can connect.")),
+      d.configured ? [h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: addForm }, "Add a device")),
+        h("div", { class: "card tight" }, table(["Device", "Address", "Last seen", ""], rows, "No devices yet."))] : null);
+    function setup() {
+      const ep = h("input", { class: "mono", placeholder: "home.example.com or your public IP" });
+      modal("Set up remote access", h("div", null, field("Your home's public address", ep),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "Use a dynamic-DNS name if your internet provider changes your IP. Find your current one at any \"what is my IP\" site.")),
+        [{ label: "Cancel" }, { label: "Set up", primary: true, close: false, fn: async close => { close(); startJob("/api/wg", { action: "init", endpoint: ep.value.trim() }, "Setting up remote access", load); return false; } }]);
+    }
+    function addForm() {
+      const name = h("input", { placeholder: "chris-phone", autocomplete: "off" });
+      modal("Add a device", h("div", null, field("Name (lowercase letters, digits, dashes)", name)),
+        [{ label: "Cancel" }, { label: "Add", primary: true, close: false, fn: async close => {
+          const n = name.value.trim().toLowerCase(); const r = await act(() => api("/api/wg", { action: "add", name: n })); if (r) { close(); load(); showDevice(n); } return false; } }]);
+    }
+    async function showDevice(n) {
+      let r; try { r = await api("/api/wg", { action: "show", name: n }); } catch (e) { toast(e.message, true); return; }
+      const qr = h("div", { style: "background:#fff;padding:8px;border-radius:10px;width:230px;margin:0 auto" });
+      if (r.qr) { try { const doc = new DOMParser().parseFromString(r.qr, "image/svg+xml").documentElement; doc.setAttribute("width", "214"); doc.setAttribute("height", "214"); qr.append(document.importNode(doc, true)); } catch { /* no QR */ } }
+      modal(`Set up ${n}`, h("div", null, h("p", { class: "muted" }, "On a phone: install the WireGuard app, tap + and scan this code. On a computer: import the config below."), qr,
+        h("pre", { class: "log", style: "margin-top:12px;font-size:.78rem;user-select:all" }, r.config), h("p", { class: "muted", style: "font-size:.82rem" }, "This config contains the device's private key. Don't share it.")), [{ label: "Close" }], true);
     }
   });
 };

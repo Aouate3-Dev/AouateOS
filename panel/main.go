@@ -128,6 +128,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/2fa/disable", s.auth(s.handle2FADisable))
 	mux.HandleFunc("GET /api/ups", s.auth(s.handleUPS))
 	mux.HandleFunc("POST /api/ups", s.auth(s.handleUPSAction))
+	mux.HandleFunc("GET /api/wg", s.auth(s.handleWG))
+	mux.HandleFunc("POST /api/wg", s.auth(s.handleWGAction))
 	mux.HandleFunc("GET /api/files", s.auth(s.handleFiles))
 	mux.HandleFunc("GET /api/links", s.auth(s.handleLinks))
 	mux.HandleFunc("POST /api/links", s.auth(s.handleLinkCreate))

@@ -177,6 +177,8 @@ check "Panel 2FA API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{h
 check "2fa reset tool runs" "aouateos-2fa status"
 check "UPS tool reports status" "aouateos-ups status | grep -q '^configured=no'"
 check "Panel UPS API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/ups)\" = 401"
+check "Remote access tool reports status" "aouateos-wg status | grep -q '^configured=no'"
+check "Panel remote access API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/wg)\" = 401"
 check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"
 check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
 check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"

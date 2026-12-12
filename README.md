@@ -202,6 +202,15 @@ fails and when it returns. Needs the alert service (ntfy) turned on for
 alerts. Only USB HID UPS models are auto-configured; for others edit
 `/etc/nut/ups.conf`.
 
+## Remote access (WireGuard)
+
+**Remote access** in the panel (or `sudo aouateos-wg init <public address>`) turns
+on a WireGuard server. Add a device, scan its QR code with the WireGuard app,
+and your phone or laptop reaches your LAN and uses your Pi-hole for DNS from
+anywhere. Forward UDP 51820 on your router to the server. Each device has its
+own keys and can be removed at any time. Admin tools' Tailscale is separate:
+run `sudo tailscale up` if you prefer it.
+
 ## Layout
 
 ```
