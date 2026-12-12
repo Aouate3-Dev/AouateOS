@@ -14,7 +14,7 @@ Description: Desktop environment
 Template: aouateos/extras
 Type: multiselect
 Choices-C: steam, sunshine, headless, nvidia, desktop-apps, rdp, touch, homeassistant, jellyfin, arr
-Choices: Steam (game streaming with Steam Remote Play), Sunshine (Moonlight game streaming host), Virtual monitor (so streaming works with no screen attached), NVIDIA proprietary driver (gaming + Plex hardware transcoding), Desktop apps (Firefox / VLC / LibreOffice / GParted), Remote desktop (RDP from Windows/Mac/phone), Touchscreen (on-screen keyboard and calibration), Home Assistant (home automation), Jellyfin (media server alongside Plex), Media automation (Sonarr / Radarr / Prowlarr / qBittorrent)
+Choices: Steam (game streaming with Steam Remote Play), Sunshine (Moonlight game streaming host), Virtual monitor (so streaming works with no screen attached), NVIDIA proprietary driver (gaming + Plex hardware transcoding), Desktop apps (Firefox / VLC / FileZilla / Remmina / PuTTY / LibreOffice / GParted), Remote desktop (RDP from Windows/Mac/phone), Touchscreen (on-screen keyboard and calibration), Home Assistant (home automation), Jellyfin (media server alongside Plex), Media automation (Sonarr / Radarr / Prowlarr / qBittorrent)
 Default: steam, desktop-apps, rdp
 Description: Extra software to install on first boot
  Steam and the desktop apps need a desktop environment. The NVIDIA driver

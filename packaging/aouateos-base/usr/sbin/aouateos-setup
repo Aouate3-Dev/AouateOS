@@ -207,7 +207,7 @@ step_desktop() {
         sunshine "Sunshine (Moonlight game streaming host)" \
         headless "Virtual monitor (stream with no screen attached)" \
         nvidia "NVIDIA driver (gaming + Plex hardware transcoding)" \
-        desktop-apps "Desktop apps (VLC, LibreOffice, Back In Time, disks)" \
+        desktop-apps "Desktop apps (VLC, FileZilla, Remmina, PuTTY, LibreOffice, disks)" \
         rdp "Remote desktop (RDP: connect from Windows/Mac/phone)" \
         touch "Touchscreen (on-screen keyboard, calibration)$(has_touchscreen && echo ' - detected')" \
         homeassistant "Home Assistant" \
