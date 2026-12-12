@@ -36,6 +36,10 @@ var services = []svcDef{
 	{"gluetun.service", "VPN client (Gluetun)"},
 	{"qbittorrent-vpn.service", "qBittorrent behind the VPN"},
 	{"ollama.service", "Ollama"},
+	{"uptime-kuma.service", "Uptime Kuma"},
+	{"syncthing.service", "Syncthing"},
+	{"navidrome.service", "Navidrome"},
+	{"audiobookshelf.service", "Audiobookshelf"},
 	{"caddy.service", "Web names (Caddy)"},
 	{"aouateos-tunnel.service", "Cloudflare Tunnel (share links)"},
 	{"aouateos-panel.service", "This web panel"},
@@ -497,7 +501,7 @@ func (s *Server) handleAppAction(w http.ResponseWriter, r *http.Request, ss *ses
 		return
 	}
 	switch in.App {
-	case "homeassistant", "jellyfin", "arr", "ollama", "vpn-torrent":
+	case "homeassistant", "jellyfin", "arr", "ollama", "vpn-torrent", "uptime-kuma", "syncthing", "navidrome", "audiobookshelf":
 	default:
 		fail(w, 400, "unknown app")
 		return

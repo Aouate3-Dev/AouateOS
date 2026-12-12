@@ -1,0 +1,3 @@
+# Syncthing web UI, sync and local discovery (LAN).
+add rule inet aouateos lan_services tcp dport { 8384, 22000 } accept comment "preset:syncthing"
+add rule inet aouateos lan_services udp dport { 22000, 21027 } accept comment "preset:syncthing"

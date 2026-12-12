@@ -1,0 +1,25 @@
+# AouateOS app: Audiobookshelf (http://<server>:13378)
+[Unit]
+Description=Audiobookshelf audiobook and podcast server
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=audiobookshelf
+Image=ghcr.io/advplyr/audiobookshelf:latest
+Network=host
+User=@PUID@:@PGID@
+Environment=TZ=@TZ@
+Environment=PORT=13378
+Volume=/srv/apps/audiobookshelf/config:/config
+Volume=/srv/apps/audiobookshelf/data:/metadata
+# The shared media library, read-only.
+Volume=/srv/media:/audiobooks:ro
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

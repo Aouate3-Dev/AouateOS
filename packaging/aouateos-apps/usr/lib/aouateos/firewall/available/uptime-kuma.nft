@@ -1,0 +1,2 @@
+# Uptime Kuma web UI (LAN).
+add rule inet aouateos lan_services tcp dport 3001 accept comment "preset:uptime-kuma"

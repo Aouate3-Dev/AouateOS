@@ -105,7 +105,7 @@ sudo aouateos-firewall disable ssh
 | plex-remote | TCP 32400 from anywhere | off |
 | rdp | TCP 3389 (rate-limited) | on when RDP is picked |
 | steam | UDP 27031-27036; TCP 27036, 27037 | on when Steam is picked |
-| homeassistant / jellyfin / arr | app web UIs | on when the app is installed |
+| homeassistant / jellyfin / arr / uptime-kuma / syncthing / navidrome / audiobookshelf | app web UIs | on when the app is installed |
 | torrent | TCP/UDP 6881 from anywhere | on with the arr apps |
 | panel | TCP 80, 443 (80 only redirects) | on |
 

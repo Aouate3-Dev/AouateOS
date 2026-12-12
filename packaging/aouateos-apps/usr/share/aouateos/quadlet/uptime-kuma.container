@@ -1,0 +1,20 @@
+# AouateOS app: Uptime Kuma (http://<server>:3001)
+[Unit]
+Description=Uptime Kuma status monitor
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=uptime-kuma
+Image=docker.io/louislam/uptime-kuma:1
+Network=host
+Environment=TZ=@TZ@
+Volume=/srv/apps/uptime-kuma/config:/app/data
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

@@ -268,7 +268,9 @@ PAGES.dashboard = el => {
       ["jellyfin.service", "Jellyfin", "http", 8096, "/", "Media server"], ["homeassistant.service", "Home Assistant", "http", 8123, "/", "Home automation"],
       ["sonarr.service", "Sonarr", "http", 8989, "/", "TV automation"], ["radarr.service", "Radarr", "http", 7878, "/", "Movie automation"],
       ["prowlarr.service", "Prowlarr", "http", 9696, "/", "Indexers"], ["qbittorrent.service", "qBittorrent", "http", 8090, "/", "Downloads"],
-      ["qbittorrent-vpn.service", "qBittorrent (VPN)", "http", 8091, "/", "Downloads through the VPN"], ["ollama.service", "Ollama", "http", 11434, "/", "AI model server (API)"]];
+      ["qbittorrent-vpn.service", "qBittorrent (VPN)", "http", 8091, "/", "Downloads through the VPN"], ["ollama.service", "Ollama", "http", 11434, "/", "AI model server (API)"],
+      ["uptime-kuma.service", "Uptime Kuma", "http", 3001, "/", "Status monitor"], ["syncthing.service", "Syncthing", "http", 8384, "/", "File sync"],
+      ["navidrome.service", "Navidrome", "http", 4533, "/", "Music server"], ["audiobookshelf.service", "Audiobookshelf", "http", 13378, "/", "Audiobooks and podcasts"]];
     const uis = WEBUIS.filter(([u]) => sv.some(x => x.unit === u && x.active === "active"));
     const uiCard = uis.length ? [h("div", { class: "gap" }), h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", null, "Web interfaces")),
       h("div", { class: "grid g4" }, uis.map(([, name, sch, port, path, blurb]) => h("a", { class: "btn", style: "display:block;text-decoration:none;padding:12px 14px", href: `${sch}://${location.hostname}:${port}${path}`, target: "_blank", rel: "noopener" },
@@ -475,6 +477,10 @@ PAGES.apps = el => {
       ["jellyfin", "Jellyfin", "A second media server that runs next to Plex."],
       ["arr", "Media automation", "Sonarr, Radarr, Prowlarr and qBittorrent."],
       ["ollama", "Ollama", "Run AI language models on this server. API on port 11434 for your LAN."],
+      ["uptime-kuma", "Uptime Kuma", "Watch your websites, servers and services and get alerted when one goes down."],
+      ["syncthing", "Syncthing", "Keep folders in sync between this server, your PC and your phone, without a cloud."],
+      ["navidrome", "Navidrome", "Stream your music collection (from the media library) to any Subsonic app."],
+      ["audiobookshelf", "Audiobookshelf", "Audiobooks and podcasts with progress sync for phones."],
       ["vpn-torrent", "Torrents through a VPN", "qBittorrent that can only reach the internet through your OpenVPN provider (PureVPN works). If the VPN drops, it has no connection."],
     ];
     const installed = a => new RegExp(`^\\s*${a}\\b.*\\b(installed|running|active)\\b`, "mi").test(d.text || "") && !new RegExp(`^\\s*${a}\\b.*not installed`, "mi").test(d.text || "");

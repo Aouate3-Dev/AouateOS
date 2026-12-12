@@ -1,0 +1,25 @@
+# AouateOS app: Syncthing (http://<server>:8384)
+[Unit]
+Description=Syncthing file sync
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=syncthing
+Image=docker.io/syncthing/syncthing:latest
+Network=host
+Environment=PUID=@PUID@
+Environment=PGID=@PGID@
+Environment=TZ=@TZ@
+# The web UI listens on every interface; the firewall keeps it to the LAN.
+Environment=STGUIADDRESS=0.0.0.0:8384
+Volume=/srv/apps/syncthing/config:/var/syncthing/config
+Volume=/srv/apps/syncthing/data:/var/syncthing/Sync
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

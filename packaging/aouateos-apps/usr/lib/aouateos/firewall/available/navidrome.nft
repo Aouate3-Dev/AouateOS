@@ -1,0 +1,2 @@
+# Navidrome web UI and Subsonic apps (LAN).
+add rule inet aouateos lan_services tcp dport 4533 accept comment "preset:navidrome"

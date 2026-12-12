@@ -1,0 +1,2 @@
+# Audiobookshelf web UI and apps (LAN).
+add rule inet aouateos lan_services tcp dport 13378 accept comment "preset:audiobookshelf"

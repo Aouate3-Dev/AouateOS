@@ -171,7 +171,7 @@ check "Panel web names API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -
 check "Public share-link listener is local only" "ss -ltn | grep -q '127.0.0.1:8088' && ! ss -ltn | grep -E '(0.0.0.0|\\*|\\[::\\]):8088'"
 check "Public listener serves nothing but links" "test \"\$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/status)\" = 404"
 check "Panel links API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/links)\" = 401"
-check "App catalog lists ollama and vpn-torrent" "aouateos-app list | grep -q '^ollama' && aouateos-app list | grep -q '^vpn-torrent'"
+check "App catalog lists the new apps" "for a in ollama vpn-torrent uptime-kuma syncthing navidrome audiobookshelf; do aouateos-app list | grep -q \"^\$a\" || exit 1; done"
 check "vpn-torrent refuses to install without a profile" "! aouateos-app install vpn-torrent"
 check "Panel 2FA API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/2fa)\" = 401"
 check "2fa reset tool runs" "aouateos-2fa status"

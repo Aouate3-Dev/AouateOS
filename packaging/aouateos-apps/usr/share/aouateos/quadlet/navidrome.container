@@ -1,0 +1,24 @@
+# AouateOS app: Navidrome music server (http://<server>:4533)
+[Unit]
+Description=Navidrome music server
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=navidrome
+Image=docker.io/deluan/navidrome:latest
+Network=host
+User=@PUID@:@PGID@
+Environment=TZ=@TZ@
+Environment=ND_MUSICFOLDER=/music
+Volume=/srv/apps/navidrome/config:/data
+# The shared media library, read-only; only audio files are picked up.
+Volume=/srv/media:/music:ro
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
