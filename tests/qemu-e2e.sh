@@ -173,6 +173,8 @@ check "Public listener serves nothing but links" "test \"\$(curl -s -m 10 -o /de
 check "Panel links API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/links)\" = 401"
 check "App catalog lists ollama and vpn-torrent" "aouateos-app list | grep -q '^ollama' && aouateos-app list | grep -q '^vpn-torrent'"
 check "vpn-torrent refuses to install without a profile" "! aouateos-app install vpn-torrent"
+check "Panel 2FA API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/2fa)\" = 401"
+check "2fa reset tool runs" "aouateos-2fa status"
 check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"
 check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
 check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"

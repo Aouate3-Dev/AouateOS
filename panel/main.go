@@ -51,6 +51,7 @@ type Server struct {
 	vncPort    func(vm string) (int, error)
 	caRoot     string
 	links      *linkStore
+	totp       *totpStore
 	pubLimiter *limiter
 }
 
@@ -68,6 +69,7 @@ func newServer(cfg Config) *Server {
 	}
 	s.admin = s.isAdmin
 	s.links = newLinkStore(linksFile)
+	s.totp = newTOTPStore(totpFile)
 	s.pubLimiter = newLimiter(10, 10*time.Minute)
 	s.vncPort = s.vncWebSocketPort
 	s.caRoot = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
@@ -120,6 +122,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/tools", s.auth(s.handleToolInstall))
 	mux.HandleFunc("GET /api/streaming", s.auth(s.handleStreaming))
 	mux.HandleFunc("POST /api/apps/vpn", s.auth(s.handleVPNConfig))
+	mux.HandleFunc("GET /api/2fa", s.auth(s.handle2FAStatus))
+	mux.HandleFunc("POST /api/2fa/setup", s.auth(s.handle2FASetup))
+	mux.HandleFunc("POST /api/2fa/enable", s.auth(s.handle2FAEnable))
+	mux.HandleFunc("POST /api/2fa/disable", s.auth(s.handle2FADisable))
 	mux.HandleFunc("GET /api/files", s.auth(s.handleFiles))
 	mux.HandleFunc("GET /api/links", s.auth(s.handleLinks))
 	mux.HandleFunc("POST /api/links", s.auth(s.handleLinkCreate))

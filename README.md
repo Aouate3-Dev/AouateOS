@@ -328,6 +328,14 @@ Ollama).
 Desktop installs with "everyday apps" also get Spotify and Bitwarden (from
 Flathub) and OpenVPN support in the network applet.
 
+## Two-factor sign-in
+
+**Security** in the panel turns on authenticator-app codes (TOTP) for your panel
+account: after your password you enter a 6-digit code. It shows a setup key (no
+QR code yet) and eight one-time recovery codes. Lost your phone? On the server:
+`sudo aouateos-2fa reset USER`. Codes can't be reused, and wrong codes count
+toward the same lockout as wrong passwords.
+
 ## Toolkits and game streaming
 
 `aouateos-tools list` shows the software bundles; `sudo aouateos-tools install <name>`

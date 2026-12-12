@@ -44,6 +44,7 @@ const ICONS = {
   names: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   files: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M3 10h18",
   links: "M12 3v12|M7 8l5-5 5 5|M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
+  security: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M9 12l2 2 4-4",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
   apps: "M4 4h7v7H4z|M13 4h7v7h-7z|M4 13h7v7H4z|M16.5 13v7|M13 16.5h7",
@@ -169,16 +170,20 @@ function showLogin(msg) {
   const err = h("p", { class: "err" }, msg || "");
   const u = h("input", { autocomplete: "username", autocapitalize: "none", spellcheck: "false", placeholder: "admin user name" });
   const p = h("input", { type: "password", autocomplete: "current-password", placeholder: "password" });
+  const code = h("input", { autocomplete: "one-time-code", inputmode: "text", spellcheck: "false", placeholder: "6-digit code or recovery code" });
+  const codeRow = h("div", { style: "display:none" }, field("Authenticator code", code));
+  let need = false;
   const go = async e => {
     e.preventDefault(); err.textContent = "";
     try {
-      const r = await api("/api/login", { user: u.value, password: p.value });
+      const r = await api("/api/login", { user: u.value, password: p.value, code: code.value });
+      if (r.need2fa) { need = true; codeRow.style.display = ""; code.focus(); err.textContent = "Enter the code from your authenticator app."; return; }
       csrf = r.csrf; me = r.user; boot();
-    } catch (ex) { err.textContent = ex.message; p.value = ""; p.focus(); }
+    } catch (ex) { err.textContent = ex.message; if (need) { code.value = ""; code.focus(); } else { p.value = ""; p.focus(); } }
   };
   $app.replaceChildren(h("div", { class: "login" }, h("form", { class: "box card", onsubmit: go },
     h("div", { class: "brand" }, LOGO(), "AouateOS"),
-    field("User", u), field("Password", p), h("button", { class: "primary", type: "submit" }, "Sign in"), err,
+    field("User", u), field("Password", p), codeRow, h("button", { class: "primary", type: "submit" }, "Sign in"), err,
     h("p", { class: "muted", style: "text-align:center;margin:16px 0 0;font-size:.82rem" }, "Use an administrator account of this server."))));
   u.focus();
 }
@@ -187,7 +192,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -633,6 +638,40 @@ PAGES.links = el => {
         field("Public address", url), field("Tunnel token", token)),
         [{ label: "Cancel" }, { label: "Connect", primary: true, close: false, fn: async close => {
           const r = await act(() => api("/api/links/public", { action: "connect", url: url.value.trim(), token: token.value.trim() }), "Connected"); if (r) { close(); load(); } return false; } }], true);
+    }
+  });
+};
+
+PAGES.security = el => {
+  const load = live(el, 15000, async () => {
+    const d = await api("/api/2fa");
+    put(el, h("h1", null, "Security"), h("p", { class: "sub" }, "Protect your administrator sign-in."),
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Two-factor sign-in is "), badge(d.enabled ? "on" : "off", d.enabled ? "ok" : "warn")),
+        h("button", { class: d.enabled ? "danger" : "primary", onclick: d.enabled ? turnOff : turnOn }, d.enabled ? "Turn off" : "Turn on")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "After your password you also enter a 6-digit code from an authenticator app (Aegis, Google Authenticator, Bitwarden, 1Password and others). This applies to your account only."),
+        d.enabled ? h("p", { class: "muted", style: "font-size:.9rem" }, `${d.recoveryLeft} recovery code${d.recoveryLeft === 1 ? "" : "s"} left. If you lose your phone, run on the server: sudo aouateos-2fa reset ${me}`) : null));
+    async function turnOn() {
+      const s = await act(() => api("/api/2fa/setup", {})); if (!s) return;
+      const code = h("input", { inputmode: "numeric", autocomplete: "off", placeholder: "6-digit code", maxlength: 7 });
+      modal("Set up two-factor sign-in", h("div", null,
+        h("p", { class: "muted" }, "In your authenticator app choose “Enter a setup key” (or open the link on your phone) and use:"),
+        h("div", { class: "card tight", style: "padding:12px" }, h("div", { class: "mono", style: "font-size:1.05rem;letter-spacing:.06em;word-break:break-all" }, s.secret.replace(/(.{4})/g, "$1 ").trim()),
+          h("div", { class: "muted", style: "font-size:.82rem;margin-top:6px" }, "Time based, 6 digits, SHA-1. ", h("a", { href: s.uri }, "Open in app"))),
+        field("Then enter the code it shows", code)),
+        [{ label: "Cancel" }, { label: "Turn on", primary: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/2fa/enable", { code: code.value }));
+          if (r) { close(); recovery(r.recovery); load(); } return false; } }]);
+    }
+    function recovery(codes) {
+      modal("Save your recovery codes", h("div", null, h("p", { class: "muted" }, "Each code works once if you can't use your phone. They are shown only now. Store them somewhere safe, like your password manager."),
+        h("pre", { class: "log", style: "font-size:1rem;line-height:1.7" }, codes.join("\n"))), [{ label: "I've saved them", primary: true }]);
+    }
+    function turnOff() {
+      const code = h("input", { autocomplete: "off", placeholder: "Authenticator or recovery code" });
+      modal("Turn off two-factor sign-in", h("div", null, field("Enter a current code to confirm", code)),
+        [{ label: "Cancel" }, { label: "Turn off", danger: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/2fa/disable", { code: code.value }), "Two-factor sign-in is off"); if (r) { close(); load(); } return false; } }]);
     }
   });
 };

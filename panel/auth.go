@@ -254,7 +254,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	var in struct{ User, Password string }
+	var in struct{ User, Password, Code string }
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		fail(w, http.StatusBadRequest, "bad request")
 		return
@@ -267,6 +267,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(700 * time.Millisecond)
 		fail(w, http.StatusUnauthorized, "wrong username or password, or not an administrator")
 		return
+	}
+	if s.totp.enabled(in.User) {
+		if strings.TrimSpace(in.Code) == "" {
+			writeJSON(w, 200, map[string]bool{"need2fa": true})
+			return
+		}
+		if !s.totp.verify(in.User, in.Code, time.Now()) {
+			s.limiter.fail(ip)
+			log.Printf("login 2fa failed user=%q ip=%s", in.User, ip)
+			time.Sleep(700 * time.Millisecond)
+			fail(w, http.StatusUnauthorized, "that code isn't right")
+			return
+		}
 	}
 	s.limiter.ok(ip)
 	id, ss := s.sess.create(in.User)

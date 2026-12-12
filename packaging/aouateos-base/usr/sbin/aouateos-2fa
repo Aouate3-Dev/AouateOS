@@ -1,0 +1,26 @@
+#!/bin/bash
+# aouateos-2fa — break-glass control for the web panel's two-factor sign-in.
+#
+#   sudo aouateos-2fa status        users who have it on
+#   sudo aouateos-2fa reset USER    turn it off for USER (lost phone)
+set -euo pipefail
+F=/var/lib/aouateos/totp.json
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+case "${1:-status}" in
+status)
+    if [ -s "$F" ]; then jq -r 'to_entries[] | select(.value.enabled) | .key' "$F"; fi
+    ;;
+reset)
+    [ $# -eq 2 ] || { echo "usage: $0 reset USER" >&2; exit 2; }
+    [[ "$2" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || { echo "bad user name" >&2; exit 1; }
+    [ -s "$F" ] || { echo "no one has two-factor sign-in on"; exit 0; }
+    tmp=$(mktemp "$F.XXXXXX")
+    jq --arg u "$2" 'del(.[$u])' "$F" > "$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" "$F"
+    # The panel keeps the list in memory; restart it to apply.
+    systemctl restart aouateos-panel.service
+    echo "Two-factor sign-in turned off for $2"
+    ;;
+*) echo "usage: $0 status|reset USER" >&2; exit 2 ;;
+esac
