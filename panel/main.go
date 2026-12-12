@@ -119,6 +119,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/tools", s.auth(s.handleTools))
 	mux.HandleFunc("POST /api/tools", s.auth(s.handleToolInstall))
 	mux.HandleFunc("GET /api/streaming", s.auth(s.handleStreaming))
+	mux.HandleFunc("POST /api/apps/vpn", s.auth(s.handleVPNConfig))
 	mux.HandleFunc("GET /api/files", s.auth(s.handleFiles))
 	mux.HandleFunc("GET /api/links", s.auth(s.handleLinks))
 	mux.HandleFunc("POST /api/links", s.auth(s.handleLinkCreate))

@@ -206,3 +206,69 @@ func TestLinkCreateValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestVPNProfileValidation(t *testing.T) {
+	good := "client\ndev tun\nproto udp\nremote nl.example.com 1194\nauth-user-pass\n<ca>\nabc\n</ca>\n"
+	if err := checkOVPN(good); err != nil {
+		t.Errorf("good profile refused: %v", err)
+	}
+	for name, p := range map[string]string{
+		"empty":      "",
+		"no remote":  "client\ndev tun\n",
+		"up script":  good + "up /tmp/x.sh\n",
+		"plugin":     good + "  plugin /usr/lib/x.so\n",
+		"script-sec": good + "script-security 2\n",
+		"route-up":   good + "route-up cmd\n",
+		"binary":     good + "\x00",
+	} {
+		if err := checkOVPN(p); err == nil {
+			t.Errorf("%s should be refused", name)
+		}
+	}
+	// A word that merely starts with a forbidden one is fine.
+	if err := checkOVPN(good + "upstream-thing 1\n"); err != nil {
+		t.Errorf("harmless directive refused: %v", err)
+	}
+}
+
+func TestVPNConfigAPI(t *testing.T) {
+	s, calls := testServer(t)
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	ov := `client\nremote a.example.com 1194\n`
+	for name, body := range map[string]string{
+		"bad user": `{"ovpn":"` + ov + `","user":"a b","password":"secret"}`,
+		"quote pw": `{"ovpn":"` + ov + `","user":"abc","password":"se\"cret"}`,
+		"newline":  `{"ovpn":"` + ov + `","user":"abc","password":"a\nb"}`,
+		"no pw":    `{"ovpn":"` + ov + `","user":"abc","password":""}`,
+		"script":   `{"ovpn":"client\nremote a 1\nup x\n","user":"abc","password":"secret"}`,
+	} {
+		if w := do(h, "POST", "/api/apps/vpn", body, hdr, c); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d %s", name, w.Code, w.Body)
+		}
+	}
+	for _, call := range *calls {
+		if strings.Contains(call, "vpn-config") {
+			t.Errorf("rejected request ran the tool: %s", call)
+		}
+	}
+	if w := do(h, "POST", "/api/apps/vpn", `{"ovpn":"`+ov+`","user":"abc","password":"s3cret!"}`, hdr, c); w.Code != 200 {
+		t.Errorf("good request: %d %s", w.Code, w.Body)
+	}
+	found := false
+	for _, call := range *calls {
+		if strings.HasPrefix(call, "/usr/sbin/aouateos-app vpn-config ") {
+			found = true
+			if strings.Contains(call, "s3cret") {
+				t.Error("password leaked into the command line")
+			}
+		}
+	}
+	if !found {
+		t.Error("vpn-config wasn't run")
+	}
+	if w := do(h, "POST", "/api/apps", `{"app":"ollama","action":"install"}`, hdr, c); w.Code != 200 {
+		t.Errorf("ollama install: %d", w.Code)
+	}
+}

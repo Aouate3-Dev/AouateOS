@@ -1,0 +1,26 @@
+# AouateOS app: Ollama (run language models locally). API on port 11434.
+# It has no login of its own, so it is LAN-only by firewall preset.
+[Unit]
+Description=Ollama
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=ollama
+Image=docker.io/ollama/ollama:latest
+Network=host
+Environment=OLLAMA_HOST=0.0.0.0:11434
+Environment=TZ=@TZ@
+# AMD and Intel GPUs when present ("-" skips a device that doesn't exist).
+# NVIDIA needs nvidia-container-toolkit; see the README.
+AddDevice=-/dev/kfd
+AddDevice=-/dev/dri
+Volume=/srv/apps/ollama:/root/.ollama
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

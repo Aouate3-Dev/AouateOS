@@ -1,0 +1,32 @@
+# AouateOS app: Gluetun VPN client for the VPN torrent app. Everything in
+# qbittorrent-vpn runs inside this container's network, so if the VPN drops
+# the torrent client has no connection at all (built-in kill switch).
+[Unit]
+Description=Gluetun VPN client (PureVPN over OpenVPN)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=gluetun
+Image=docker.io/qmcgaw/gluetun:latest
+AddCapability=NET_ADMIN
+AddDevice=/dev/net/tun:/dev/net/tun
+# OPENVPN_USER and OPENVPN_PASSWORD (root-only file written by aouateos-app).
+EnvironmentFile=/etc/aouateos/vpn-torrent.env
+Environment=VPN_SERVICE_PROVIDER=custom
+Environment=VPN_TYPE=openvpn
+Environment=OPENVPN_CUSTOM_CONFIG=/gluetun/custom.ovpn
+Environment=TZ=@TZ@
+# The web UI of qBittorrent (it shares this network).
+Environment=FIREWALL_INPUT_PORTS=8091
+Volume=/srv/apps/gluetun:/gluetun
+# Published on the LAN address only, not on every interface.
+PublishPort=@LANIP@:8091:8091
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

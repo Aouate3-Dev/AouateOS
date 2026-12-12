@@ -1,0 +1,2 @@
+# qBittorrent behind the VPN: web UI (LAN).
+add rule inet aouateos lan_services tcp dport 8091 accept comment "preset:vpn-torrent"

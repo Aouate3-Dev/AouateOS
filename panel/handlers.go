@@ -33,6 +33,11 @@ var services = []svcDef{
 	{"radarr.service", "Radarr"},
 	{"prowlarr.service", "Prowlarr"},
 	{"qbittorrent.service", "qBittorrent"},
+	{"gluetun.service", "VPN client (Gluetun)"},
+	{"qbittorrent-vpn.service", "qBittorrent behind the VPN"},
+	{"ollama.service", "Ollama"},
+	{"caddy.service", "Web names (Caddy)"},
+	{"aouateos-tunnel.service", "Cloudflare Tunnel (share links)"},
 	{"aouateos-panel.service", "This web panel"},
 }
 
@@ -492,7 +497,7 @@ func (s *Server) handleAppAction(w http.ResponseWriter, r *http.Request, ss *ses
 		return
 	}
 	switch in.App {
-	case "homeassistant", "jellyfin", "arr":
+	case "homeassistant", "jellyfin", "arr", "ollama", "vpn-torrent":
 	default:
 		fail(w, 400, "unknown app")
 		return
@@ -709,5 +714,69 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request, ss *session
 	}
 	s.audit(ss, r, "power "+verb)
 	go func() { time.Sleep(2 * time.Second); s.cmd(30*time.Second, "systemctl", verb) }()
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+var (
+	vpnUserRe   = regexp.MustCompile(`^[A-Za-z0-9@._+-]{1,128}$`)
+	vpnRemoteRe = regexp.MustCompile(`(?mi)^[ \t]*remote[ \t]+\S+`)
+	vpnForbidRe = regexp.MustCompile(`(?mi)^[ \t]*(up|down|route-up|route-pre-down|ipchange|tls-verify|auth-user-pass-verify|client-connect|client-disconnect|learn-address|plugin|script-security|setenv|setenv-safe|management)([ \t]|$)`)
+)
+
+// checkOVPN accepts a plain OpenVPN client profile without script hooks.
+func checkOVPN(text string) error {
+	switch {
+	case len(text) == 0 || len(text) > 262144:
+		return fmt.Errorf("the profile is empty or too large")
+	case strings.ContainsRune(text, 0):
+		return fmt.Errorf("that isn't a text file")
+	case !vpnRemoteRe.MatchString(text):
+		return fmt.Errorf("that doesn't look like an OpenVPN profile (no remote line)")
+	case vpnForbidRe.MatchString(text):
+		return fmt.Errorf("profiles with script or plugin directives aren't allowed")
+	}
+	return nil
+}
+
+// handleVPNConfig stores the OpenVPN profile and login for the VPN torrent app.
+func (s *Server) handleVPNConfig(w http.ResponseWriter, r *http.Request, ss *session) {
+	r.Body = http.MaxBytesReader(w, r.Body, 400<<10)
+	var in struct{ Ovpn, User, Password string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := checkOVPN(in.Ovpn); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if !vpnUserRe.MatchString(in.User) {
+		fail(w, 400, "the VPN username has characters that aren't allowed")
+		return
+	}
+	if len(in.Password) == 0 || len(in.Password) > 200 || strings.ContainsAny(in.Password, "\r\n\"\\") || strings.ContainsFunc(in.Password, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		fail(w, 400, "the VPN password has characters that aren't allowed (quotes, backslashes, line breaks)")
+		return
+	}
+	f, err := os.CreateTemp("", "aouateos-ovpn-*")
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	defer os.Remove(f.Name())
+	if err := f.Chmod(0o600); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	_, werr := f.WriteString(in.Ovpn)
+	f.Close()
+	if werr != nil {
+		fail(w, 500, werr.Error())
+		return
+	}
+	s.audit(ss, r, "vpn profile saved")
+	if _, err := s.cmdIn(30*time.Second, in.User+"\n"+in.Password+"\n", "/usr/sbin/aouateos-app", "vpn-config", f.Name()); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

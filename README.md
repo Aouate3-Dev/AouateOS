@@ -305,6 +305,29 @@ How it stays safe:
   (public hostname pointing to `http://localhost:8088`), paste its token and the
   address. Needs a free Cloudflare account and a domain on it.
 
+## More apps: Ollama and torrents through a VPN
+
+Install from **Apps** in the panel (or `sudo aouateos-app install <name>`).
+
+- **Ollama** (`ollama`): runs language models locally; API on port 11434 for your
+  LAN (it has no login, so don't forward it). AMD and Intel GPUs are passed
+  through when present; NVIDIA needs `nvidia-container-toolkit` added first.
+  Try it: `podman exec -it ollama ollama run llama3.2`.
+- **Torrents through a VPN** (`vpn-torrent`): qBittorrent runs inside a Gluetun
+  container's network, so its traffic can only leave through the VPN and stops
+  completely if the VPN drops. Download an OpenVPN profile from your provider
+  (PureVPN works; use its separate VPN username and password) and upload it when
+  the panel asks. Web UI on port 8091, downloads go to `/srv/downloads`. Profiles
+  that contain script or plugin lines are refused. Port forwarding on the VPN
+  side is not configured.
+
+The dashboard lists a link to each web interface that is running (Plex,
+Pi-hole, Jellyfin, Home Assistant, Sonarr, Radarr, Prowlarr, qBittorrent,
+Ollama).
+
+Desktop installs with "everyday apps" also get Spotify and Bitwarden (from
+Flathub) and OpenVPN support in the network applet.
+
 ## Toolkits and game streaming
 
 `aouateos-tools list` shows the software bundles; `sudo aouateos-tools install <name>`

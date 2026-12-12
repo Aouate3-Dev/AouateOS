@@ -6,19 +6,26 @@
 #   sudo aouateos-app remove <app>     stop and remove (data in /srv/apps kept)
 #   sudo aouateos-app update           pull newer images for all apps
 #
-# Apps: homeassistant jellyfin arr (sonarr+radarr+prowlarr+qbittorrent)
+#   sudo aouateos-app vpn-config FILE.ovpn   set the VPN profile for vpn-torrent;
+#                                  username and password: two lines on standard input
+#
+# Apps: homeassistant jellyfin ollama arr (sonarr+radarr+prowlarr+qbittorrent)
+#       vpn-torrent (qBittorrent forced through a VPN, kill switch)
 set -euo pipefail
 # shellcheck source=/dev/null
 . /usr/lib/aouateos/lib.sh
 
 CAT=/usr/share/aouateos/quadlet
+VPNDIR=/srv/apps/gluetun
+VPNENV=/etc/aouateos/vpn-torrent.env
 UNITS=/etc/containers/systemd
 APPUSER=aouateos-apps
 
 members() {
     case "$1" in
         arr) echo "sonarr radarr prowlarr qbittorrent" ;;
-        homeassistant|jellyfin) echo "$1" ;;
+        vpn-torrent) echo "gluetun qbittorrent-vpn" ;;
+        homeassistant|jellyfin|ollama) echo "$1" ;;
         *) echo "unknown app: $1 (see: aouateos-app list)" >&2; exit 1 ;;
     esac
 }
@@ -40,6 +47,10 @@ install_app() {
     need_root
     local app=$1 m tz puid pgid
     ensure_user
+    if [ "$app" = vpn-torrent ] && { [ ! -s "$VPNDIR/custom.ovpn" ] || [ ! -s "$VPNENV" ]; }; then
+        echo "vpn-torrent needs a VPN profile first: sudo aouateos-app vpn-config FILE.ovpn (or use the panel's Apps page)" >&2
+        exit 1
+    fi
     tz=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
     puid=$(id -u "$APPUSER"); pgid=$(getent group media | cut -d: -f3)
     install -d -m 2775 -o root -g media /srv/downloads
@@ -49,7 +60,7 @@ install_app() {
             grep -q "/srv/apps/$m/$sub" "$CAT/$m.container" && \
                 install -d -o "$puid" -g "$pgid" "/srv/apps/$m/$sub"
         done
-        sed -e "s|@TZ@|$tz|g" -e "s|@PUID@|$puid|g" -e "s|@PGID@|$pgid|g" \
+        sed -e "s|@TZ@|$tz|g" -e "s|@PUID@|$puid|g" -e "s|@PGID@|$pgid|g" -e "s|@LANIP@|$(primary_ipv4)|g" \
             "$CAT/$m.container" > "$UNITS/$m.container"
         image=$(sed -n 's/^Image=//p' "$UNITS/$m.container")
         log "pulling $image"
@@ -75,9 +86,33 @@ remove_app() {
     log "$app removed (data kept in /srv/apps)"
 }
 
+# Store the PureVPN (or any OpenVPN) profile and login for vpn-torrent.
+vpn_config() {
+    need_root
+    local f=$1 user pass
+    [ -r "$f" ] || { echo "can't read $f" >&2; exit 1; }
+    [ "$(stat -c %s "$f")" -le 262144 ] || { echo "that profile is too large" >&2; exit 1; }
+    grep -qE '^[[:space:]]*remote[[:space:]]' "$f" || { echo "that doesn't look like an OpenVPN profile (no 'remote' line)" >&2; exit 1; }
+    # Profiles can run commands on connect; refuse those directives.
+    if grep -qiE '^[[:space:]]*(up|down|route-up|route-pre-down|ipchange|tls-verify|auth-user-pass-verify|client-connect|client-disconnect|learn-address|plugin|script-security|setenv|setenv-safe|management)([[:space:]]|$)' "$f"; then
+        echo "that profile contains script or plugin directives, which aren't allowed" >&2; exit 1
+    fi
+    IFS= read -r user || true
+    IFS= read -r pass || true
+    [[ "$user" =~ ^[A-Za-z0-9@._+-]{1,128}$ ]] || { echo "bad VPN username" >&2; exit 1; }
+    [[ "$pass" =~ ^[[:print:]]{1,200}$ ]] && [[ "$pass" != *\\* ]] && [[ "$pass" != *\"* ]] || { echo "bad VPN password" >&2; exit 1; }
+    install -d -m 0700 "$VPNDIR"
+    install -m 0600 "$f" "$VPNDIR/custom.ovpn"
+    install -d -m 0755 /etc/aouateos
+    ( umask 077; printf 'OPENVPN_USER=%s\nOPENVPN_PASSWORD=%s\n' "$user" "$pass" > "$VPNENV" )
+    log "VPN profile saved"
+    if [ -e "$UNITS/gluetun.container" ]; then systemctl restart gluetun.service; fi
+}
+
 case "${1:-list}" in
+    vpn-config) [ $# -eq 2 ] || exit 2; vpn_config "$2" ;;
     list)
-        for app in homeassistant jellyfin arr; do
+        for app in homeassistant jellyfin ollama arr vpn-torrent; do
             state=off
             for m in $(members "$app"); do
                 [ -e "$UNITS/$m.container" ] && state="$(systemctl is-active "$m.service" 2>/dev/null || true)"

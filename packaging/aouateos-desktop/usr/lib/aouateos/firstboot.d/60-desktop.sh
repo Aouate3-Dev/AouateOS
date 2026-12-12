@@ -38,7 +38,24 @@ if has_extra desktop-apps; then
     # client, SSH/RDP/VNC clients, media player, office, disks, archives.
     apt_install_available backintime-qt vlc libreoffice-calc libreoffice-writer \
         libreoffice-gtk3 gparted gnome-disk-utility file-roller filezilla remmina \
-        remmina-plugin-rdp remmina-plugin-vnc putty evince
+        remmina-plugin-rdp remmina-plugin-vnc putty evince \
+        openvpn network-manager-openvpn flatpak
+    # VPN profiles (OpenVPN) are imported in the network applet's settings
+    # (Cinnamon/XFCE: network-manager-openvpn-gnome, KDE: plasma-nm).
+    case "$DESKTOP" in
+        kde) apt_install_available plasma-nm ;;
+        *) apt_install_available network-manager-openvpn-gnome ;;
+    esac
+    # Spotify and Bitwarden are not in Debian. Their publishers ship them on
+    # Flathub, so install from there (a failure here never blocks first boot).
+    if command -v flatpak >/dev/null 2>&1; then
+        flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+            || log "couldn't add Flathub"
+        for app in com.spotify.Client com.bitwarden.desktop; do
+            flatpak install --system -y --noninteractive flathub "$app" \
+                || log "couldn't install $app from Flathub; run: flatpak install flathub $app"
+        done
+    fi
 fi
 
 systemctl enable "$dm.service"

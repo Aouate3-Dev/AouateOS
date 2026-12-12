@@ -255,6 +255,16 @@ PAGES.dashboard = el => {
     if (o.rebootNeeded) notes.push(h("div", { class: "banner" }, h("span", null, "A restart is needed to finish installing updates."), h("a", { href: "#updates" }, "Updates →")));
     if (!o.firstbootDone) notes.push(h("div", { class: "banner info" }, h("span", null, "First-boot setup is still running (installing Plex, Pi-hole and your extras). This can take several minutes."), h("a", { href: "#logs" }, "Watch the log →")));
     else if (!o.setupDone) notes.push(h("div", { class: "banner info" }, h("span", null, "Setup wizard not finished. Run it on the server: "), h("code", { class: "mono" }, "sudo aouateos-setup")));
+    // Other web interfaces on this server, shown when their service is running.
+    const WEBUIS = [["plexmediaserver.service", "Plex", "http", 32400, "/web", "Media server"], ["pihole.service", "Pi-hole", "https", 8443, "/admin", "DNS and ad blocking"],
+      ["jellyfin.service", "Jellyfin", "http", 8096, "/", "Media server"], ["homeassistant.service", "Home Assistant", "http", 8123, "/", "Home automation"],
+      ["sonarr.service", "Sonarr", "http", 8989, "/", "TV automation"], ["radarr.service", "Radarr", "http", 7878, "/", "Movie automation"],
+      ["prowlarr.service", "Prowlarr", "http", 9696, "/", "Indexers"], ["qbittorrent.service", "qBittorrent", "http", 8090, "/", "Downloads"],
+      ["qbittorrent-vpn.service", "qBittorrent (VPN)", "http", 8091, "/", "Downloads through the VPN"], ["ollama.service", "Ollama", "http", 11434, "/", "AI model server (API)"]];
+    const uis = WEBUIS.filter(([u]) => sv.some(x => x.unit === u && x.active === "active"));
+    const uiCard = uis.length ? [h("div", { class: "gap" }), h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", null, "Web interfaces")),
+      h("div", { class: "grid g4" }, uis.map(([, name, sch, port, path, blurb]) => h("a", { class: "btn", style: "display:block;text-decoration:none;padding:12px 14px", href: `${sch}://${location.hostname}:${port}${path}`, target: "_blank", rel: "noopener" },
+        h("div", null, h("strong", null, name)), h("div", { class: "muted", style: "font-size:.82rem;font-weight:400" }, blurb)))))] : [];
     const tile = (label, val, unit, hist, color) => h("div", { class: "card stat" }, h("div", { class: "lbl" }, label),
       h("div", { class: "val" }, val, h("small", null, unit)), spark(hist, color));
     put(el, 
@@ -264,6 +274,7 @@ PAGES.dashboard = el => {
         tile("Memory", memNow.toFixed(0), `% of ${bytes(o.memTotal)}`, mem, "#a78bfa"),
         tile("Network in", rate((o.history.rx || []).at(-1) ?? 0), "", o.history.rx || [], "#22c55e"),
         tile("Network out", rate((o.history.tx || []).at(-1) ?? 0), "", o.history.tx || [], "#f59e0b")),
+      ...uiCard,
       h("div", { class: "gap" }),
       h("div", { class: "grid g2" },
         h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", null, "Storage"), h("a", { href: "#storage" }, "Disks →")),
@@ -440,6 +451,8 @@ PAGES.apps = el => {
       ["homeassistant", "Home Assistant", "Home automation hub for lights, sensors and routines."],
       ["jellyfin", "Jellyfin", "A second media server that runs next to Plex."],
       ["arr", "Media automation", "Sonarr, Radarr, Prowlarr and qBittorrent."],
+      ["ollama", "Ollama", "Run AI language models on this server. API on port 11434 for your LAN."],
+      ["vpn-torrent", "Torrents through a VPN", "qBittorrent that can only reach the internet through your OpenVPN provider (PureVPN works). If the VPN drops, it has no connection."],
     ];
     const installed = a => new RegExp(`^\\s*${a}\\b.*\\b(installed|running|active)\\b`, "mi").test(d.text || "") && !new RegExp(`^\\s*${a}\\b.*not installed`, "mi").test(d.text || "");
     put(el, h("h1", null, "Apps"), h("p", { class: "sub" }, "One-click apps that run as containers and are reachable from your LAN only."),
@@ -448,8 +461,24 @@ PAGES.apps = el => {
         return h("div", { class: "card" }, h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, name), badge(on ? "Installed" : "Not installed", on ? "ok" : "")),
           h("p", { class: "muted" }, blurb), on
             ? h("button", { class: "danger", onclick: () => confirmBox(`Remove ${name}?`, "The app stops and its firewall rules close. Its data in /srv/apps is kept.", "Remove", () => startJob("/api/apps", { app: id, action: "remove" }, `Removing ${name}`, load), true) }, "Remove")
-            : h("button", { class: "primary", onclick: () => startJob("/api/apps", { app: id, action: "install" }, `Installing ${name}`, load) }, "Install")); })),
+            : h("button", { class: "primary", onclick: () => id === "vpn-torrent" ? vpnForm() : startJob("/api/apps", { app: id, action: "install" }, `Installing ${name}`, load) }, id === "vpn-torrent" ? "Set up…" : "Install"),
+          on && id === "vpn-torrent" ? h("button", { style: "margin-left:8px", onclick: vpnForm }, "Change VPN profile") : null); })),
       h("div", { class: "gap" }), h("div", { class: "card" }, h("h2", null, "Status"), h("pre", { class: "log" }, d.text || "")));
+    function vpnForm() {
+      const file = h("input", { type: "file", accept: ".ovpn,.conf,text/plain" }), user = h("input", { placeholder: "VPN username", autocomplete: "off" }),
+        pass = h("input", { type: "password", placeholder: "VPN password", autocomplete: "new-password" });
+      modal("VPN profile for torrents", h("div", null,
+        h("p", { class: "muted", style: "font-size:.9rem" }, "From your VPN account, download an OpenVPN profile (.ovpn) for the server you want, and use your VPN login (for PureVPN this is the separate VPN username and password, not your website login)."),
+        field("OpenVPN profile (.ovpn)", file), field("VPN username", user), field("VPN password", pass),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "The profile and login are stored on this server, readable only by the system administrator. Installing starts the VPN and qBittorrent (web UI on port 8091).")),
+        [{ label: "Cancel" }, { label: "Save and install", primary: true, close: false, fn: async close => {
+          const f = file.files[0]; if (!f) { toast("Choose the .ovpn file", true); return false; }
+          if (f.size > 262144) { toast("That file is too large", true); return false; }
+          const ovpn = await f.text();
+          const r = await act(() => api("/api/apps/vpn", { ovpn, user: user.value.trim(), password: pass.value }));
+          if (r) { close(); startJob("/api/apps", { app: "vpn-torrent", action: "install" }, "Installing torrents through VPN", load); }
+          return false; } }], true);
+    }
   });
 };
 

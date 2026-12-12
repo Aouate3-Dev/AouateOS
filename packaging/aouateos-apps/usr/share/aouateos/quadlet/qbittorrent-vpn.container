@@ -1,0 +1,26 @@
+# AouateOS app: qBittorrent whose traffic can only leave through the VPN
+# (web UI http://<server>:8091). Runs inside gluetun's network.
+[Unit]
+Description=qBittorrent behind the VPN
+# If gluetun restarts, this must restart too: it shares gluetun's network.
+BindsTo=gluetun.service
+After=gluetun.service
+
+[Container]
+ContainerName=qbittorrent-vpn
+Image=lscr.io/linuxserver/qbittorrent:latest
+Network=container:gluetun
+Environment=PUID=@PUID@
+Environment=PGID=@PGID@
+Environment=TZ=@TZ@
+Environment=WEBUI_PORT=8091
+Volume=/srv/apps/qbittorrent-vpn/config:/config
+Volume=/srv/downloads:/downloads
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+# Ollama API (LAN). It has no authentication, so keep it off the internet.
+add rule inet aouateos lan_services tcp dport 11434 accept comment "preset:ollama"
