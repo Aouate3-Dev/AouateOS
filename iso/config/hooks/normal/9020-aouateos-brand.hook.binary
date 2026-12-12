@@ -27,12 +27,21 @@ while IFS= read -r f; do
         -e "s/Debian [Ll]ive/$DISTRO_NAME/g" \
         -e "s/Debian [Ii]nstaller/$DISTRO_NAME installer/g" \
         -e "s/Debian [Ii]nstall/$DISTRO_NAME install/g" \
-        -e "s/^\\(menuentry \"\\)Install\"/\\1Install $DISTRO_NAME\"/" \
-        -e "s/^\\(menuentry \"\\)Graphical Install\"/\\1Install $DISTRO_NAME (graphical)\"/" \
-        -e "s/^\\(menuentry \"\\)Live system/\\1$DISTRO_NAME live system/" \
-        -e "s/^\\( *[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Install\$/\\1Install $DISTRO_NAME/" \
-        -e "s/^\\( *[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Graphical Install\$/\\1Install $DISTRO_NAME (graphical)/" \
-        -e "s/^\\( *[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Live system/\\1$DISTRO_NAME live system/" \
+        -e "s/^\\([[:space:]]*menuentry \"\\)Live system/\\1$DISTRO_NAME live system/" \
+        -e "s/^\\([[:space:]]*menuentry ['\"]\\)Start installer['\"]/\\1Install $DISTRO_NAME'/" \
+        -e "s/^\\([[:space:]]*menuentry ['\"]\\)Install['\"]/\\1Install $DISTRO_NAME'/" \
+        -e "s/^\\([[:space:]]*menuentry ['\"]\\)Graphical install['\"]/\\1Install $DISTRO_NAME (graphical)'/" \
+        -e "s/^\\([[:space:]]*menuentry ['\"]\\)Expert install['\"]/\\1$DISTRO_NAME expert install'/" \
+        -e "s/^\\([[:space:]]*menuentry ['\"]\\)Automated install['\"]/\\1$DISTRO_NAME automated install'/" \
+        -e "s/^\\([[:space:]]*menuentry ['\"]\\)Rescue mode['\"]/\\1$DISTRO_NAME rescue mode'/" \
+        -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Tt][Ii][Tt][Ll][Ee] \\)Boot menu\$/\\1$DISTRO_NAME/" \
+        -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Live system/\\1$DISTRO_NAME live system/" \
+        -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\)Live system/\\1$DISTRO_NAME live system/" \
+        -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\)Start \\^installer\$/\\1^Install $DISTRO_NAME/" \
+        -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Install\$/\\1Install $DISTRO_NAME/" \
+        -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\)E^xpert install\$/\\1$DISTRO_NAME e^xpert install/" \
+        -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Automated install\$/\\1$DISTRO_NAME automated install/" \
+        -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Rescue mode\$/\\1$DISTRO_NAME rescue mode/" \
         "$f"
 done
 
