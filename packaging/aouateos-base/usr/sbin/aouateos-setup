@@ -103,11 +103,11 @@ declare -A NEW=()          # key -> new value; only keys present get applied
 
 cur_hostname() { hostnamectl --static 2>/dev/null || hostname; }
 cur_tz()       { timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo UTC; }
-cur_net()      { grep -q '^Address=' /etc/systemd/network/30-br0.network 2>/dev/null && echo static || echo dhcp; }
+cur_net()      { local m; m=$(/usr/sbin/aouateos-net status 2>/dev/null | sed -n 's/^mode=//p'); echo "${m:-dhcp}"; }
 envget()       { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n1; }
 
 valid_hostname() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; }
-valid_cidr()     { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]]; }
+valid_cidr()     { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|30)$ ]]; }
 valid_ip()       { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 
 # ---------------------------------------------------------------------------
@@ -445,28 +445,23 @@ GAMER_AUTOLOGIN=${NEW[autologin]:-$GAMER_AUTOLOGIN}
 NOTIFY=$([ -r /etc/aouateos/notify.conf ] && echo true || echo false)
 TOOLKITS="${NEW[toolkits]:-${TOOLKITS:-}}"
 EOF
-        rm -f /var/lib/aouateos/firstboot/{60-desktop,62-rdp,64-touch,65-nvidia,66-gpu,70-steam,71-streaming,75-toolkits,80-apps}.done \
+        rm -f /var/lib/aouateos/firstboot/{60-desktop,61-netmanager,62-rdp,64-touch,65-nvidia,66-gpu,70-steam,71-streaming,75-toolkits,80-apps}.done \
               /var/lib/aouateos/firstboot/complete
         say "Installing (this can take a while; the server may reboot at the end)..."
         /usr/sbin/aouateos-firstboot || rc=1
     fi
     # Network goes last: it can change the address you're connected to.
     if [ -n "${NEW[net]:-}" ]; then
-        local f=/etc/systemd/network/30-br0.network
-        cp -a "$f" "$f.bak" 2>/dev/null
-        touch "$f"; chmod 0644 "$f"
+        # aouateos-net knows whether systemd-networkd or NetworkManager runs
+        # the LAN. It applies a few seconds after we exit, so this screen can finish.
         IFS='|' read -r mode ip gw dns <<<"${NEW[net]}"
         if [ "$mode" = static ]; then
             say "Network: fixed address $ip (gateway $gw). Reconnect at ${ip%/*}"
-            { echo "[Match]"; echo "Name=br0"; echo; echo "[Network]"; echo "Address=$ip"; echo "Gateway=$gw"
-              for d in $dns; do echo "DNS=$d"; done; echo "IPv6AcceptRA=yes"; } > "$f"
+            /usr/sbin/aouateos-net set static "$ip" "$gw" "$dns" || rc=1
         else
             say "Network: automatic (DHCP). Find the new address in your router or on the console."
-            printf '[Match]\nName=br0\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n\n[DHCPv4]\nClientIdentifier=mac\n' > "$f"
+            /usr/sbin/aouateos-net set dhcp || rc=1
         fi
-        # Apply a moment after we exit, so this screen can finish.
-        systemd-run --on-active=5 --unit=aouateos-net-apply --collect \
-            /bin/sh -c 'networkctl reload && networkctl reconfigure br0' >/dev/null 2>&1 || rc=1
     fi
     return $rc
 }

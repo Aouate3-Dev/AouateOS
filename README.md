@@ -39,7 +39,9 @@ then. The log is at `/var/log/aouateos-firstboot.log`.
 1. **10-network:** converts the installer's network setup to
    systemd-networkd with a `br0` bridge. Static IPs are kept, and the NIC's MAC
    is kept so DHCP reservations still match. If `br0` doesn't come up, it rolls
-   back to the original config.
+   back to the original config. On desktop installs, step **61-netmanager**
+   then hands `br0` to NetworkManager, so the tray applet shows and edits the
+   real connection (headless servers stay on systemd-networkd).
 2. **20-media-share:** creates `/srv/media/{movies,tv,music}`, owned by the
    `media` group, and shares it as `\\server\media`.
 3. **30-libvirt:** sets up the `default` NAT network and a `host-bridge`
@@ -232,6 +234,23 @@ out for five minutes. The panel refuses to stop itself or the firewall.
 
 Developing it: `cd panel && go test ./...`; it needs only the Go standard
 library. Run locally with `go run . -listen 127.0.0.1:8443 -http "" -state /tmp/panel`.
+
+## Network
+
+`aouateos-net` is the one tool that knows whether systemd-networkd or
+NetworkManager runs the LAN bridge, and the web panel's **Network** page and
+`aouateos-setup` both use it.
+
+```
+sudo aouateos-net status
+sudo aouateos-net set static 192.168.1.20/24 192.168.1.1 "1.1.1.1 9.9.9.9"
+sudo aouateos-net set --try 90 dhcp     # undone automatically unless you run: aouateos-net confirm
+sudo aouateos-net use networkmanager    # or: networkd (rolls back if br0 doesn't come up)
+```
+
+Changes from the panel are applied a few seconds later and undone after 90
+seconds unless you press **Keep it**, so a wrong address can't lock you out.
+Wi-Fi is handled by the desktop's network applet (NetworkManager installs).
 
 ## Toolkits and game streaming
 

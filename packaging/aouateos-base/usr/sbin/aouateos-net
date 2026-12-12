@@ -1,0 +1,435 @@
+#!/bin/bash
+# aouateos-net: the one place that knows how this server's LAN is set up.
+#
+# The LAN is a bridge (br0) on the primary NIC so VMs can sit on the network.
+# Either systemd-networkd (headless servers) or NetworkManager (desktop
+# installs, so the tray applet works) runs it. This tool works with both.
+#
+#   aouateos-net status                      show the current settings
+#   aouateos-net set [--try SECS] dhcp
+#   aouateos-net set [--try SECS] static ADDR/CIDR GATEWAY "DNS DNS"
+#   aouateos-net confirm | revert            keep or undo a change made with --try
+#   aouateos-net use networkmanager|networkd [--detach]
+#   aouateos-net check-args dhcp|static ...  validate input only (for tests)
+set -uo pipefail
+# shellcheck source=/dev/null
+. /usr/lib/aouateos/lib.sh
+
+NETDIR=/etc/systemd/network
+NMCONF=/etc/NetworkManager/conf.d
+BR_CON=aouateos-br0
+PORT_CON=aouateos-br0-port
+BACKUP=$AOUATEOS_STATE/net-backup
+PENDING=$AOUATEOS_STATE/net-pending
+SELF=/usr/sbin/aouateos-net
+
+die() { echo "aouateos-net: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run this as root (sudo)"; }
+
+# ---- input checks (the web panel checks too; this is the last line) ----
+
+valid_ip() {
+    local o
+    [[ $1 =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    for o in "${BASH_REMATCH[@]:1}"; do [ $((10#$o)) -le 255 ] || return 1; done
+}
+valid_cidr() {
+    [[ $1 == */* ]] || return 1
+    local p=${1#*/}
+    valid_ip "${1%/*}" && [[ $p =~ ^[0-9]{1,2}$ ]] && [ $((10#$p)) -ge 8 ] && [ $((10#$p)) -le 30 ]
+}
+ip2int() {
+    local a b c d
+    IFS=. read -r a b c d <<<"$1"
+    echo $(( (10#$a << 24) + (10#$b << 16) + (10#$c << 8) + 10#$d ))
+}
+in_subnet() { # IP ADDR/CIDR
+    local p=$((10#${2#*/})) mask
+    mask=$(( (0xFFFFFFFF << (32 - p)) & 0xFFFFFFFF ))
+    [ $(( $(ip2int "$1") & mask )) -eq $(( $(ip2int "${2%/*}") & mask )) ]
+}
+valid_static() { # ADDR/CIDR GATEWAY "DNS ..."
+    valid_cidr "${1:-}" || die "address must look like 192.168.1.20/24"
+    valid_ip "${2:-}" || die "gateway must be an IPv4 address"
+    in_subnet "$2" "$1" || die "the gateway is not inside the address's network"
+    [ "$2" != "${1%/*}" ] || die "the gateway can't be this server's own address"
+    local d n=0
+    for d in ${3:-}; do
+        valid_ip "$d" || die "bad DNS server: $d"
+        n=$((n + 1))
+    done
+    { [ "$n" -ge 1 ] && [ "$n" -le 3 ]; } || die "give 1 to 3 DNS servers"
+}
+
+# ---- what is running the LAN ----
+
+backend() {
+    if [ -e "$NETDIR/30-br0.network" ] && systemctl is-active --quiet systemd-networkd; then
+        echo networkd
+    elif command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager \
+            && nmcli -t -f NAME con show 2>/dev/null | grep -qx "$BR_CON"; then
+        echo networkmanager
+    elif [ -e "$AOUATEOS_STATE/network-fallback" ]; then
+        echo ifupdown
+    else
+        echo unknown
+    fi
+}
+
+CFG_MODE=dhcp CFG_ADDR="" CFG_GW="" CFG_DNS=""
+read_cfg() {
+    CFG_MODE=dhcp CFG_ADDR="" CFG_GW="" CFG_DNS=""
+    case $(backend) in
+    networkd)
+        local f=$NETDIR/30-br0.network k v
+        [ -r "$f" ] || return 0
+        while IFS='=' read -r k v; do
+            case $k in
+                Address) CFG_ADDR=${CFG_ADDR:-$v} ;;
+                Gateway) CFG_GW=${CFG_GW:-$v} ;;
+                DNS) CFG_DNS="${CFG_DNS:+$CFG_DNS }$v" ;;
+            esac
+        done < "$f"
+        [ -n "$CFG_ADDR" ] && CFG_MODE=static ;;
+    networkmanager)
+        if [ "$(nmcli -g ipv4.method con show "$BR_CON" 2>/dev/null)" = manual ]; then
+            CFG_MODE=static
+            CFG_ADDR=$(nmcli -g ipv4.addresses con show "$BR_CON" | tr ',|' '  ' | awk '{print $1}')
+            CFG_GW=$(nmcli -g ipv4.gateway con show "$BR_CON")
+            CFG_DNS=$(nmcli -g ipv4.dns con show "$BR_CON" | tr ',|' '  ')
+            [ "$CFG_GW" = "--" ] && CFG_GW=""
+            [ "$CFG_DNS" = "--" ] && CFG_DNS=""
+        fi ;;
+    esac
+    return 0
+}
+
+wait_ipv4() { # IFACE SECONDS
+    local i
+    for i in $(seq 1 "$2"); do
+        ip -4 -o addr show dev "$1" 2>/dev/null | grep -q inet && return 0
+        sleep 1
+    done
+    return 1
+}
+
+# ---- writing settings ----
+
+write_br0_network() { # MODE ADDR GW DNS
+    local f=$NETDIR/30-br0.network d
+    {
+        echo "# Managed by AouateOS."
+        echo "[Match]"; echo "Name=br0"; echo; echo "[Network]"
+        if [ "$1" = static ]; then
+            echo "Address=$2"; echo "Gateway=$3"
+            for d in $4; do echo "DNS=$d"; done
+            echo "IPv6AcceptRA=yes"
+        else
+            echo "DHCP=yes"; echo "IPv6AcceptRA=yes"
+            echo; echo "[DHCPv4]"; echo "ClientIdentifier=mac"
+        fi
+    } > "$f.new"
+    chmod 0644 "$f.new"
+    mv "$f.new" "$f"
+}
+
+apply_settings() { # MODE ADDR GW DNS
+    local mode=$1 addr=${2:-} gw=${3:-} dns=${4:-}
+    case $(backend) in
+    networkd)
+        write_br0_network "$mode" "$addr" "$gw" "$dns"
+        networkctl reload && networkctl reconfigure br0 ;;
+    networkmanager)
+        if [ "$mode" = static ]; then
+            nmcli con modify "$BR_CON" ipv4.method manual ipv4.addresses "$addr" \
+                ipv4.gateway "$gw" ipv4.dns "$dns" || return 1
+        else
+            nmcli con modify "$BR_CON" ipv4.method auto ipv4.addresses "" ipv4.gateway "" \
+                ipv4.dns "" ipv4.dhcp-client-id mac || return 1
+        fi
+        nmcli -w 30 con up "$BR_CON" >/dev/null ;;
+    *) return 1 ;;
+    esac
+}
+
+# ---- set / confirm / revert ----
+
+cmd_set() {
+    need_root
+    local try=0 mode
+    if [ "${1:-}" = --try ]; then
+        try=${2:-}
+        shift 2 || die "--try needs a number of seconds"
+        [[ $try =~ ^[0-9]{2,3}$ ]] && [ "$try" -ge 20 ] || die "--try needs 20 or more seconds"
+    fi
+    mode=${1:-}
+    shift 2>/dev/null || true
+    case $mode in
+        dhcp) ;;
+        static) valid_static "${1:-}" "${2:-}" "${3:-}" ;;
+        *) die "usage: aouateos-net set [--try SECS] dhcp | static ADDR/CIDR GATEWAY 'DNS ...'" ;;
+    esac
+    case $(backend) in
+        networkd|networkmanager) ;;
+        *) die "the br0 bridge isn't set up (see: aouateos-check), so the network can't be changed from here" ;;
+    esac
+    [ ! -e "$PENDING" ] || die "an earlier change is waiting: run 'aouateos-net confirm' or 'aouateos-net revert' first"
+
+    if [ "$try" -gt 0 ]; then
+        read_cfg
+        (
+            umask 077
+            {
+                echo "PREV_MODE=$CFG_MODE"
+                printf 'PREV_ADDR=%q\nPREV_GW=%q\nPREV_DNS=%q\n' "$CFG_ADDR" "$CFG_GW" "$CFG_DNS"
+                echo "DEADLINE=$(( $(date +%s) + try + 3 ))"
+            } > "$PENDING"
+        )
+        systemctl stop aouateos-net-revert.timer aouateos-net-revert.service >/dev/null 2>&1
+        if ! systemd-run --quiet --on-active=$((try + 3)) --unit=aouateos-net-revert --collect \
+                "$SELF" revert-now >/dev/null 2>&1; then
+            rm -f "$PENDING"
+            die "couldn't arm the automatic undo; nothing was changed"
+        fi
+    fi
+    # Apply a moment after we return, so the caller can finish (the address
+    # you're connected to may change).
+    systemctl stop aouateos-net-apply.timer aouateos-net-apply.service >/dev/null 2>&1
+    if ! systemd-run --quiet --on-active=3 --unit=aouateos-net-apply --collect \
+            "$SELF" apply-now "$mode" "$@" >/dev/null 2>&1; then
+        systemctl stop aouateos-net-revert.timer >/dev/null 2>&1
+        rm -f "$PENDING"
+        die "couldn't schedule the change"
+    fi
+    if [ "$try" -gt 0 ]; then
+        echo "Applying in a few seconds. Confirm within $try seconds or it is undone automatically."
+    else
+        echo "Applying in a few seconds."
+    fi
+}
+
+cmd_apply_now() {
+    need_root
+    local mode=${1:-}
+    shift
+    case $mode in dhcp) ;; static) valid_static "${1:-}" "${2:-}" "${3:-}" ;; *) die "bad mode" ;; esac
+    apply_settings "$mode" "${1:-}" "${2:-}" "${3:-}" || die "couldn't apply the settings"
+}
+
+cmd_confirm() {
+    need_root
+    systemctl stop aouateos-net-revert.timer >/dev/null 2>&1
+    if [ -e "$PENDING" ]; then rm -f "$PENDING"; echo "Network change kept."; else echo "Nothing to confirm."; fi
+}
+
+do_revert() {
+    [ -r "$PENDING" ] || { echo "Nothing to undo."; return 0; }
+    local PREV_MODE PREV_ADDR PREV_GW PREV_DNS
+    # shellcheck source=/dev/null
+    . "$PENDING"
+    rm -f "$PENDING"
+    log "undoing the last network change"
+    apply_settings "$PREV_MODE" "$PREV_ADDR" "$PREV_GW" "$PREV_DNS" || die "couldn't restore the old settings"
+    echo "Network change undone."
+}
+cmd_revert() { need_root; systemctl stop aouateos-net-revert.timer >/dev/null 2>&1; do_revert; }
+cmd_revert_now() { need_root; do_revert; }
+
+cmd_status() {
+    read_cfg
+    echo "backend=$(backend)"
+    echo "lan=br0"
+    echo "mode=$CFG_MODE"
+    echo "address=$CFG_ADDR"
+    echo "gateway=$CFG_GW"
+    echo "dns=$CFG_DNS"
+    if command -v nmcli >/dev/null 2>&1; then echo "nm_installed=yes"; else echo "nm_installed=no"; fi
+    if [ -r "$PENDING" ]; then
+        local left
+        # shellcheck source=/dev/null
+        left=$( . "$PENDING"; echo $(( DEADLINE - $(date +%s) )) )
+        [ "$left" -gt 0 ] && echo "pending=$left"
+    fi
+    return 0
+}
+
+# ---- switching between networkd and NetworkManager ----
+
+write_unmanaged_conf() { # NIC: NetworkManager must leave the bridge and its port alone
+    mkdir -p "$NMCONF"
+    cat > "$NMCONF/90-aouateos-bridge.conf" <<EOF
+# Managed by AouateOS: these are run by systemd-networkd, libvirt and podman.
+[keyfile]
+unmanaged-devices=interface-name:br0;interface-name:$1;interface-name:virbr*;interface-name:vnet*;interface-name:veth*;interface-name:podman*
+EOF
+}
+
+# A running VM has a port on br0; deleting and recreating the bridge would
+# cut it off, so ask for the VMs to be stopped first.
+guard_vms() { # NIC
+    local p busy=""
+    for p in $(find /sys/class/net/br0/brif -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null); do
+        [ "$p" = "$1" ] || busy="$busy $p"
+    done
+    [ -z "$busy" ] || die "virtual machines are connected to br0 (${busy# }); shut them down first, then try again"
+}
+
+ensure_nm() { # NIC
+    command -v nmcli >/dev/null 2>&1 && return 0
+    log "installing NetworkManager"
+    # Keep it off the bridge until we hand it over deliberately.
+    write_unmanaged_conf "$1"
+    local pkgs=(network-manager)
+    if systemctl is-enabled --quiet sddm 2>/dev/null; then pkgs+=(plasma-nm)
+    elif systemctl is-enabled --quiet lightdm 2>/dev/null; then pkgs+=(network-manager-gnome); fi
+    apt-get update -q >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${pkgs[@]}" || return 1
+    # The package starts the service; stop it until the handover.
+    systemctl stop NetworkManager.service >/dev/null 2>&1
+    return 0
+}
+
+to_networkd() { # MODE ADDR GW DNS NIC MAC
+    local mode=$1 addr=$2 gw=$3 dns=$4 nic=$5 mac=$6
+    mkdir -p "$NETDIR"
+    if command -v nmcli >/dev/null 2>&1; then
+        nmcli con delete "$PORT_CON" >/dev/null 2>&1
+        nmcli con delete "$BR_CON" >/dev/null 2>&1
+    fi
+    ip link set br0 down 2>/dev/null
+    ip link delete br0 2>/dev/null
+    rm -f "$NMCONF/10-aouateos.conf"
+    write_unmanaged_conf "$nic"
+    systemctl restart NetworkManager.service >/dev/null 2>&1
+    printf '# Managed by AouateOS. Host bridge for VMs; keeps the NIC'"'"'s MAC.\n[NetDev]\nName=br0\nKind=bridge\nMACAddress=%s\n' "$mac" > "$NETDIR/10-br0.netdev"
+    printf '# Managed by AouateOS.\n[Match]\nName=%s\n\n[Network]\nBridge=br0\n' "$nic" > "$NETDIR/20-uplink.network"
+    write_br0_network "$mode" "$addr" "$gw" "$dns"
+    systemctl enable systemd-networkd.service systemd-resolved.service systemd-networkd-wait-online.service >/dev/null 2>&1
+    systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1
+    systemctl restart systemd-resolved.service
+    systemctl restart systemd-networkd.service
+    wait_ipv4 br0 90
+}
+
+use_nm() {
+    case $(backend) in
+        networkmanager) echo "NetworkManager already runs the LAN."; return 0 ;;
+        networkd) ;;
+        *) die "the br0 bridge isn't set up, so there is nothing to hand over" ;;
+    esac
+    read_cfg
+    local nic mac
+    nic=$(awk -F= '$1 == "Name" {print $2; exit}' "$NETDIR/20-uplink.network" 2>/dev/null)
+    [ -n "$nic" ] || nic=$(find /sys/class/net/br0/brif -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | head -1)
+    [ -n "$nic" ] || die "can't tell which network port br0 uses"
+    mac=$(cat /sys/class/net/br0/address)
+    guard_vms "$nic"
+    ensure_nm "$nic" || die "couldn't install NetworkManager; nothing was changed"
+
+    mkdir -p "$BACKUP/networkd"
+    cp -a "$NETDIR"/10-br0.netdev "$NETDIR"/20-uplink.network "$NETDIR"/30-br0.network "$BACKUP/networkd/" 2>/dev/null
+
+    mkdir -p "$NMCONF"
+    cat > "$NMCONF/10-aouateos.conf" <<'EOF'
+# Managed by AouateOS: NetworkManager runs the LAN bridge (br0) and Wi-Fi.
+# Bridges for VMs and containers stay with libvirt and podman.
+[main]
+no-auto-default=*
+dns=systemd-resolved
+
+[keyfile]
+unmanaged-devices=interface-name:virbr*;interface-name:vnet*;interface-name:veth*;interface-name:podman*;interface-name:docker*;interface-name:wg*;interface-name:tailscale*
+EOF
+    rm -f "$NMCONF/90-aouateos.conf" "$NMCONF/90-aouateos-bridge.conf"
+
+    log "handing the LAN to NetworkManager (bridge br0 on $nic)"
+    systemctl disable --now systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service >/dev/null 2>&1
+    rm -f "$NETDIR/10-br0.netdev" "$NETDIR/20-uplink.network" "$NETDIR/30-br0.network"
+    ip link set br0 down 2>/dev/null
+    ip link delete br0 2>/dev/null
+    ip addr flush dev "$nic" 2>/dev/null
+    ip route flush dev "$nic" 2>/dev/null
+    systemctl enable NetworkManager.service NetworkManager-wait-online.service >/dev/null 2>&1
+    systemctl restart NetworkManager.service
+
+    local i
+    for i in $(seq 1 30); do nmcli general status >/dev/null 2>&1 && break; sleep 1; done
+    # Profiles NetworkManager made on its own would fight the bridge.
+    nmcli -t -f UUID,NAME con show 2>/dev/null | awk -F: '$2 ~ /^Wired connection/ {print $1}' \
+        | while read -r u; do nmcli con delete uuid "$u" >/dev/null 2>&1; done
+
+    local ipargs
+    if [ "$CFG_MODE" = static ]; then
+        ipargs=(ipv4.method manual ipv4.addresses "$CFG_ADDR" ipv4.gateway "$CFG_GW" ipv4.dns "$CFG_DNS")
+    else
+        ipargs=(ipv4.method auto ipv4.dhcp-client-id mac)
+    fi
+    if nmcli con add type bridge ifname br0 con-name "$BR_CON" connection.autoconnect yes \
+            connection.autoconnect-slaves yes bridge.stp no bridge.mac-address "$mac" \
+            "${ipargs[@]}" ipv6.method auto >/dev/null \
+        && nmcli con add type ethernet ifname "$nic" con-name "$PORT_CON" master br0 \
+            slave-type bridge connection.autoconnect yes >/dev/null; then
+        nmcli -w 30 con up "$BR_CON" >/dev/null 2>&1
+        nmcli -w 30 con up "$PORT_CON" >/dev/null 2>&1
+        if wait_ipv4 br0 60; then
+            log "NetworkManager runs br0: $(primary_ipv4)"
+            return 0
+        fi
+    fi
+    log "br0 did not come up under NetworkManager; going back to systemd-networkd"
+    to_networkd "$CFG_MODE" "$CFG_ADDR" "$CFG_GW" "$CFG_DNS" "$nic" "$mac" || log "WARNING: br0 still has no address"
+    return 1
+}
+
+use_networkd() {
+    case $(backend) in
+        networkd) echo "systemd-networkd already runs the LAN."; return 0 ;;
+        networkmanager) ;;
+        *) die "the br0 bridge isn't set up, so there is nothing to hand over" ;;
+    esac
+    read_cfg
+    local nic mac
+    nic=$(nmcli -g connection.interface-name con show "$PORT_CON" 2>/dev/null)
+    [ -n "$nic" ] || die "can't tell which network port br0 uses"
+    mac=$(cat /sys/class/net/br0/address)
+    guard_vms "$nic"
+    log "handing the LAN back to systemd-networkd"
+    to_networkd "$CFG_MODE" "$CFG_ADDR" "$CFG_GW" "$CFG_DNS" "$nic" "$mac" || die "br0 did not come back up; see: journalctl -u systemd-networkd"
+}
+
+cmd_use() {
+    need_root
+    local which=${1:-}
+    if [ "${2:-}" = --detach ]; then
+        systemctl stop aouateos-net-switch.service >/dev/null 2>&1
+        systemd-run --quiet --unit=aouateos-net-switch --collect "$SELF" use "$which" >/dev/null 2>&1 \
+            || die "couldn't start the switch"
+        echo "Switching in the background. Reconnect in about a minute (journalctl -u aouateos-net-switch)."
+        return 0
+    fi
+    exec 9>/run/aouateos-net.lock
+    flock -n 9 || die "another network change is running"
+    case $which in
+        networkmanager|nm) use_nm ;;
+        networkd) use_networkd ;;
+        *) die "usage: aouateos-net use networkmanager|networkd [--detach]" ;;
+    esac
+}
+
+case "${1:-}" in
+    status) cmd_status ;;
+    set) shift; cmd_set "$@" ;;
+    apply-now) shift; cmd_apply_now "$@" ;;
+    confirm) cmd_confirm ;;
+    revert) cmd_revert ;;
+    revert-now) cmd_revert_now ;;
+    use) shift; cmd_use "$@" ;;
+    check-args) shift
+        case ${1:-} in
+            dhcp) ;;
+            static) valid_static "${2:-}" "${3:-}" "${4:-}" ;;
+            *) die "usage: check-args dhcp | static ADDR/CIDR GATEWAY 'DNS ...'" ;;
+        esac
+        echo ok ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

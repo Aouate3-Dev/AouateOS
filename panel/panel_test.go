@@ -135,6 +135,12 @@ func TestInputValidation(t *testing.T) {
 		{"/api/power", `{"action":"explode"}`},
 		{"/api/tools", `{"tool":"pentest; rm -rf /"}`},
 		{"/api/tools", `{"tool":"../../bin/sh"}`},
+		{"/api/network", `{"mode":"static","address":"192.168.1.20/24;reboot","gateway":"192.168.1.1","dns":"1.1.1.1"}`},
+		{"/api/network", `{"mode":"static","address":"192.168.1.20/24","gateway":"10.9.9.9","dns":"1.1.1.1"}`},
+		{"/api/network", `{"mode":"static","address":"192.168.1.20/24","gateway":"192.168.1.1","dns":"evil.example"}`},
+		{"/api/network", `{"mode":"static","address":"192.168.1.255/24","gateway":"192.168.1.1","dns":"1.1.1.1"}`},
+		{"/api/network", `{"mode":"bridge"}`},
+		{"/api/network/backend", `{"backend":"ifupdown"}`},
 		{"/api/shares", `{"name":"x","path":"/etc","readonly":false}`},
 		{"/api/shares", `{"name":"global","path":"/srv","readonly":false}`},
 		{"/api/samba/user", `{"user":"../root","password":"longenough1"}`},
@@ -147,6 +153,9 @@ func TestInputValidation(t *testing.T) {
 		}
 	}
 	for _, c := range *calls {
+		if strings.Contains(c, "aouateos-net set") || strings.Contains(c, "aouateos-net use") {
+			t.Errorf("a rejected network request still ran: %s", c)
+		}
 		if strings.Contains(c, "rm -rf") || strings.Contains(c, "cron") || strings.Contains(c, "--privileged") || strings.Contains(c, "evil") {
 			t.Errorf("a rejected request still ran a command: %s", c)
 		}
@@ -211,5 +220,90 @@ func TestCertificate(t *testing.T) {
 	cert, err := c.get()
 	if err != nil || cert.Leaf == nil || time.Until(cert.Leaf.NotAfter) < 365*24*time.Hour {
 		t.Fatalf("cert: %v %+v", err, cert)
+	}
+}
+
+func TestNetworkSettings(t *testing.T) {
+	good := []struct{ a, g, d string }{
+		{"192.168.1.20/24", "192.168.1.1", "1.1.1.1 9.9.9.9"},
+		{"10.0.0.5/8", "10.0.0.1", "10.0.0.1"},
+		{"172.16.5.9/20", "172.16.15.254", "8.8.8.8,8.8.4.4"},
+	}
+	for _, g := range good {
+		if _, err := checkStatic(g.a, g.g, g.d); err != nil {
+			t.Errorf("%v should be fine: %v", g, err)
+		}
+	}
+	bad := []struct{ a, g, d string }{
+		{"192.168.1.20", "192.168.1.1", "1.1.1.1"},
+		{"192.168.1.20/31", "192.168.1.1", "1.1.1.1"},
+		{"192.168.1.20/7", "192.168.1.1", "1.1.1.1"},
+		{"192.168.1.0/24", "192.168.1.1", "1.1.1.1"},
+		{"192.168.1.255/24", "192.168.1.1", "1.1.1.1"},
+		{"192.168.1.20/24", "192.168.1.20", "1.1.1.1"},
+		{"192.168.1.20/24", "192.168.2.1", "1.1.1.1"},
+		{"127.0.0.5/8", "127.0.0.1", "1.1.1.1"},
+		{"169.254.1.5/16", "169.254.1.1", "1.1.1.1"},
+		{"192.168.1.20/24", "192.168.1.1", ""},
+		{"192.168.1.20/24", "192.168.1.1", "1.1.1.1 2.2.2.2 3.3.3.3 4.4.4.4"},
+		{"192.168.1.20/24", "192.168.1.1", "dns.example"},
+		{"fe80::1/64", "fe80::2", "1.1.1.1"},
+	}
+	for _, b := range bad {
+		if _, err := checkStatic(b.a, b.g, b.d); err == nil {
+			t.Errorf("%v should be refused", b)
+		}
+	}
+}
+
+func TestNetworkApply(t *testing.T) {
+	s, calls := testServer(t)
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	if w := do(h, "GET", "/api/network", "", nil, nil); w.Code != 401 {
+		t.Errorf("network without login: %d", w.Code)
+	}
+	if w := do(h, "GET", "/api/network", "", nil, c); w.Code != 200 || !strings.Contains(w.Body.String(), `"ifaces":[]`) {
+		t.Errorf("network status: %d %s", w.Code, w.Body)
+	}
+	body := `{"mode":"static","address":"192.168.1.20/24","gateway":"192.168.1.1","dns":"1.1.1.1, 9.9.9.9"}`
+	if w := do(h, "POST", "/api/network", body, nil, c); w.Code != 403 {
+		t.Errorf("network change without CSRF: %d", w.Code)
+	}
+	if w := do(h, "POST", "/api/network", body, hdr, c); w.Code != 200 {
+		t.Fatalf("network change: %d %s", w.Code, w.Body)
+	}
+	want := netTool + " set --try 90 static 192.168.1.20/24 192.168.1.1 1.1.1.1 9.9.9.9"
+	found := false
+	for _, x := range *calls {
+		if x == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected %q, got %q", want, *calls)
+	}
+	if w := do(h, "POST", "/api/network", `{"mode":"dhcp"}`, hdr, c); w.Code != 200 {
+		t.Errorf("dhcp: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/api/network/confirm", `{}`, hdr, c); w.Code != 200 {
+		t.Errorf("confirm: %d", w.Code)
+	}
+	if w := do(h, "POST", "/api/network/backend", `{"backend":"networkmanager"}`, hdr, c); w.Code != 200 {
+		t.Errorf("backend: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestParseIfaces(t *testing.T) {
+	js := `[{"ifname":"lo","operstate":"UNKNOWN","address":"00:00:00:00:00:00","addr_info":[{"local":"127.0.0.1","prefixlen":8,"scope":"host"}]},
+	{"ifname":"br0","operstate":"UP","address":"52:54:00:aa:bb:cc","addr_info":[{"local":"192.168.1.20","prefixlen":24,"scope":"global"},{"local":"fe80::1","prefixlen":64,"scope":"link"}]},
+	{"ifname":"enp1s0","operstate":"UP","address":"52:54:00:aa:bb:cc","master":"br0","addr_info":[]}]`
+	got := parseIfaces(js)
+	if len(got) != 2 || got[0].Name != "br0" || len(got[0].Addrs) != 1 || got[0].Addrs[0] != "192.168.1.20/24" || got[1].Master != "br0" || got[1].Addrs == nil {
+		t.Errorf("parseIfaces: %+v", got)
+	}
+	if r := parseIfaces("not json"); r == nil || len(r) != 0 {
+		t.Errorf("bad json should give an empty list, got %v", r)
 	}
 }

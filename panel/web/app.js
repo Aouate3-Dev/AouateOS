@@ -40,6 +40,7 @@ const ICONS = {
   vms: "M4 4h16v12H4z|M8 20h8|M12 16v4",
   containers: "M21 8l-9-5-9 5v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8",
   tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.5-.5-2.2z",
+  network: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M3 12h18|M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
   apps: "M4 4h7v7H4z|M13 4h7v7h-7z|M4 13h7v7H4z|M16.5 13v7|M13 16.5h7",
   services: "M22 12h-4l-3 9L9 3l-3 9H2",
@@ -140,6 +141,9 @@ function table(heads, rows, empty) {
     h("thead", null, h("tr", null, heads.map(x => h("th", null, x)))),
     h("tbody", null, rows)));
 }
+// Replace an element's children, skipping null/false so a conditional
+// part doesn't render as the text "null".
+function put(el, ...kids) { el.replaceChildren(...kids.filter(k => k != null && k !== false)); }
 function field(label, input) { return h("div", null, h("label", null, label), input); }
 
 function spark(values, color) {
@@ -179,7 +183,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -211,7 +215,7 @@ function route() {
   if (!PAGES[page]) page = "dashboard";
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.id === page));
   const el = document.getElementById("content");
-  el.replaceChildren(h("p", { class: "muted" }, "Loading…"));
+  put(el, h("p", { class: "muted" }, "Loading…"));
   PAGES[page](el);
 }
 
@@ -249,7 +253,7 @@ PAGES.dashboard = el => {
     else if (!o.setupDone) notes.push(h("div", { class: "banner info" }, h("span", null, "Setup wizard not finished. Run it on the server: "), h("code", { class: "mono" }, "sudo aouateos-setup")));
     const tile = (label, val, unit, hist, color) => h("div", { class: "card stat" }, h("div", { class: "lbl" }, label),
       h("div", { class: "val" }, val, h("small", null, unit)), spark(hist, color));
-    el.replaceChildren(
+    put(el, 
       h("h1", null, "Dashboard"), h("p", { class: "sub" }, `${o.os} · kernel ${o.kernel} · up ${dur(o.uptime)}`), ...notes,
       h("div", { class: "grid g4" },
         tile("CPU", cpuNow.toFixed(0), "%", cpu, "#3b82f6"),
@@ -289,7 +293,7 @@ PAGES.storage = el => {
     };
     ((d.lsblk && d.lsblk.blockdevices) || []).filter(n => n.type !== "loop" && n.type !== "rom").forEach(n => walk(n, 0));
     const md = /^md\d+/m.test(d.mdstat || "");
-    el.replaceChildren(h("h1", null, "Disks"), h("p", { class: "sub" }, "Drives, partitions and their health (SMART)."),
+    put(el, h("h1", null, "Disks"), h("p", { class: "sub" }, "Drives, partitions and their health (SMART)."),
       d.lsblkError ? h("div", { class: "banner" }, d.lsblkError) : null,
       h("div", { class: "card tight" }, table(["Device", "Size", "Type", "Filesystem", "Mounted at", "Model", "Health"], rows, "No disks found.")),
       md ? h("div", { class: "card", style: "margin-top:16px" }, h("h2", null, "RAID"), h("pre", { class: "log" }, d.mdstat)) : null);
@@ -307,7 +311,7 @@ PAGES.shares = el => {
     const urows = d.users.map(u => h("tr", null, h("td", null, u.name),
       h("td", { class: "act" }, h("button", { class: "sm", onclick: () => userForm(u.name) }, "Change password"), " ",
         h("button", { class: "sm danger", onclick: () => confirmBox(`Remove Samba login for ${u.name}?`, "The system account stays; they just can't connect to shares.", "Remove", async () => { await act(() => api("/api/samba/user/delete", { user: u.name }), "Removed"); load(); }, true) }, "Remove"))));
-    el.replaceChildren(h("h1", null, "Shares"), h("p", { class: "sub" }, "Folders shared over the network with Windows, Mac and Linux (SMB)."),
+    put(el, h("h1", null, "Shares"), h("p", { class: "sub" }, "Folders shared over the network with Windows, Mac and Linux (SMB)."),
       h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: shareForm }, "Add share")),
       h("div", { class: "card tight" }, table(["Share", "Folder", "Who can connect", "Access", ""], rows, "No shares yet.")),
       h("div", { class: "gap" }), h("div", { class: "toolbar" }, h("h2", { class: "grow", style: "margin:0" }, "Samba logins"),
@@ -346,7 +350,7 @@ PAGES.vms = el => {
           h("button", { class: "sm danger", onclick: () => confirmBox(`Force off ${v.name}?`, "Like pulling the power plug. Use it only if the VM is stuck.", "Force off", call(v.name, "destroy", "Powered off"), true) }, "Force off")]
           : h("button", { class: "sm primary", onclick: call(v.name, "start", "Starting…") }, "Start")));
     });
-    el.replaceChildren(h("h1", null, "Virtual machines"), h("p", { class: "sub" }, "KVM guests managed by libvirt."),
+    put(el, h("h1", null, "Virtual machines"), h("p", { class: "sub" }, "KVM guests managed by libvirt."),
       d.error ? h("div", { class: "banner" }, "libvirt isn't answering: " + d.error) : null,
       h("div", { class: "card tight" }, table(["Name", "State", "vCPUs", "Memory", "", ""], rows, "No virtual machines yet. Create one with virt-manager on the desktop or virt-install on the command line; it will show up here.")));
   });
@@ -366,7 +370,7 @@ PAGES.containers = el => {
           on ? [h("button", { class: "sm", onclick: call(name, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: call(name, "stop", "Stopped") }, "Stop")]
             : h("button", { class: "sm primary", onclick: call(name, "start", "Started") }, "Start")));
     });
-    el.replaceChildren(h("h1", null, "Containers"), h("p", { class: "sub" }, "Podman containers: Pi-hole and the apps you install."),
+    put(el, h("h1", null, "Containers"), h("p", { class: "sub" }, "Podman containers: Pi-hole and the apps you install."),
       d.error ? h("div", { class: "banner" }, d.error) : null,
       h("div", { class: "card tight" }, table(["Name", "Image", "State", "Status", "Ports", ""], rows, "No containers.")));
   });
@@ -387,7 +391,7 @@ PAGES.apps = el => {
       ["arr", "Media automation", "Sonarr, Radarr, Prowlarr and qBittorrent."],
     ];
     const installed = a => new RegExp(`^\\s*${a}\\b.*\\b(installed|running|active)\\b`, "mi").test(d.text || "") && !new RegExp(`^\\s*${a}\\b.*not installed`, "mi").test(d.text || "");
-    el.replaceChildren(h("h1", null, "Apps"), h("p", { class: "sub" }, "One-click apps that run as containers and are reachable from your LAN only."),
+    put(el, h("h1", null, "Apps"), h("p", { class: "sub" }, "One-click apps that run as containers and are reachable from your LAN only."),
       d.error ? h("div", { class: "banner" }, d.error) : null,
       h("div", { class: "grid g2" }, apps.map(([id, name, blurb]) => { const on = installed(id);
         return h("div", { class: "card" }, h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, name), badge(on ? "Installed" : "Not installed", on ? "ok" : "")),
@@ -407,7 +411,7 @@ const TOOL_NAMES = {
 PAGES.tools = el => {
   const load = live(el, 30000, async () => {
     const d = await api("/api/tools");
-    el.replaceChildren(h("h1", null, "Toolkits"), h("p", { class: "sub" }, "Curated software bundles. Install what you need, when you need it."),
+    put(el, h("h1", null, "Toolkits"), h("p", { class: "sub" }, "Curated software bundles. Install what you need, when you need it."),
       d.error ? h("div", { class: "banner" }, d.error) : null,
       h("div", { class: "grid g2" }, d.tools.map(t => h("div", { class: "card" },
         h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, TOOL_NAMES[t.id] || t.id), badge(t.installed ? "Installed" : "Not installed", t.installed ? "ok" : "")),
@@ -422,7 +426,7 @@ PAGES.streaming = el => {
   live(el, 8000, async () => {
     const s = await api("/api/streaming");
     const yes = (v, ok, no) => badge(v ? ok : no, v ? "ok" : "warn");
-    el.replaceChildren(h("h1", null, "Game streaming"), h("p", { class: "sub" }, "Steam Remote Play and Sunshine (Moonlight): what is ready and what is missing."),
+    put(el, h("h1", null, "Game streaming"), h("p", { class: "sub" }, "Steam Remote Play and Sunshine (Moonlight): what is ready and what is missing."),
       h("div", { class: "grid g2" },
         h("div", { class: "card" }, h("h2", null, "Graphics"),
           (s.gpus || []).length ? h("ul", null, s.gpus.map(g => h("li", { class: "mono" }, g))) : h("p", { class: "muted" }, "No GPU found."),
@@ -443,6 +447,64 @@ PAGES.streaming = el => {
   });
 };
 
+PAGES.network = el => {
+  const BACKENDS = { networkd: "systemd-networkd", networkmanager: "NetworkManager", ifupdown: "Plain ifupdown (bridge setup failed)", unknown: "Unknown" };
+  const load = live(el, 4000, async () => {
+    const n = await api("/api/network");
+    const canEdit = n.backend === "networkd" || n.backend === "networkmanager";
+    const rows = n.ifaces.map(i => h("tr", null,
+      h("td", null, h("strong", null, i.name), i.master ? h("div", { class: "muted" }, "port of " + i.master) : null),
+      h("td", null, i.kind === "bridge" ? "Bridge (VMs)" : i.kind === "wifi" ? "Wi-Fi" : i.kind === "ethernet" ? "Ethernet" : "Virtual"),
+      h("td", null, badge(i.state === "up" ? "Up" : i.state || "?", i.state === "up" ? "ok" : "")),
+      h("td", { class: "mono" }, i.addrs.length ? i.addrs.join(", ") : "–"),
+      h("td", { class: "mono" }, i.mac || "–")));
+    const pending = n.pending > 0 ? h("div", { class: "banner" },
+      h("span", null, `Network change waiting: confirm within ${n.pending} seconds or it is undone automatically. If you can see this page, the new settings work.`),
+      h("span", { style: "white-space:nowrap" }, h("button", { class: "sm primary", onclick: async () => { await act(() => api("/api/network/confirm", {}), "Network change kept"); load(); } }, "Keep it"), " ",
+        h("button", { class: "sm", onclick: async () => { await act(() => api("/api/network/revert", {}), "Undone"); load(); } }, "Undo"))) : null;
+    const other = n.backend === "networkmanager" ? "networkd" : "networkmanager";
+    put(el, h("h1", null, "Network"), h("p", { class: "sub" }, "How this server connects to your network. VMs share this connection through the br0 bridge."),
+      pending,
+      h("div", { class: "grid g2" },
+        h("div", { class: "card" }, h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, "LAN connection"), canEdit ? h("button", { class: "sm primary", onclick: editForm }, "Change") : null),
+          h("dl", { class: "kv", style: "margin-top:12px" },
+            h("dt", null, "Managed by"), h("dd", null, BACKENDS[n.backend] || n.backend),
+            h("dt", null, "Setting"), h("dd", null, n.mode === "static" ? "Fixed address" : "Automatic (DHCP)"),
+            h("dt", null, "Address"), h("dd", { class: "mono" }, (n.ifaces.find(i => i.name === "br0") || { addrs: [] }).addrs.join(", ") || "–"),
+            h("dt", null, "Gateway"), h("dd", { class: "mono" }, n.routeVia || "–"),
+            h("dt", null, "DNS"), h("dd", { class: "mono" }, (n.resolvers.length ? n.resolvers : n.dns).join(", ") || "–")),
+          canEdit ? null : h("p", { class: "muted" }, "The br0 bridge isn't set up, so the network can't be changed here. Run aouateos-check on the console.")),
+        h("div", { class: "card" }, h("h2", null, "Network manager"),
+          h("p", { class: "muted" }, n.backend === "networkmanager"
+            ? "NetworkManager runs the connection, so the desktop's network icon and this page show the same thing. Good for desktop installs and Wi-Fi."
+            : "systemd-networkd runs the connection. This is the lean choice for a headless server. On a desktop, NetworkManager makes the network icon work."),
+          canEdit ? h("button", { onclick: () => confirmBox(`Switch to ${BACKENDS[other]}?`,
+            "The connection drops for up to a minute while it switches, then comes back at the same address. If it can't, it goes back automatically. Shut down your virtual machines first.",
+            "Switch", async () => { const r = await act(() => api("/api/network/backend", { backend: other })); if (r) toast(r.message || "Switching…"); }) }, `Switch to ${BACKENDS[other]}`) : null)),
+      h("div", { class: "gap" }), h("h2", null, "Interfaces"),
+      h("div", { class: "card tight" }, table(["Name", "Type", "State", "Address", "MAC"], rows, "No interfaces found.")));
+    function editForm() {
+      const cur = (n.ifaces.find(i => i.name === "br0") || { addrs: [] }).addrs[0] || "";
+      const dhcp = h("input", { type: "radio", name: "m", checked: n.mode !== "static" }), stat = h("input", { type: "radio", name: "m", checked: n.mode === "static" });
+      const addr = h("input", { class: "mono", value: n.mode === "static" ? n.address : cur, placeholder: "192.168.1.20/24" }),
+        gw = h("input", { class: "mono", value: n.routeVia || "", placeholder: "192.168.1.1" }),
+        dns = h("input", { class: "mono", value: (n.dns.length ? n.dns : ["1.1.1.1", "9.9.9.9"]).join(" "), placeholder: "1.1.1.1 9.9.9.9" });
+      const box = h("div", { style: "display:none" }, field("Address with prefix", addr), field("Gateway (your router)", gw), field("DNS servers for this server (space separated)", dns));
+      const sync = () => { box.style.display = stat.checked ? "" : "none"; };
+      dhcp.onchange = sync; stat.onchange = sync; sync();
+      modal("LAN connection", h("div", null,
+        h("label", { class: "chk" }, dhcp, "Automatic (DHCP from your router)"),
+        h("label", { class: "chk" }, stat, "Fixed address (best for a server)"), box,
+        h("p", { class: "muted", style: "font-size:.85rem" }, "If the address changes, open this page at the new address and press Keep it within 90 seconds. Otherwise the old settings come back by themselves.")),
+        [{ label: "Cancel" }, { label: "Apply", primary: true, close: false, fn: async close => {
+          const body = stat.checked ? { mode: "static", address: addr.value, gateway: gw.value, dns: dns.value } : { mode: "dhcp" };
+          const r = await act(() => api("/api/network", body));
+          if (r) { close(); toast(stat.checked && addr.value.split("/")[0] !== (cur.split("/")[0]) ? `Applying. Reconnect at ${addr.value.split("/")[0]}, then press Keep it.` : "Applying…"); setTimeout(load, 5000); }
+          return false; } }]);
+    }
+  });
+};
+
 PAGES.services = el => {
   const load = live(el, 5000, async () => {
     const sv = await api("/api/services");
@@ -453,7 +515,7 @@ PAGES.services = el => {
       h("td", { class: "act" }, h("button", { class: "sm", onclick: () => { location.hash = "logs"; sessionStorage.setItem("logUnit", s.unit); } }, "Logs"), " ",
         s.active === "active" ? [h("button", { class: "sm", onclick: call(s.unit, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: call(s.unit, "stop", "Stopped") }, "Stop")]
           : h("button", { class: "sm primary", onclick: call(s.unit, "start", "Started") }, "Start"))));
-    el.replaceChildren(h("h1", null, "Services"), h("p", { class: "sub" }, "Everything AouateOS runs for you."), h("div", { class: "card tight" }, table(["Service", "Status", "Start", ""], rows)));
+    put(el, h("h1", null, "Services"), h("p", { class: "sub" }, "Everything AouateOS runs for you."), h("div", { class: "card tight" }, table(["Service", "Status", "Start", ""], rows)));
   });
 };
 
@@ -464,7 +526,7 @@ PAGES.firewall = el => {
     const rows = f.map(p => h("tr", null, h("td", null, h("strong", null, nice[p.name] || p.name), h("div", { class: "muted" }, p.desc)),
       h("td", null, badge(p.on ? "Open" : "Closed", p.on ? "ok" : "")),
       h("td", { class: "act" }, p.name === "panel" ? h("span", { class: "muted" }, "locked on") : h("button", { class: "sm " + (p.on ? "" : "primary"), onclick: async () => { await act(() => api("/api/firewall", { preset: p.name, on: !p.on }), p.on ? "Closed" : "Opened"); load(); } }, p.on ? "Close" : "Open"))));
-    el.replaceChildren(h("h1", null, "Firewall"), h("p", { class: "sub" }, "Everything is blocked by default. These are the doors you've opened, and they only open to your home network unless noted."),
+    put(el, h("h1", null, "Firewall"), h("p", { class: "sub" }, "Everything is blocked by default. These are the doors you've opened, and they only open to your home network unless noted."),
       h("div", { class: "card tight" }, table(["Service", "State", ""], rows)));
   });
 };
@@ -473,7 +535,7 @@ PAGES.updates = el => {
   const load = live(el, 60000, async () => {
     const u = await api("/api/updates");
     const rows = u.packages.map(p => h("tr", null, h("td", null, p.name), h("td", { class: "mono muted" }, p.old), h("td", { class: "mono" }, p.new)));
-    el.replaceChildren(h("h1", null, "Updates"), h("p", { class: "sub" }, u.lastCheck ? "Last checked " + new Date(u.lastCheck).toLocaleString() : "Not checked yet."),
+    put(el, h("h1", null, "Updates"), h("p", { class: "sub" }, u.lastCheck ? "Last checked " + new Date(u.lastCheck).toLocaleString() : "Not checked yet."),
       u.rebootNeeded ? h("div", { class: "banner" }, h("span", null, "A restart is needed to finish installing updates."), h("button", { onclick: powerMenu }, "Restart…")) : null,
       h("div", { class: "toolbar" }, h("button", { onclick: () => startJob("/api/updates", { action: "check" }, "Checking for updates", load) }, "Check now"),
         u.packages.length ? h("button", { class: "primary", onclick: () => confirmBox(`Install ${u.packages.length} updates?`, "Services may restart briefly. Security updates are also installed automatically every night.", "Install", () => startJob("/api/updates", { action: "apply" }, "Installing updates", load)) }, `Install ${u.packages.length} updates`) : null),
@@ -484,7 +546,7 @@ PAGES.updates = el => {
 PAGES.backups = el => {
   const load = live(el, 30000, async () => {
     const b = await api("/api/backup");
-    el.replaceChildren(h("h1", null, "Backups"), h("p", { class: "sub" }, "Daily snapshots with Back In Time, or encrypted cloud backups."),
+    put(el, h("h1", null, "Backups"), h("p", { class: "sub" }, "Daily snapshots with Back In Time, or encrypted cloud backups."),
       h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: () => startJob("/api/backup", { action: "run" }, "Backing up", load) }, "Back up now"),
         h("button", { onclick: () => startJob("/api/backup", { action: "check" }, "Verifying backups") }, "Verify"),
         h("button", { onclick: showList }, "Show snapshots")),
@@ -513,7 +575,7 @@ PAGES.logs = el => {
       catch (e) { pre.textContent = e.message; }
     };
     sel.onchange = n.onchange = load;
-    el.replaceChildren(h("h1", null, "Logs"), h("p", { class: "sub" }, "Recent messages from the system journal."),
+    put(el, h("h1", null, "Logs"), h("p", { class: "sub" }, "Recent messages from the system journal."),
       h("div", { class: "toolbar" }, h("div", { style: "width:260px" }, sel), h("div", { style: "width:140px" }, n), h("button", { onclick: load }, "Refresh")), pre);
     load();
   })();

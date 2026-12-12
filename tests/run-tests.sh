@@ -44,6 +44,37 @@ else
     skip "panel Go checks" "go not installed"
 fi
 
+echo "== network tool input checks"
+nettool=$(mktemp)
+sed "s#/usr/lib/aouateos/lib.sh#$PWD/packaging/aouateos-base/usr/lib/aouateos/lib.sh#" packaging/aouateos-base/usr/sbin/aouateos-net > "$nettool"
+chmod +x "$nettool"
+netfail=0
+while IFS='|' read -r want a g d; do
+    [ -n "$want" ] || continue
+    if [ "$want" = ok ]; then
+        "$nettool" check-args static "$a" "$g" "$d" >/dev/null 2>&1 || { bad "aouateos-net refused good input: $a $g $d"; netfail=1; }
+    else
+        "$nettool" check-args static "$a" "$g" "$d" >/dev/null 2>&1 && { bad "aouateos-net accepted bad input: $a $g $d"; netfail=1; }
+    fi
+done <<'CASES'
+ok|192.168.1.20/24|192.168.1.1|1.1.1.1 9.9.9.9
+ok|10.0.0.5/8|10.0.0.1|10.0.0.1
+ok|172.16.5.9/20|172.16.15.254|8.8.8.8
+no|192.168.1.20|192.168.1.1|1.1.1.1
+no|192.168.1.20/33|192.168.1.1|1.1.1.1
+no|192.168.1.256/24|192.168.1.1|1.1.1.1
+no|192.168.1.20/24|192.168.2.1|1.1.1.1
+no|192.168.1.20/24|192.168.1.20|1.1.1.1
+no|192.168.1.20/24|192.168.1.1|
+no|192.168.1.20/24|192.168.1.1|1.1.1.1 2.2.2.2 3.3.3.3 4.4.4.4
+no|192.168.1.20/24;reboot|192.168.1.1|1.1.1.1
+no|192.168.1.20/24|192.168.1.1|$(id)
+CASES
+"$nettool" check-args dhcp >/dev/null 2>&1 || { bad "aouateos-net refused dhcp"; netfail=1; }
+"$nettool" check-args bogus >/dev/null 2>&1 && { bad "aouateos-net accepted a bad mode"; netfail=1; }
+rm -f "$nettool"
+[ "$netfail" = 0 ] && pass "aouateos-net validates addresses, gateways and DNS"
+
 echo "== branding"
 if out=$(python3 tests/check-branding.py 2>&1); then pass "os-release, boot theme, splash and wallpaper files"; else bad "branding files: $out"; fi
 
