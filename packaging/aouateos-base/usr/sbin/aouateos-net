@@ -105,8 +105,7 @@ read_cfg() {
 }
 
 wait_ipv4() { # IFACE SECONDS
-    local i
-    for i in $(seq 1 "$2"); do
+    for _ in $(seq 1 "$2"); do
         ip -4 -o addr show dev "$1" 2>/dev/null | grep -q inet && return 0
         sleep 1
     done
@@ -267,8 +266,10 @@ EOF
 # A running VM has a port on br0; deleting and recreating the bridge would
 # cut it off, so ask for the VMs to be stopped first.
 guard_vms() { # NIC
-    local p busy=""
-    for p in $(find /sys/class/net/br0/brif -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null); do
+    local d p busy=""
+    for d in /sys/class/net/br0/brif/*; do
+        [ -e "$d" ] || continue
+        p=${d##*/}
         [ "$p" = "$1" ] || busy="$busy $p"
     done
     [ -z "$busy" ] || die "virtual machines are connected to br0 (${busy# }); shut them down first, then try again"
@@ -352,8 +353,7 @@ EOF
     systemctl enable NetworkManager.service NetworkManager-wait-online.service >/dev/null 2>&1
     systemctl restart NetworkManager.service
 
-    local i
-    for i in $(seq 1 30); do nmcli general status >/dev/null 2>&1 && break; sleep 1; done
+    for _ in $(seq 1 30); do nmcli general status >/dev/null 2>&1 && break; sleep 1; done
     # Profiles NetworkManager made on its own would fight the bridge.
     nmcli -t -f UUID,NAME con show 2>/dev/null | awk -F: '$2 ~ /^Wired connection/ {print $1}' \
         | while read -r u; do nmcli con delete uuid "$u" >/dev/null 2>&1; done

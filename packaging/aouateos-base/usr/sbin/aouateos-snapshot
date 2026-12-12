@@ -258,7 +258,7 @@ cmd_setup_layout() {
     local spec name mp cow
     for spec in "${DATA_SUBVOLS[@]}"; do
         IFS=: read -r name mp cow <<<"$spec"
-        if grep -qE "[[:space:]]$mp[[:space:]]" /etc/fstab; then echo "$mp already in fstab"; continue; fi
+        if grep -qE "[[:space:]]${mp}[[:space:]]" /etc/fstab; then echo "$mp already in fstab"; continue; fi
         if [ ! -d "$top/$name" ]; then
             btrfs subvolume create "$top/$name" >/dev/null || { echo "couldn't create $name"; continue; }
         fi
