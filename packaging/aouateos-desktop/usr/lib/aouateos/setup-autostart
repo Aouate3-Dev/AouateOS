@@ -1,6 +1,8 @@
 #!/bin/sh
-# Opens the setup wizard at an admin's first desktop login until setup is done.
+# Opens the setup wizard at the first desktop login until setup is done.
+# Works for the auto-login "gamer" session too: the wizard itself asks for
+# an administrator's password (polkit), so anyone at the screen can start
+# it but only an admin can finish it.
 [ -e /var/lib/aouateos/setup-done ] && exit 0
-id -nG | tr ' ' '\n' | grep -qxE 'sudo|admins' || exit 0
 sleep 8   # let the desktop and polkit agent start
 exec /usr/bin/aouateos-setup-gui

@@ -118,6 +118,23 @@ else
     skip "preseed" "debconf not installed"
 fi
 
+# The installer splits Choices on commas; a comma inside a label shifts
+# every later menu entry onto the wrong value.
+if python3 - iso/config/includes.installer/aouateos.templates <<'PY'
+import re, sys
+bad = 0
+for block in open(sys.argv[1]).read().split("\n\n"):
+    c = re.search(r"^Choices-C: (.*)$", block, re.M)
+    l = re.search(r"^Choices: (.*)$", block, re.M)
+    if c and l:
+        n1 = len(re.split(r"(?<!\\), ", c.group(1)))
+        n2 = len(re.split(r"(?<!\\), ", l.group(1)))
+        if n1 != n2:
+            print("template choices mismatch: %d values, %d labels" % (n1, n2)); bad = 1
+sys.exit(bad)
+PY
+then pass "installer menu labels match values"; else bad "installer menu labels match values"; fi
+
 echo "== systemd units"
 if have systemd-analyze; then
     units=(packaging/*/usr/lib/systemd/system/*.service)

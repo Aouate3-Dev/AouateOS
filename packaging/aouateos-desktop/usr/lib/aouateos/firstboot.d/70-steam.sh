@@ -37,7 +37,7 @@ if [ "$GAMER_AUTOLOGIN" = true ]; then
 [Desktop Entry]
 Type=Application
 Name=Steam
-Exec=steam -bigpicture
+Exec=/usr/lib/aouateos/steam-autostart
 X-GNOME-Autostart-enabled=true
 DESK
     chown -R gamer:gamer /home/gamer/.config

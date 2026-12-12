@@ -1,12 +1,12 @@
 Template: aouateos/desktop
 Type: select
 Choices-C: xfce, kde, cinnamon, none
-Choices: XFCE (recommended: light, best for Steam streaming), KDE Plasma, Cinnamon, None (headless server)
+Choices: XFCE (recommended - light and best for Steam streaming), KDE Plasma, Cinnamon, None (headless server)
 Default: xfce
 Description: Desktop environment
  A desktop lets you use AouateOS directly with a monitor, keyboard and
  mouse, and is needed to run Steam for game streaming. Choose "None" for a
- headless server managed only through the web panel and SSH.
+ headless server managed through the web panel and SSH.
  .
  The desktop is downloaded and installed on first boot. You can change
  this later with: sudo aouateos-setup
@@ -14,7 +14,7 @@ Description: Desktop environment
 Template: aouateos/extras
 Type: multiselect
 Choices-C: steam, nvidia, desktop-apps, rdp, touch, homeassistant, jellyfin, arr
-Choices: Steam (game streaming with Steam Remote Play), NVIDIA proprietary driver (gaming + Plex hardware transcoding), Desktop apps (Firefox, VLC, LibreOffice, GParted), Remote desktop (RDP from Windows/Mac/phone), Touchscreen (on-screen keyboard and calibration), Home Assistant (home automation), Jellyfin (media server alongside Plex), Media automation (Sonarr, Radarr, Prowlarr, qBittorrent)
+Choices: Steam (game streaming with Steam Remote Play), NVIDIA proprietary driver (gaming + Plex hardware transcoding), Desktop apps (Firefox / VLC / LibreOffice / GParted), Remote desktop (RDP from Windows/Mac/phone), Touchscreen (on-screen keyboard and calibration), Home Assistant (home automation), Jellyfin (media server alongside Plex), Media automation (Sonarr / Radarr / Prowlarr / qBittorrent)
 Default: steam, desktop-apps, rdp
 Description: Extra software to install on first boot
  Steam and the desktop apps need a desktop environment. The NVIDIA driver

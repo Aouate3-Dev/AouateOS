@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start Steam Big Picture, but not on top of the first-run setup wizard.
+i=0
+while [ ! -e /var/lib/aouateos/setup-done ] && [ "$i" -lt 900 ]; do
+    # Give the wizard 30 s to appear; carry on if it never does.
+    [ "$i" -gt 15 ] && ! pgrep -f 'aouateos-setup' >/dev/null 2>&1 && break
+    sleep 2
+    i=$((i + 1))
+done
+exec steam -bigpicture
