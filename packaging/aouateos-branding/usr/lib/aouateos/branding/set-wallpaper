@@ -1,0 +1,26 @@
+#!/bin/sh
+# Put the AouateOS wallpaper on KDE Plasma and Cinnamon the first time a user
+# signs in. XFCE ships its own default (xfce4-desktop.xml). After that the
+# user's choice is left alone.
+marker="${XDG_CONFIG_HOME:-$HOME/.config}/aouateos-wallpaper-done"
+[ -e "$marker" ] && exit 0
+img=/usr/share/backgrounds/aouateos/default.png
+[ -r "$img" ] || exit 0
+case "${XDG_CURRENT_DESKTOP:-}" in
+*KDE*)
+	# Plasma may not be ready right at login: try for a little while.
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		if command -v plasma-apply-wallpaperimage >/dev/null 2>&1 && plasma-apply-wallpaperimage "$img" >/dev/null 2>&1; then
+			mkdir -p "$(dirname "$marker")" && : >"$marker"
+			break
+		fi
+		sleep 3
+	done ;;
+*Cinnamon*)
+	if command -v gsettings >/dev/null 2>&1; then
+		gsettings set org.cinnamon.desktop.background picture-uri "file://$img" &&
+			gsettings set org.cinnamon.desktop.background picture-options zoom &&
+			{ mkdir -p "$(dirname "$marker")" && : >"$marker"; }
+	fi ;;
+esac
+exit 0

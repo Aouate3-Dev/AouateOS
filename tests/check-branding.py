@@ -22,4 +22,9 @@ assert "plymouth-set-default-theme aouateos" in open(f"{base}/DEBIAN/postinst").
 assert "AouateOS" in open(f"{base}/usr/lib/aouateos/branding/issue").read()
 plym = open(f"{base}/usr/share/plymouth/themes/aouateos/aouateos.plymouth").read()
 assert "ModuleName=script" in plym
+for f in ["usr/share/sddm/themes/breeze/theme.conf.user", "etc/lightdm/slick-greeter.conf"]:
+    assert "aouateos/login.png" in open(f"{base}/{f}").read(), f
+assert os.access(f"{base}/usr/lib/aouateos/branding/set-wallpaper", os.X_OK)
+ap = open(f"{base}/etc/xdg/autostart/aouateos-wallpaper.desktop").read()
+assert "OnlyShowIn=KDE;X-Cinnamon;" in ap and "set-wallpaper" in ap
 print("ok")

@@ -229,6 +229,13 @@ minute and saves them to `/var/lib/aouateos/metrics-history.json` every few
 minutes, so a restart or reboot doesn't blank the charts (at most the last
 few minutes are lost).
 
+## Branding on KDE and Cinnamon
+
+XFCE gets the AouateOS wallpaper from the start. On KDE Plasma and Cinnamon a
+small login helper sets the same wallpaper the first time each user signs in
+(after that it leaves your choice alone), and the login screens (SDDM and
+Slick Greeter) use the AouateOS background.
+
 ## Layout
 
 ```

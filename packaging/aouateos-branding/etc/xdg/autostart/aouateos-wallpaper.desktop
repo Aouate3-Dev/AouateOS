@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS wallpaper
+Exec=/usr/lib/aouateos/branding/set-wallpaper
+OnlyShowIn=KDE;X-Cinnamon;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
