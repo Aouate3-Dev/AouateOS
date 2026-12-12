@@ -4,11 +4,22 @@
 set -e
 : "${DISTRO_NAME:=AouateOS}"
 
+# Hooks may run from the build dir or from inside binary/: find both.
+echo "brand: cwd=$(pwd)"; ls
+if [ -d binary/boot ] || [ -d binary/isolinux ]; then
+    BIN=binary; CONF=config
+elif [ -d boot ] || [ -d isolinux ]; then
+    BIN=.; CONF=../config
+else
+    BIN=binary; CONF=config
+fi
+echo "brand: image tree is $BIN"
+
 echo "brand: boot files before:"
-find binary/boot/grub binary/isolinux -maxdepth 2 -type f 2>/dev/null | sort | head -60
+find "$BIN/boot/grub" "$BIN/isolinux" -maxdepth 2 -type f 2>/dev/null | sort | head -60
 
 # Rename menu entries and titles in every boot config.
-find binary/boot/grub binary/isolinux binary/EFI -type f \( -name '*.cfg' -o -name '*.conf' \) 2>/dev/null |
+find "$BIN/boot/grub" "$BIN/isolinux" "$BIN/EFI" -type f \( -name '*.cfg' -o -name '*.conf' \) 2>/dev/null |
 while IFS= read -r f; do
     sed -i \
         -e "s/Debian GNU\/Linux/$DISTRO_NAME/g" \
@@ -26,17 +37,17 @@ while IFS= read -r f; do
 done
 
 # Our background in place of whatever the template shipped.
-if [ -d binary/isolinux ] && [ -f config/includes.binary/isolinux/splash.png ]; then
-    cp config/includes.binary/isolinux/splash.png binary/isolinux/splash.png
+if [ -d "$BIN/isolinux" ] && [ -f "$CONF/includes.binary/isolinux/splash.png" ]; then
+    cp "$CONF/includes.binary/isolinux/splash.png" "$BIN/isolinux/splash.png"
 fi
-for d in binary/boot/grub/live-theme binary/boot/grub/theme; do
+for d in "$BIN/boot/grub/live-theme" "$BIN/boot/grub/theme"; do
     [ -d "$d" ] || continue
-    cp config/includes.binary/boot/grub/aouateos-bg.png "$d/background.png"
+    cp "$CONF/includes.binary/boot/grub/aouateos-bg.png" "$d/background.png"
     # Our logo is part of the picture: drop template titles that would overlap.
     [ -f "$d/theme.txt" ] && sed -i -e 's/^\(title-text:\).*/\1 ""/' "$d/theme.txt"
 done
 
 echo "brand: boot menus after:"
 grep -rnE '^\s*(menuentry|[Mm][Ee][Nn][Uu] [Tt][Ii][Tt][Ll][Ee]|[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll])' \
-    binary/boot/grub binary/isolinux 2>/dev/null | head -40
+    "$BIN/boot/grub" "$BIN/isolinux" 2>/dev/null | head -40
 exit 0
