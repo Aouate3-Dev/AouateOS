@@ -193,6 +193,15 @@ repository password is generated for you. **Show cloud password** displays it,
 and you must keep a copy off this server, because without it the backup can't
 be restored. CLI: `sudo aouateos-backup setup <target>`.
 
+## UPS (battery backup)
+
+Plug a USB UPS into the server, open **UPS** in the panel and press **Detect
+and set up** (or `sudo aouateos-ups setup`). NUT watches the battery; when it
+runs low the server shuts down cleanly, and you get an alert when the power
+fails and when it returns. Needs the alert service (ntfy) turned on for
+alerts. Only USB HID UPS models are auto-configured; for others edit
+`/etc/nut/ups.conf`.
+
 ## Layout
 
 ```

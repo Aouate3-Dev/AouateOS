@@ -44,6 +44,7 @@ const ICONS = {
   names: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   files: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M3 10h18",
   links: "M12 3v12|M7 8l5-5 5 5|M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
+  ups: "M13 2L4 14h7l-1 8 9-12h-7z",
   security: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M9 12l2 2 4-4",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
@@ -192,7 +193,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["ups", "UPS"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -639,6 +640,27 @@ PAGES.links = el => {
         [{ label: "Cancel" }, { label: "Connect", primary: true, close: false, fn: async close => {
           const r = await act(() => api("/api/links/public", { action: "connect", url: url.value.trim(), token: token.value.trim() }), "Connected"); if (r) { close(); load(); } return false; } }], true);
     }
+  });
+};
+
+PAGES.ups = el => {
+  const load = live(el, 10000, async () => {
+    const d = await api("/api/ups"), r = d.readings || {};
+    const st = r["ups.status"] || "", onBatt = /OB/.test(st), low = /LB/.test(st);
+    const dur = s => { const m = Math.round(Number(s) / 60); return isNaN(m) ? "–" : m + " min"; };
+    const tile = (label, val) => h("div", { class: "card stat" }, h("div", { class: "lbl" }, label), h("div", { class: "val" }, val));
+    put(el, h("h1", null, "UPS"), h("p", { class: "sub" }, "Battery backup monitoring. If the power fails and the battery runs low, the server shuts down cleanly and sends you an alert."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "UPS monitoring is "), badge(d.configured ? (d.reachable ? "on" : "not responding") : "off", d.configured && d.reachable ? "ok" : "warn")),
+        d.configured ? h("button", { class: "danger", onclick: () => confirmBox("Turn off UPS monitoring?", "The server will no longer shut itself down when the battery is low.", "Turn off", async () => { await act(() => api("/api/ups", { action: "disable" }), "Turned off"); load(); }, true) }, "Turn off")
+          : h("button", { class: "primary", onclick: () => startJob("/api/ups", { action: "setup" }, "Setting up UPS monitoring", load) }, "Detect and set up")),
+        d.configured ? null : h("p", { class: "muted", style: "font-size:.9rem" }, "Plug the UPS into this server with its USB cable first. Most APC, CyberPower, Eaton and Tripp Lite models work.")),
+      d.configured && d.reachable ? [h("div", { class: "gap" }),
+        onBatt ? h("div", { class: "banner" }, low ? "Running on battery and the battery is low. The server is about to shut down." : "Running on battery. Power has failed.") : null,
+        h("div", { class: "grid g4" }, tile("Status", onBatt ? "On battery" : /OL/.test(st) ? "On mains power" : st || "–"), tile("Battery", (r["battery.charge"] || "–") + "%"),
+          tile("Runtime left", dur(r["battery.runtime"])), tile("Load", (r["ups.load"] || "–") + "%")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, [r["ups.mfr"], r["ups.model"]].filter(Boolean).join(" "))] : null);
   });
 };
 

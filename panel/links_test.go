@@ -304,3 +304,20 @@ func TestBackupSetupAPI(t *testing.T) {
 		t.Errorf("good setup: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestUPSAPI(t *testing.T) {
+	s, calls := testServer(t)
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	if w := do(h, "GET", "/api/ups", "", nil, c); w.Code != 200 {
+		t.Errorf("status: %d", w.Code)
+	}
+	*calls = nil
+	if w := do(h, "POST", "/api/ups", `{"action":"explode"}`, hdr, c); w.Code != 400 || len(*calls) != 0 {
+		t.Errorf("bad action: %d %v", w.Code, *calls)
+	}
+	if w := do(h, "POST", "/api/ups", `{"action":"setup"}`, hdr, c); w.Code != 200 {
+		t.Errorf("setup: %d", w.Code)
+	}
+}

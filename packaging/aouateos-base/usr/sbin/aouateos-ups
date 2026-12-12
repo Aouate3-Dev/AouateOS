@@ -1,0 +1,107 @@
+#!/bin/bash
+# aouateos-ups — UPS (battery backup) support with NUT. When the battery runs
+# low the server shuts down cleanly, and you get an alert on battery and on
+# power return.
+#
+#   sudo aouateos-ups setup       detect a USB UPS, install and configure NUT
+#   aouateos-ups status           key=value lines (installed, configured, readings)
+#   sudo aouateos-ups disable     stop monitoring
+set -euo pipefail
+# shellcheck source=/dev/null
+[ -r /usr/lib/aouateos/lib.sh ] && . /usr/lib/aouateos/lib.sh
+
+NUTDIR=/etc/nut
+MARK=/etc/aouateos/ups-enabled
+die() { echo "aouateos-ups: $*" >&2; exit 1; }
+
+case "${1:-status}" in
+status)
+    echo "installed=$(command -v upsc >/dev/null 2>&1 && echo yes || echo no)"
+    echo "configured=$([ -e "$MARK" ] && echo yes || echo no)"
+    if [ -e "$MARK" ] && command -v upsc >/dev/null 2>&1; then
+        if out=$(timeout 8 upsc ups@localhost 2>/dev/null); then
+            echo "reachable=yes"
+            echo "$out" | grep -E '^(ups\.status|battery\.charge|battery\.runtime|ups\.load|ups\.model|ups\.mfr|input\.voltage|battery\.voltage): ' | sed 's/: /=/'
+        else
+            echo "reachable=no"
+        fi
+    fi
+    ;;
+setup)
+    [ "$(id -u)" -eq 0 ] || die "run with sudo"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y nut >/dev/null || die "couldn't install nut"
+    if ! lsusb 2>/dev/null | grep -qiE 'american power|apc|cyber ?power|eaton|tripp|ups|liebert|mge|belkin|powercom'; then
+        echo "No USB UPS was recognised. If yours is plugged in, setup will still try the generic USB driver."
+    fi
+    pw=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)
+    install -d -m 0755 /usr/lib/aouateos
+    cat > /usr/lib/aouateos/ups-notify <<'NOTIFY'
+#!/bin/sh
+# Called by upsmon with the event text as $1 (NOTIFYTYPE is in the environment).
+prio=default
+case "${NOTIFYTYPE:-}" in ONBATT|LOWBATT|FSD|SHUTDOWN|COMMBAD|NOCOMM) prio=high ;; esac
+/usr/sbin/aouateos-notify -p "$prio" "UPS" "$(hostname): $1" || true
+NOTIFY
+    chmod 0755 /usr/lib/aouateos/ups-notify
+    echo "MODE=standalone" > $NUTDIR/nut.conf
+    cat > $NUTDIR/ups.conf <<UPSCONF
+maxretry = 3
+
+[ups]
+    driver = usbhid-ups
+    port = auto
+    desc = "AouateOS UPS"
+UPSCONF
+    printf 'LISTEN 127.0.0.1 3493\n' > $NUTDIR/upsd.conf
+    cat > $NUTDIR/upsd.users <<USERS
+[upsmon]
+    password = $pw
+    upsmon primary
+USERS
+    cat > $NUTDIR/upsmon.conf <<MON
+MONITOR ups@localhost 1 upsmon $pw primary
+MINSUPPLIES 1
+SHUTDOWNCMD "/sbin/shutdown -h +0"
+POLLFREQ 5
+POLLFREQALERT 5
+HOSTSYNC 15
+DEADTIME 15
+POWERDOWNFLAG /etc/killpower
+NOTIFYCMD /usr/lib/aouateos/ups-notify
+NOTIFYMSG ONLINE "Power is back (running on mains)"
+NOTIFYMSG ONBATT "Power failed. Running on battery"
+NOTIFYMSG LOWBATT "Battery is low. Shutting down soon"
+NOTIFYMSG FSD "Shutting down because of the UPS"
+NOTIFYMSG COMMBAD "Lost contact with the UPS"
+NOTIFYMSG COMMOK "Contact with the UPS restored"
+NOTIFYFLAG ONLINE SYSLOG+EXEC
+NOTIFYFLAG ONBATT SYSLOG+EXEC
+NOTIFYFLAG LOWBATT SYSLOG+EXEC
+NOTIFYFLAG FSD SYSLOG+EXEC
+NOTIFYFLAG COMMBAD SYSLOG+EXEC
+NOTIFYFLAG COMMOK SYSLOG+EXEC
+MON
+    chown root:nut $NUTDIR/upsd.users $NUTDIR/upsmon.conf $NUTDIR/ups.conf
+    chmod 0640 $NUTDIR/upsd.users $NUTDIR/upsmon.conf $NUTDIR/ups.conf
+    systemctl enable nut-driver-enumerator.service nut-server.service nut-monitor.service >/dev/null 2>&1 || true
+    systemctl restart nut-driver-enumerator.service 2>/dev/null || true
+    systemctl restart nut-driver@ups.service 2>/dev/null || upsdrvctl start >/dev/null 2>&1 || true
+    systemctl restart nut-server.service nut-monitor.service
+    install -d /etc/aouateos; : > "$MARK"
+    sleep 5
+    if timeout 8 upsc ups@localhost >/dev/null 2>&1; then
+        echo "UPS found and monitored. The server shuts down cleanly when the battery is low."
+    else
+        rm -f "$MARK"
+        die "NUT started but can't talk to a UPS. Check the USB cable, or edit $NUTDIR/ups.conf for your model (see: nut-scanner -U)."
+    fi
+    ;;
+disable)
+    [ "$(id -u)" -eq 0 ] || die "run with sudo"
+    systemctl disable --now nut-monitor.service nut-server.service >/dev/null 2>&1 || true
+    systemctl stop nut-driver@ups.service >/dev/null 2>&1 || true
+    rm -f "$MARK"
+    echo "UPS monitoring is off."
+    ;;
+*) die "usage: $0 status|setup|disable" ;;
+esac
