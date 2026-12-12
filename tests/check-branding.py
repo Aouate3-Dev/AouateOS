@@ -19,7 +19,7 @@ theme = open(f"{base}/boot/grub/themes/aouateos/theme.txt").read()
 assert 'desktop-image: "background.png"' in theme
 assert 'GRUB_DISTRIBUTOR="AouateOS"' in open(f"{base}/etc/default/grub.d/90-aouateos.cfg").read()
 assert "plymouth-set-default-theme aouateos" in open(f"{base}/DEBIAN/postinst").read()
-assert "AouateOS" in open(f"{base}/etc/issue").read()
+assert "AouateOS" in open(f"{base}/usr/lib/aouateos/branding/issue").read()
 plym = open(f"{base}/usr/share/plymouth/themes/aouateos/aouateos.plymouth").read()
 assert "ModuleName=script" in plym
 print("ok")
