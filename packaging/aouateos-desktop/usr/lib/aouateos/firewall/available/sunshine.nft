@@ -1,0 +1,3 @@
+# Sunshine / Moonlight game streaming (LAN). Documented default ports.
+add rule inet aouateos lan_services tcp dport { 47984, 47989, 47990, 48010 } accept comment "preset:sunshine"
+add rule inet aouateos lan_services udp dport { 47998-48000, 48002, 48010 } accept comment "preset:sunshine"

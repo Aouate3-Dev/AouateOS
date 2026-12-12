@@ -39,6 +39,8 @@ const ICONS = {
   shares: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   vms: "M4 4h16v12H4z|M8 20h8|M12 16v4",
   containers: "M21 8l-9-5-9 5v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8",
+  tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.5-.5-2.2z",
+  streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
   apps: "M4 4h7v7H4z|M13 4h7v7h-7z|M4 13h7v7H4z|M16.5 13v7|M13 16.5h7",
   services: "M22 12h-4l-3 9L9 3l-3 9H2",
   firewall: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z|M9 12l2 2 4-4",
@@ -176,7 +178,7 @@ function showLogin(msg) {
 /* ---------- shell ---------- */
 const NAV = [
   ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"],
-  ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"],
+  ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
   ["--", "System"], ["services", "Services"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
@@ -396,6 +398,51 @@ PAGES.apps = el => {
   });
 };
 
+const TOOL_NAMES = {
+  pentest: "Penetration testing", netmon: "Network monitoring", hardening: "Security hardening", devtools: "Programming tools",
+  embedded: "Embedded and firmware", adminutils: "Admin tools", vscode: "Visual Studio Code", "android-studio": "Android Studio",
+  makers: "Electronics and CAD", fabrication: "3D printing and CNC (desktop)", printserver: "Machine control server",
+};
+
+PAGES.tools = el => {
+  const load = live(el, 30000, async () => {
+    const d = await api("/api/tools");
+    el.replaceChildren(h("h1", null, "Toolkits"), h("p", { class: "sub" }, "Curated software bundles. Install what you need, when you need it."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "grid g2" }, d.tools.map(t => h("div", { class: "card" },
+        h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, TOOL_NAMES[t.id] || t.id), badge(t.installed ? "Installed" : "Not installed", t.installed ? "ok" : "")),
+        h("p", { class: "muted" }, t.desc), t.desktop ? h("p", { class: "muted", style: "font-size:.82rem" }, "Needs a desktop environment.") : null,
+        h("button", { class: t.installed ? "" : "primary", onclick: () => confirmBox(`${t.installed ? "Re-run" : "Install"} ${TOOL_NAMES[t.id] || t.id}?`,
+          t.id === "pentest" ? "Only use these tools on systems you own or are authorized to test. This downloads a lot of software." : "This downloads and installs software and can take several minutes.",
+          "Install", () => startJob("/api/tools", { tool: t.id }, `Installing ${TOOL_NAMES[t.id] || t.id}`, load)) }, t.installed ? "Run again" : "Install")))));
+  });
+};
+
+PAGES.streaming = el => {
+  live(el, 8000, async () => {
+    const s = await api("/api/streaming");
+    const yes = (v, ok, no) => badge(v ? ok : no, v ? "ok" : "warn");
+    el.replaceChildren(h("h1", null, "Game streaming"), h("p", { class: "sub" }, "Steam Remote Play and Sunshine (Moonlight): what is ready and what is missing."),
+      h("div", { class: "grid g2" },
+        h("div", { class: "card" }, h("h2", null, "Graphics"),
+          (s.gpus || []).length ? h("ul", null, s.gpus.map(g => h("li", { class: "mono" }, g))) : h("p", { class: "muted" }, "No GPU found."),
+          s.nvidia ? h("p", null, "NVIDIA driver: ", h("span", { class: "mono" }, s.nvidia)) : null,
+          h("h2", { style: "margin-top:16px" }, "Hardware video encoding"),
+          (s.vaapiEncoders || []).length ? h("ul", null, s.vaapiEncoders.map(e => h("li", { class: "mono" }, e))) : h("p", { class: "muted" }, s.nvidia ? "NVENC via the NVIDIA driver." : "No VA-API encoders found (normal in a VM).")),
+        h("div", { class: "card" }, h("h2", null, "Status"), h("dl", { class: "kv" },
+          h("dt", null, "Steam"), h("dd", null, yes(s.steamRunning, "Running", "Not running")),
+          h("dt", null, "Sunshine"), h("dd", null, yes(s.sunshineRunning, "Running", "Not installed or stopped")),
+          h("dt", null, "Virtual monitor"), h("dd", null, yes(s.virtualMonitor, "On (works without a screen)", "Off")),
+          h("dt", null, "GameMode"), h("dd", null, yes(s.gamemode, "Installed", "Missing")),
+          h("dt", null, "Gamescope"), h("dd", null, yes(s.gamescope, "Installed", "Missing")),
+          h("dt", null, "Map count"), h("dd", null, `${s.maxMapCount || "?"} ${Number(s.maxMapCount) >= 1048576 ? "(good)" : "(low: some games crash)"}`),
+          h("dt", null, "Steam ports"), h("dd", null, yes(s.firewallSteam, "Open to LAN", "Closed")),
+          h("dt", null, "Sunshine ports"), h("dd", null, yes(s.firewallSunshine, "Open to LAN", "Closed")))),
+      ),
+      h("p", { class: "muted" }, "Change what is installed with: sudo aouateos-setup  (Desktop step), or open ports on the Firewall page."));
+  });
+};
+
 PAGES.services = el => {
   const load = live(el, 5000, async () => {
     const sv = await api("/api/services");
@@ -413,7 +460,7 @@ PAGES.services = el => {
 PAGES.firewall = el => {
   const load = live(el, 15000, async () => {
     const f = await api("/api/firewall");
-    const nice = { ssh: "SSH", smb: "File sharing (SMB)", nfs: "File sharing (NFS)", mdns: "Name discovery", plex: "Plex (home network)", "plex-remote": "Plex remote streaming (any network)", pihole: "Pi-hole DNS and admin", "pihole-dhcp": "Pi-hole as DHCP server", panel: "This web panel", rdp: "Remote desktop (RDP)", steam: "Steam streaming", homeassistant: "Home Assistant", jellyfin: "Jellyfin", arr: "Media automation", torrent: "Torrent peers", "virt-internal": "VM networking" };
+    const nice = { ssh: "SSH", smb: "File sharing (SMB)", nfs: "File sharing (NFS)", mdns: "Name discovery", plex: "Plex (home network)", "plex-remote": "Plex remote streaming (any network)", pihole: "Pi-hole DNS and admin", "pihole-dhcp": "Pi-hole as DHCP server", panel: "This web panel", rdp: "Remote desktop (RDP)", steam: "Steam streaming", sunshine: "Sunshine (Moonlight) streaming", homeassistant: "Home Assistant", jellyfin: "Jellyfin", arr: "Media automation", torrent: "Torrent peers", "virt-internal": "VM networking" };
     const rows = f.map(p => h("tr", null, h("td", null, h("strong", null, nice[p.name] || p.name), h("div", { class: "muted" }, p.desc)),
       h("td", null, badge(p.on ? "Open" : "Closed", p.on ? "ok" : "")),
       h("td", { class: "act" }, p.name === "panel" ? h("span", { class: "muted" }, "locked on") : h("button", { class: "sm " + (p.on ? "" : "primary"), onclick: async () => { await act(() => api("/api/firewall", { preset: p.name, on: !p.on }), p.on ? "Closed" : "Opened"); load(); } }, p.on ? "Close" : "Open"))));

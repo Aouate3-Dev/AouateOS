@@ -150,6 +150,7 @@ check "Web panel serves HTTPS"       "curl -fsSk -m 10 https://127.0.0.1/ | grep
 check "Web panel API needs login"    "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/overview)\" = 401"
 check "Web panel HTTP redirects"     "curl -sI -m 10 http://127.0.0.1/ | grep -qi '^location: https'"
 check "Panel firewall preset"        "test -e /etc/aouateos/firewall.d/panel.nft"
+check "Toolkit installer lists bundles" "aouateos-tools list | grep -q '^pentest|' && aouateos-tools list | grep -q '^fabrication|'"
 check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"
 check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
 check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"
@@ -164,6 +165,9 @@ if [ "$PROFILE" = desktop ]; then
     check "gamer's ~/.config is writable by gamer" "test \"\$(stat -c %U /home/gamer/.config)\" = gamer && ! find /home/gamer -not -user gamer | grep -q ."
     check "RDP server running"       "systemctl is-active xrdp && ss -lnt 'sport = :3389' | grep -q 3389"
     check "RDP firewall preset"      "test -e /etc/aouateos/firewall.d/rdp.nft"
+    check "Streaming: map count raised" "test \"\$(sysctl -n vm.max_map_count)\" -ge 1048576"
+    check "Streaming: uinput rule"      "test -e /etc/udev/rules.d/60-aouateos-uinput.rules && test -e /etc/modules-load.d/aouateos-uinput.conf"
+    check "Streaming: GameMode installed" "test -x /usr/bin/gamemoded"
     check "Setup wizard in menu"     "test -e /usr/share/applications/aouateos-setup.desktop"
     # The desktop preseed turns touch support on (the VM has no touchscreen).
     check "On-screen keyboard installed" "dpkg -s onboard >/dev/null"

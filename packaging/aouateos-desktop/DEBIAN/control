@@ -5,7 +5,7 @@ Maintainer: Chris Aouate <chris.aouate@outlook.com>
 Section: admin
 Priority: optional
 Depends: aouateos-base (= @VERSION@), pciutils
-Description: AouateOS optional desktop, Steam and NVIDIA support
+Description: AouateOS optional desktop, Steam, Sunshine and NVIDIA support
  First-boot steps that install the desktop chosen in the installer (XFCE,
  KDE Plasma or Cinnamon), the NVIDIA proprietary driver, and Steam with an
  optional auto-login "gamer" account for Steam Remote Play streaming.

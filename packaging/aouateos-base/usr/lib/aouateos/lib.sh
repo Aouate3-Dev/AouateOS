@@ -75,6 +75,7 @@ load_choices() {
     EXTRAS="steam desktop-apps rdp"
     GAMER_AUTOLOGIN=false
     NOTIFY=false
+    TOOLKITS=""
     if [ -r "$CHOICES" ]; then
         # shellcheck source=/dev/null
         . "$CHOICES"
@@ -99,6 +100,7 @@ has_touchscreen() {
     done
     return 1
 }
+has_tool() { case " ${TOOLKITS:-} " in *" $1 "*) return 0 ;; esac; return 1; }
 has_extra() { case " ${EXTRAS:-} " in *" $1 "*) return 0 ;; esac; return 1; }
 
 has_nvidia_gpu() {
@@ -123,4 +125,54 @@ apt_install() {
         retry 3 apt-get update -q
     fi
     retry 3 apt-get install -y -q -o Dpkg::Options::=--force-confold "$@"
+}
+
+# Refresh the package lists when missing or older than 6 hours.
+apt_refresh() {
+    if [ -z "$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages*' -mmin -360 2>/dev/null | head -n1)" ]; then
+        retry 3 apt-get update -q
+    fi
+}
+
+# Install whichever of the named packages exist in this release; skip (and
+# log) the rest, and fall back to one-by-one if the batch fails, so one bad
+# package never loses a whole toolkit.
+apt_install_available() {
+    local p ok=() skip=()
+    apt_refresh
+    for p in "$@"; do
+        if apt-cache policy "$p" 2>/dev/null | awk '/Candidate:/ && $2 != "(none)" {f=1} END {exit !f}'; then
+            ok+=("$p")
+        else
+            skip+=("$p")
+        fi
+    done
+    [ ${#skip[@]} -eq 0 ] || log "not available in this release, skipped: ${skip[*]}"
+    [ ${#ok[@]} -gt 0 ] || return 0
+    if ! apt_install "${ok[@]}"; then
+        log "batch install failed; trying packages one at a time"
+        for p in "${ok[@]}"; do apt_install "$p" || log "could not install $p"; done
+    fi
+    return 0
+}
+
+# The first human account (the one created by the installer), if any.
+first_admin_user() { getent passwd 1000 | cut -d: -f1; }
+
+# Add the first admin and the gamer account to groups that exist.
+add_user_groups() {
+    local u g
+    for u in "$(first_admin_user)" gamer; do
+        [ -n "$u" ] && id "$u" >/dev/null 2>&1 || continue
+        for g in "$@"; do getent group "$g" >/dev/null && usermod -aG "$g" "$u"; done
+    done
+    return 0
+}
+
+# GPU vendor ids present (class 0x03xx): 10de NVIDIA, 1002 AMD, 8086 Intel.
+gpu_vendors() {
+    local d
+    for d in /sys/bus/pci/devices/*; do
+        case "$(cat "$d/class" 2>/dev/null)" in 0x03*) cat "$d/vendor" ;; esac
+    done | sort -u
 }

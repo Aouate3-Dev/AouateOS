@@ -24,6 +24,15 @@ for d in /sys/class/input/input*; do
     [ "$a" != 0 ] || continue
     if [ $(( 0x${p##* } & 2 )) -ne 0 ]; then extras="$extras, touch"; break; fi
 done
+# No monitor attached to a GPU (all video connectors report disconnected):
+# offer the virtual monitor so game streaming still works.
+conn=0; live=0
+for c in /sys/class/drm/card*-HDMI-A-* /sys/class/drm/card*-DP-* /sys/class/drm/card*-DVI-*; do
+    [ -e "$c/status" ] || continue
+    conn=$((conn + 1))
+    [ "$(cat "$c/status" 2>/dev/null)" = connected ] && live=$((live + 1))
+done
+[ "$conn" -gt 0 ] && [ "$live" -eq 0 ] && extras="$extras, headless"
 [ "$EXTRAS_PRESEEDED" = true ] || db_set aouateos/extras "$extras"
 
 db_input critical aouateos/desktop || true
@@ -33,6 +42,10 @@ db_get aouateos/desktop; desktop="$RET"
 db_input critical aouateos/extras || true
 db_go || true
 db_get aouateos/extras; extras=$(echo "$RET" | tr -d ',')
+
+db_input critical aouateos/toolkits || true
+db_go || true
+db_get aouateos/toolkits; toolkits=$(echo "$RET" | tr -d ',')
 
 autologin=false
 case " $extras " in
@@ -56,5 +69,6 @@ DESKTOP=$desktop
 EXTRAS="$extras"
 GAMER_AUTOLOGIN=$autologin
 NOTIFY=$notify
+TOOLKITS="$toolkits"
 CONF
 exit 0

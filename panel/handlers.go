@@ -494,6 +494,89 @@ func (s *Server) handleAppAction(w http.ResponseWriter, r *http.Request, ss *ses
 	}
 }
 
+// ---- software toolkits ----
+
+var toolIDs = map[string]bool{
+	"pentest": true, "netmon": true, "hardening": true, "devtools": true, "embedded": true,
+	"adminutils": true, "vscode": true, "android-studio": true, "makers": true,
+	"fabrication": true, "printserver": true,
+}
+
+func (s *Server) handleTools(w http.ResponseWriter, r *http.Request, ss *session) {
+	out, err := s.cmd(15*time.Second, "/usr/sbin/aouateos-tools", "list")
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"tools": []any{}, "error": err.Error()})
+		return
+	}
+	list := []map[string]any{}
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.SplitN(l, "|", 4)
+		if len(f) != 4 {
+			continue
+		}
+		list = append(list, map[string]any{"id": f[0], "installed": f[1] == "installed", "desktop": f[2] == "1", "desc": f[3]})
+	}
+	writeJSON(w, 200, map[string]any{"tools": list})
+}
+
+func (s *Server) handleToolInstall(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct{ Tool string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !toolIDs[in.Tool] {
+		fail(w, 400, "unknown toolkit")
+		return
+	}
+	s.startJob(w, r, ss, "tool", "Install "+in.Tool, "/usr/sbin/aouateos-tools", "install", in.Tool)
+}
+
+// ---- game streaming status ----
+
+func (s *Server) handleStreaming(w http.ResponseWriter, r *http.Request, ss *session) {
+	res := map[string]any{}
+	gpus := []string{}
+	if out, err := s.cmd(10*time.Second, "lspci", "-mm"); err == nil {
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, "VGA") || strings.Contains(l, "3D controller") || strings.Contains(l, "Display controller") {
+				gpus = append(gpus, strings.ReplaceAll(l, `"`, ""))
+			}
+		}
+	}
+	res["gpus"] = gpus
+	if out, err := s.cmd(10*time.Second, "nvidia-smi", "--query-gpu=name,driver_version,encoder.stats.sessionCount", "--format=csv,noheader"); err == nil {
+		res["nvidia"] = strings.TrimSpace(out)
+	}
+	enc := []string{}
+	if out, err := s.cmd(10*time.Second, "vainfo", "--display", "drm", "--device", "/dev/dri/renderD128"); err == nil {
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, "EncSlice") || strings.Contains(l, "EncPicture") {
+				enc = append(enc, strings.TrimSpace(l))
+			}
+		}
+	}
+	res["vaapiEncoders"] = enc
+	run := func(name string) bool {
+		_, err := s.cmd(5*time.Second, "pgrep", "-x", name)
+		return err == nil
+	}
+	res["steamRunning"] = run("steam")
+	res["sunshineRunning"] = run("sunshine")
+	_, e1 := os.Stat("/etc/X11/xorg.conf.d/20-aouateos-headless.conf")
+	_, e2 := os.Stat("/etc/default/grub.d/91-aouateos-headless.cfg")
+	res["virtualMonitor"] = e1 == nil || e2 == nil
+	if b, err := os.ReadFile("/proc/sys/vm/max_map_count"); err == nil {
+		res["maxMapCount"] = strings.TrimSpace(string(b))
+	}
+	res["gamemode"] = fileExists("/usr/bin/gamemoded")
+	res["gamescope"] = fileExists("/usr/games/gamescope") || fileExists("/usr/bin/gamescope")
+	res["firewallSteam"] = fileExists("/etc/aouateos/firewall.d/steam.nft")
+	res["firewallSunshine"] = fileExists("/etc/aouateos/firewall.d/sunshine.nft")
+	writeJSON(w, 200, res)
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
 // ---- updates ----
 
 func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request, ss *session) {

@@ -204,6 +204,8 @@ step_desktop() {
         xfce "XFCE (recommended, lightest for streaming)" kde "KDE Plasma" cinnamon "Cinnamon" none "None (headless server)") || return 1
     e=$(ui_check "Extras. Steam means you accept the Steam Subscriber Agreement." "${NEW[extras]:-$EXTRAS}" \
         steam "Steam (Remote Play game streaming)" \
+        sunshine "Sunshine (Moonlight game streaming host)" \
+        headless "Virtual monitor (stream with no screen attached)" \
         nvidia "NVIDIA driver (gaming + Plex hardware transcoding)" \
         desktop-apps "Desktop apps (VLC, LibreOffice, Back In Time, disks)" \
         rdp "Remote desktop (RDP: connect from Windows/Mac/phone)" \
@@ -220,6 +222,25 @@ step_desktop() {
     if [ "$d" != "$DESKTOP" ] || [ "$e" != "$(echo "$EXTRAS" | xargs)" ] || [ "$al" != "$GAMER_AUTOLOGIN" ]; then
         NEW[desktop]=$d; NEW[extras]=$e; NEW[autologin]=$al
     fi
+    return 0
+}
+
+step_toolkits() {
+    local t
+    t=$(ui_check "Software toolkits to install. Pen-testing tools are for systems you own or are authorized to test." "${NEW[toolkits]:-$TOOLKITS}" \
+        pentest "Penetration testing (nmap, Wireshark, Hydra, John, Hashcat...)" \
+        netmon "Network monitoring (iftop, nethogs, vnStat, iperf3, Suricata)" \
+        hardening "Security hardening and auditing (Lynis, auditd, AIDE, ClamAV)" \
+        devtools "Programming tools (Git, Python, Go, Node, Java, Rust, PHP, clang)" \
+        embedded "Embedded and firmware (PlatformIO, esptool, OpenOCD, compilers)" \
+        adminutils "Admin tools (btop, Ansible, WireGuard, Tailscale, restic)" \
+        vscode "Visual Studio Code (needs a desktop)" \
+        android-studio "Android Studio (needs a desktop)" \
+        makers "Electronics and CAD (KiCad, FreeCAD, OpenSCAD, Inkscape)" \
+        fabrication "3D printing and CNC desktop (PrusaSlicer, OrcaSlicer, Cura, LinuxCNC)" \
+        printserver "Machine control server (OctoPrint, CNCjs for printers, mills, lasers)") || return 1
+    t=$(echo "$t" | xargs)
+    [ "$t" = "$(echo "${TOOLKITS:-}" | xargs)" ] || NEW[toolkits]=$t
     return 0
 }
 
@@ -308,12 +329,12 @@ If not, AouateOS sends an alert and you reboot when it suits you." "$cur"; then
     return 0
 }
 
-STEPS=(identity network access samba desktop pihole backup alerts firewall updates)
+STEPS=(identity network access samba desktop toolkits pihole backup alerts firewall updates)
 step_label() {
     case "$1" in
         identity) echo "Server name and time zone" ;; network) echo "Network (DHCP / fixed IP)" ;;
         access) echo "Admin access (SSH keys)" ;;     samba) echo "File sharing password" ;;
-        desktop) echo "Desktop, Steam and apps" ;;    pihole) echo "Pi-hole DNS" ;;
+        desktop) echo "Desktop, Steam and apps" ;;    toolkits) echo "Software toolkits (pen-test, dev, 3D/CNC...)" ;; pihole) echo "Pi-hole DNS" ;;
         backup) echo "Backups (Back In Time)" ;;      alerts) echo "Phone alerts (ntfy)" ;;
         firewall) echo "Firewall (open ports)" ;;     updates) echo "Automatic updates" ;;
     esac
@@ -409,16 +430,17 @@ apply_all() {
         say "Backups -> ${NEW[backup]}"
         aouateos-backup setup "${NEW[backup]}" || { rc=1; say "  backup setup needs attention (see above)"; }
     fi
-    if [ -n "${NEW[desktop]:-}" ]; then
-        say "Desktop: ${NEW[desktop]}, extras: ${NEW[extras]:-none}"
+    if [ -n "${NEW[desktop]:-}" ] || [ -n "${NEW[toolkits]+x}" ]; then
+        say "Desktop: ${NEW[desktop]:-$DESKTOP}, extras: ${NEW[extras]:-${EXTRAS:-none}}, toolkits: ${NEW[toolkits]:-${TOOLKITS:-none}}"
         cat > "$CHOICES" <<EOF
 # Changed with aouateos-setup on $(date -I)
-DESKTOP=${NEW[desktop]}
-EXTRAS="${NEW[extras]}"
-GAMER_AUTOLOGIN=${NEW[autologin]}
+DESKTOP=${NEW[desktop]:-$DESKTOP}
+EXTRAS="${NEW[extras]:-$EXTRAS}"
+GAMER_AUTOLOGIN=${NEW[autologin]:-$GAMER_AUTOLOGIN}
 NOTIFY=$([ -r /etc/aouateos/notify.conf ] && echo true || echo false)
+TOOLKITS="${NEW[toolkits]:-${TOOLKITS:-}}"
 EOF
-        rm -f /var/lib/aouateos/firstboot/{60-desktop,62-rdp,64-touch,65-nvidia,70-steam,80-apps}.done \
+        rm -f /var/lib/aouateos/firstboot/{60-desktop,62-rdp,64-touch,65-nvidia,66-gpu,70-steam,71-streaming,75-toolkits,80-apps}.done \
               /var/lib/aouateos/firstboot/complete
         say "Installing (this can take a while; the server may reboot at the end)..."
         /usr/sbin/aouateos-firstboot || rc=1

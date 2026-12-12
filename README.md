@@ -232,3 +232,17 @@ out for five minutes. The panel refuses to stop itself or the firewall.
 
 Developing it: `cd panel && go test ./...`; it needs only the Go standard
 library. Run locally with `go run . -listen 127.0.0.1:8443 -http "" -state /tmp/panel`.
+
+## Toolkits and game streaming
+
+`aouateos-tools list` shows the software bundles; `sudo aouateos-tools install <name>`
+installs one. They can also be picked in the installer, in `aouateos-setup`, or on the
+panel's Toolkits page: `pentest`, `netmon`, `hardening`, `devtools`, `embedded`,
+`adminutils`, `vscode`, `android-studio`, `makers`, `fabrication` (3D printing, laser,
+CNC desktop software) and `printserver` (OctoPrint and CNCjs). Penetration-testing
+tools are for systems you own or are authorized to test.
+
+For Steam streaming the first boot applies what SteamOS tunes: a high
+`vm.max_map_count`, uinput access for remote controllers, GameMode, Gamescope, VA-API
+encoders for AMD and Intel GPUs, an optional virtual monitor (so it works with no
+screen attached) and an optional Sunshine host for Moonlight.

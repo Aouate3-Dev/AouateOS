@@ -1,0 +1,217 @@
+#!/bin/bash
+# aouateos-tools: curated software bundles you can install at any time.
+#   aouateos-tools list              id, state and description of every bundle
+#   aouateos-tools install <id>...   install bundles (needs root)
+set -uo pipefail
+# shellcheck source=/dev/null
+. /usr/lib/aouateos/lib.sh
+load_choices
+STATE=$AOUATEOS_STATE/tools
+
+# id|needs desktop (0/1)|description
+BUNDLES='
+pentest|0|Penetration testing: nmap, Wireshark, Hydra, John, Hashcat, SQLmap, Nikto, Aircrack-ng, radare2 and more
+netmon|0|Network monitoring: iftop, nethogs, vnStat, iperf3, mtr, arp-scan, tshark, Suricata IDS
+hardening|0|Security hardening and auditing: Lynis, auditd, AppArmor, AIDE, rkhunter, ClamAV, debsums
+devtools|0|Programming: build tools, Git and GitHub CLI, Python, Go, Node.js, Java, Rust, PHP, clang, shellcheck, databases
+embedded|0|Embedded and firmware: PlatformIO, esptool, OpenOCD, ARM and AVR compilers, CAN and serial tools
+adminutils|0|Admin tools: btop, ncdu, tmux, Ansible, WireGuard, Tailscale, rclone, restic
+vscode|1|Visual Studio Code from Microsoft
+android-studio|1|Android Studio (Flatpak), adb and fastboot, JDK
+makers|1|Electronics and CAD: KiCad, FreeCAD, OpenSCAD, Inkscape, GIMP, Wireshark
+fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer, Cura, Blender, MeshLab, LinuxCNC, Printrun
+printserver|0|Machine control server: OctoPrint (3D printers), CNCjs (GRBL mills and lasers), serial-port fixes
+'
+
+bundle_field() { echo "$BUNDLES" | awk -F'|' -v id="$1" -v f="$2" '$1 == id {print $f}'; }
+known() { [ -n "$(bundle_field "$1" 1)" ]; }
+installed() { [ -e "$STATE/$1" ]; }
+
+cmd_list() {
+    echo "$BUNDLES" | awk -F'|' 'NF >= 3 {print $1}' | while read -r id; do
+        st=available; installed "$id" && st=installed
+        printf '%s|%s|%s|%s\n' "$id" "$st" "$(bundle_field "$id" 2)" "$(bundle_field "$id" 3)"
+    done
+}
+
+have_desktop() { [ "${DESKTOP:-none}" != none ] || command -v startxfce4 >/dev/null 2>&1 \
+    || command -v plasmashell >/dev/null 2>&1 || command -v cinnamon >/dev/null 2>&1; }
+
+add_ms_repo() {
+    [ -s /usr/share/keyrings/microsoft.gpg ] || {
+        retry 3 curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
+            | gpg --dearmor > /usr/share/keyrings/microsoft.gpg.new || return 1
+        mv /usr/share/keyrings/microsoft.gpg.new /usr/share/keyrings/microsoft.gpg
+    }
+    cat > /etc/apt/sources.list.d/vscode.sources <<'EOF'
+Types: deb
+URIs: https://packages.microsoft.com/repos/code
+Suites: stable
+Components: main
+Architectures: amd64,arm64,armhf
+Signed-By: /usr/share/keyrings/microsoft.gpg
+EOF
+    echo "code code/add-microsoft-repo boolean false" | debconf-set-selections
+}
+
+add_tailscale_repo() {
+    [ -s /usr/share/keyrings/tailscale-archive-keyring.gpg ] || \
+        retry 3 curl -fsSL https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg \
+            -o /usr/share/keyrings/tailscale-archive-keyring.gpg || return 1
+    cat > /etc/apt/sources.list.d/tailscale.sources <<'EOF'
+Types: deb
+URIs: https://pkgs.tailscale.com/stable/debian
+Suites: trixie
+Components: main
+Signed-By: /usr/share/keyrings/tailscale-archive-keyring.gpg
+EOF
+}
+
+# Serial adapters used by printers, GRBL boards and microcontrollers: stop
+# ModemManager and brltty from grabbing them, and give the dialout group access.
+serial_fixes() {
+    cat > /etc/udev/rules.d/98-aouateos-serial.rules <<'EOF'
+# Keep ModemManager away from common USB-serial adapters and dev boards.
+ATTRS{idVendor}=="1a86", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="0403", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="10c4", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="2341", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="2e8a", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="303a", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="1d50", ENV{ID_MM_DEVICE_IGNORE}="1"
+EOF
+    udevadm control --reload-rules 2>/dev/null || true
+    # brltty claims CH340 and similar chips on Debian.
+    apt-get remove -y -q brltty >/dev/null 2>&1 || true
+    add_user_groups dialout plugdev
+}
+
+flatpak_setup() {
+    apt_install_available flatpak || return 1
+    flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+}
+
+install_one() {
+    case "$1" in
+    pentest)
+        echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections
+        apt_install_available nmap ncat nikto sqlmap hydra john hashcat aircrack-ng tcpdump tshark \
+            netcat-openbsd socat masscan dirb gobuster ffuf wfuzz whatweb smbclient binwalk radare2 gdb \
+            strace ltrace libimage-exiftool-perl hping3 dnsrecon dnsenum proxychains4 tor sslscan \
+            testssl.sh nbtscan onesixtyone snmp medusa macchanger wafw00f ettercap-text-only bettercap \
+            enum4linux-ng yersinia crunch cewl ;;
+    netmon)
+        apt_install_available iftop nload nethogs bmon iptraf-ng vnstat mtr-tiny iperf3 arp-scan fping \
+            traceroute tcpdump tshark nmap speedtest-cli lnav darkstat suricata
+        systemctl enable --now vnstat >/dev/null 2>&1 || true
+        # Suricata needs the interface set in /etc/suricata/suricata.yaml first.
+        systemctl disable --now suricata >/dev/null 2>&1 || true ;;
+    hardening)
+        apt_install_available lynis auditd audispd-plugins apparmor apparmor-utils apparmor-profiles \
+            apparmor-profiles-extra aide rkhunter chkrootkit debsums needrestart libpam-pwquality \
+            clamav clamav-daemon sysstat acct
+        systemctl enable --now auditd apparmor >/dev/null 2>&1 || true
+        systemctl enable --now clamav-freshclam >/dev/null 2>&1 || true
+        if command -v lynis >/dev/null 2>&1; then
+            mkdir -p /var/log/aouateos
+            timeout 900 lynis audit system --quick --no-colors \
+                > /var/log/aouateos/lynis-first-audit.txt 2>&1 || true
+            log "first Lynis audit saved: /var/log/aouateos/lynis-first-audit.txt (hardening index near the end)"
+        fi
+        if command -v aideinit >/dev/null 2>&1 && [ ! -e /var/lib/aide/aide.db ]; then
+            systemd-run --no-block --unit=aouateos-aide-init aideinit -y -f >/dev/null 2>&1 || true
+        fi ;;
+    devtools)
+        apt_install_available build-essential git gh cmake ninja-build pkg-config gdb valgrind clang \
+            python3-pip python3-venv pipx golang-go nodejs npm default-jdk rustc cargo php-cli composer \
+            shellcheck jq sqlite3 mariadb-client postgresql-client httpie tmux neovim ripgrep fd-find \
+            podman-compose make autoconf curl wget unzip zip ;;
+    embedded)
+        apt_install_available pipx esptool openocd avrdude gcc-avr avr-libc gcc-arm-none-eabi \
+            binutils-arm-none-eabi dfu-util stlink-tools picocom minicom screen can-utils i2c-tools \
+            sigrok-cli usbutils python3-serial arduino-core-avr cmake
+        serial_fixes
+        if command -v pipx >/dev/null 2>&1; then
+            PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin retry 3 pipx install platformio \
+                || log "PlatformIO could not be installed (try: sudo PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install platformio)"
+        fi
+        if [ ! -e /etc/udev/rules.d/99-platformio-udev.rules ]; then
+            curl -fsSL https://raw.githubusercontent.com/platformio/platformio-core/develop/platformio/assets/system/99-platformio-udev.rules \
+                -o /etc/udev/rules.d/99-platformio-udev.rules 2>/dev/null \
+                && udevadm control --reload-rules 2>/dev/null || true
+        fi ;;
+    adminutils)
+        apt_install_available btop htop ncdu iotop glances tmux mosh ansible wireguard-tools rclone restic \
+            lsof strace nmon mc rsync pv tree curl wget unzip zip
+        if add_tailscale_repo; then
+            retry 3 apt-get update -q || true
+            apt_install_available tailscale
+            log "Tailscale installed. Join your network with: sudo tailscale up"
+        else
+            log "Tailscale repository could not be added; skipped"
+        fi ;;
+    vscode)
+        add_ms_repo || { log "could not add the Microsoft repository"; return 1; }
+        retry 3 apt-get update -q || true
+        apt_install code ;;
+    android-studio)
+        apt_install_available flatpak adb fastboot default-jdk android-sdk-platform-tools-common
+        flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || return 1
+        retry 3 flatpak install -y --noninteractive flathub com.google.AndroidStudio || return 1
+        add_user_groups kvm plugdev render
+        log "Android Studio installed (Flatpak). Start it from the menu, or: flatpak run com.google.AndroidStudio" ;;
+    makers)
+        apt_install_available kicad freecad openscad inkscape gimp wireshark ;;
+    fabrication)
+        apt_install_available openscad freecad blender meshlab inkscape printrun linuxcnc-uspace gcodetools
+        serial_fixes
+        if flatpak_setup; then
+            local app
+            for app in com.prusa3d.PrusaSlicer io.github.softfever.OrcaSlicer com.ultimaker.cura; do
+                retry 3 flatpak install -y --noninteractive flathub "$app" || log "could not install $app"
+            done
+        fi
+        log "Laser engravers: design in Inkscape, send G-code with CNCjs (aouateos-tools install printserver) or LightBurn/LaserGRBL on another machine" ;;
+    printserver)
+        serial_fixes
+        apt_install_available pipx nodejs npm python3-venv python3-dev build-essential libyaml-dev
+        if command -v pipx >/dev/null 2>&1; then
+            PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin retry 3 pipx install octoprint \
+                || log "OctoPrint could not be installed"
+        fi
+        if command -v npm >/dev/null 2>&1; then
+            retry 3 npm install -g --unsafe-perm cncjs || log "CNCjs could not be installed"
+        fi
+        log "OctoPrint: octoprint serve   (port 5000)   CNCjs: cncjs   (port 8000)"
+        log "They are not started or opened in the firewall until you choose to run them" ;;
+    esac
+}
+
+cmd_install() {
+    [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo aouateos-tools install ...)" >&2; exit 1; }
+    mkdir -p "$STATE"
+    local id rc=0
+    for id in "$@"; do
+        if ! known "$id"; then echo "unknown toolkit: $id" >&2; rc=1; continue; fi
+        if [ "$(bundle_field "$id" 2)" = 1 ] && ! have_desktop; then
+            log "$id needs a desktop; skipping (choose one with: sudo aouateos-setup)"
+            continue
+        fi
+        wait_online || { rc=1; continue; }
+        log "installing toolkit: $id"
+        if install_one "$id"; then
+            date -Is > "$STATE/$id"
+            log "toolkit installed: $id"
+        else
+            log "toolkit had errors: $id (run again to retry)"
+            rc=1
+        fi
+    done
+    return $rc
+}
+
+case "${1:-list}" in
+    list) cmd_list ;;
+    install) shift; [ $# -gt 0 ] || { echo "usage: aouateos-tools install <id>..." >&2; exit 2; }; cmd_install "$@" ;;
+    *) echo "usage: aouateos-tools list | install <id>..." >&2; exit 2 ;;
+esac

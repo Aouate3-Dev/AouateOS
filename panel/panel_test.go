@@ -133,6 +133,8 @@ func TestInputValidation(t *testing.T) {
 		{"/api/firewall", `{"preset":"panel","on":false}`},
 		{"/api/apps", `{"app":"evil","action":"install"}`},
 		{"/api/power", `{"action":"explode"}`},
+		{"/api/tools", `{"tool":"pentest; rm -rf /"}`},
+		{"/api/tools", `{"tool":"../../bin/sh"}`},
 		{"/api/shares", `{"name":"x","path":"/etc","readonly":false}`},
 		{"/api/shares", `{"name":"global","path":"/srv","readonly":false}`},
 		{"/api/samba/user", `{"user":"../root","password":"longenough1"}`},
