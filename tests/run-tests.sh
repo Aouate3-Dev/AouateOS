@@ -101,6 +101,16 @@ no|plex|ftp://host:80
 CASES
 [ "$proxyfail" = 0 ] && pass "aouateos-proxy validates names and targets"
 
+echo "== unattended install answers every question"
+qfail=0
+for q in $(sed -n 's/^Template: //p' iso/config/includes.installer/aouateos.templates); do
+    for prof in headless desktop; do
+        [ "$q" = aouateos/gamer-autologin ] && [ "$prof" = headless ] && continue
+        grep -q "^aouateos $q " "tests/preseed/$prof.cfg" || { bad "tests/preseed/$prof.cfg doesn't answer $q (the e2e install would wait forever)"; qfail=1; }
+    done
+done
+[ "$qfail" = 0 ] && pass "e2e preseeds answer every installer question"
+
 echo "== branding"
 if out=$(python3 tests/check-branding.py 2>&1); then pass "os-release, boot theme, splash and wallpaper files"; else bad "branding files: $out"; fi
 
