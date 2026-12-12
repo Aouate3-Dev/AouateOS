@@ -152,6 +152,7 @@ if [ "$PROFILE" = desktop ]; then
     check "LightDM running"          "systemctl is-active lightdm"
     check "Steam installed"          "dpkg -s steam-installer >/dev/null"
     check "gamer auto-login"         "grep -q gamer /etc/lightdm/lightdm.conf.d/50-aouateos-autologin.conf"
+    check "gamer's ~/.config is writable by gamer" "test \"\$(stat -c %U /home/gamer/.config)\" = gamer && ! find /home/gamer -not -user gamer | grep -q ."
     check "RDP server running"       "systemctl is-active xrdp && ss -lnt 'sport = :3389' | grep -q 3389"
     check "RDP firewall preset"      "test -e /etc/aouateos/firewall.d/rdp.nft"
     check "Setup wizard in menu"     "test -e /usr/share/applications/aouateos-setup.desktop"

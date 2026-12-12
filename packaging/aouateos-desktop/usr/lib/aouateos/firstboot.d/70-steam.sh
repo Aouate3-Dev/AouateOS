@@ -28,6 +28,10 @@ if [ "$GAMER_AUTOLOGIN" = true ]; then
         echo "gamer:$pw" | chpasswd
         ( umask 077; echo "$pw" > /etc/aouateos/gamer-password )
     fi
+    # install -d makes missing parent directories as root, which left
+    # ~/.config unwritable for the desktop session (KDE: "ksplashrc not
+    # writable"). Create each level as the user.
+    install -d -o gamer -g gamer -m 700 /home/gamer/.config
     install -d -o gamer -g gamer /home/gamer/.config/autostart
     cat > /home/gamer/.config/autostart/steam.desktop <<'DESK'
 [Desktop Entry]
@@ -36,7 +40,7 @@ Name=Steam
 Exec=steam -bigpicture
 X-GNOME-Autostart-enabled=true
 DESK
-    chown gamer:gamer /home/gamer/.config/autostart/steam.desktop
+    chown -R gamer:gamer /home/gamer/.config
 
     case "$DESKTOP" in
         xfce|cinnamon)
