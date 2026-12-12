@@ -8,7 +8,8 @@ echo "brand: boot files before:"
 find binary/boot/grub binary/isolinux -maxdepth 2 -type f 2>/dev/null | sort | head -60
 
 # Rename menu entries and titles in every boot config.
-for f in $(find binary/boot/grub binary/isolinux binary/EFI -type f \( -name '*.cfg' -o -name '*.conf' \) 2>/dev/null); do
+find binary/boot/grub binary/isolinux binary/EFI -type f \( -name '*.cfg' -o -name '*.conf' \) 2>/dev/null |
+while IFS= read -r f; do
     sed -i \
         -e "s/Debian GNU\/Linux/$DISTRO_NAME/g" \
         -e "s/Debian GNU\/Hurd/$DISTRO_NAME/g" \
