@@ -24,6 +24,9 @@ else
     log "no br0; skipping host-bridge network (NAT network still available)"
 fi
 
+# Folder for install discs (the panel's VM wizard lists what is in here).
+install -d -m 2775 -g libvirt /srv/isos
+
 if [ ! -e /dev/kvm ]; then
     log "WARNING: /dev/kvm missing; enable VT-x/AMD-V in the BIOS for fast VMs"
 fi

@@ -340,20 +340,67 @@ PAGES.vms = el => {
   const load = live(el, 5000, async () => {
     const d = await api("/api/vms");
     const call = (name, action, ok) => async () => { await act(() => api("/api/vms", { name, action }), ok); load(); };
+    const openConsole = name => window.open(`/novnc/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=api/vms/console/${encodeURIComponent(name)}`, "_blank", "noopener");
     const rows = d.vms.map(v => {
       const on = /running/.test(v.state);
       return h("tr", null, h("td", null, h("strong", null, v.name)), h("td", null, badge(v.state, stateKind(v.state))),
         h("td", null, v.cpus || "–"), h("td", null, v.memory || "–"),
         h("td", null, h("label", { class: "chk", style: "margin:0" }, h("input", { type: "checkbox", checked: !!v.autostart, onchange: call(v.name, v.autostart ? "noautostart" : "autostart") }), "Start at boot")),
         h("td", { class: "act" }, on ? [
+          h("button", { class: "sm primary", onclick: () => openConsole(v.name) }, "Console"), " ",
           h("button", { class: "sm", onclick: call(v.name, "shutdown", "Shutdown sent") }, "Shut down"), " ",
           h("button", { class: "sm", onclick: call(v.name, "reboot", "Reboot sent") }, "Restart"), " ",
           h("button", { class: "sm danger", onclick: () => confirmBox(`Force off ${v.name}?`, "Like pulling the power plug. Use it only if the VM is stuck.", "Force off", call(v.name, "destroy", "Powered off"), true) }, "Force off")]
-          : h("button", { class: "sm primary", onclick: call(v.name, "start", "Starting…") }, "Start")));
+          : [h("button", { class: "sm primary", onclick: call(v.name, "start", "Starting…") }, "Start"), " ",
+            h("button", { class: "sm", title: "Remove the install disc once the system is installed", onclick: call(v.name, "eject", "Install disc removed") }, "Eject disc"), " ",
+            h("button", { class: "sm danger", onclick: () => deleteForm(v.name) }, "Delete")]));
     });
-    put(el, h("h1", null, "Virtual machines"), h("p", { class: "sub" }, "KVM guests managed by libvirt."),
+    put(el, h("h1", null, "Virtual machines"), h("p", { class: "sub" }, "KVM guests managed by libvirt. Open any running VM's screen right here in the browser."),
       d.error ? h("div", { class: "banner" }, "libvirt isn't answering: " + d.error) : null,
-      h("div", { class: "card tight" }, table(["Name", "State", "vCPUs", "Memory", "", ""], rows, "No virtual machines yet. Create one with virt-manager on the desktop or virt-install on the command line; it will show up here.")));
+      h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: createForm }, "Create VM"), h("button", { onclick: isoLibrary }, "Install discs (ISOs)")),
+      h("div", { class: "card tight" }, table(["Name", "State", "vCPUs", "Memory", "", ""], rows, "No virtual machines yet. Press Create VM, pick an install disc and go.")));
+
+    async function createForm() {
+      const iso = await act(() => api("/api/vms/isos"));
+      if (!iso) return;
+      const name = h("input", { placeholder: "web-server", autocomplete: "off" }),
+        os = h("select", null, h("option", { value: "linux" }, "Linux or other (fast virtual disk and network)"), h("option", { value: "windows" }, "Windows 10/11 (UEFI, Secure Boot and TPM)")),
+        cpus = h("input", { type: "number", min: 1, max: 128, value: 2 }), mem = h("input", { type: "number", min: 0.5, step: 0.5, value: 4 }), disk = h("input", { type: "number", min: 1, value: 40 }),
+        disc = h("select", null, h("option", { value: "" }, iso.isos.length ? "(none, I'll attach one later)" : "(no ISOs yet: add one under Install discs)"), iso.isos.map(i => h("option", { value: i.name }, `${i.name} (${bytes(i.size)})`))),
+        net = h("select", null, h("option", { value: "bridge" }, "On my network (gets its own address from the router)"), h("option", { value: "nat" }, "Private (shares this server's connection)")),
+        start = h("input", { type: "checkbox", checked: true });
+      modal("Create virtual machine", h("div", null, field("Name", name), field("Operating system", os),
+        h("div", { class: "grid g3" }, field("Virtual CPUs", cpus), field("Memory (GB)", mem), field("Disk (GB)", disk)),
+        field("Install disc", disc), field("Network", net), h("label", { class: "chk" }, start, "Start it now"),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "Windows 11 needs about 4 GB of memory and 64 GB of disk. The disk only uses space as the VM fills it.")),
+        [{ label: "Cancel" }, { label: "Create", primary: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/vms/create", { name: name.value.trim(), os: os.value, cpus: Number(cpus.value), memoryMB: Math.round(Number(mem.value) * 1024), diskGB: Number(disk.value), iso: disc.value, network: net.value, start: start.checked }));
+          if (r) { close(); if (r.warning) toast(r.warning, true); else toast(start.checked ? "VM created and starting" : "VM created"); load(); if (start.checked && !r.warning) setTimeout(() => openConsole(name.value.trim()), 2500); }
+          return false; } }], true);
+    }
+    function deleteForm(name) {
+      const disk = h("input", { type: "checkbox", checked: true });
+      modal(`Delete ${name}?`, h("div", null, h("p", { class: "muted" }, "The VM is removed from this server. This can't be undone."), h("label", { class: "chk" }, disk, "Also delete its virtual disk")),
+        [{ label: "Cancel" }, { label: "Delete", danger: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/vms/delete", { name, deleteDisk: disk.checked }), "Deleted"); if (r) { close(); load(); } return false; } }]);
+    }
+    async function isoLibrary() {
+      const draw = async () => {
+        const i = await api("/api/vms/isos");
+        const url = h("input", { class: "mono", placeholder: "https://cdimage.debian.org/.../debian-netinst.iso" });
+        const list = i.isos.length ? table(["File", "Size", ""], i.isos.map(f => h("tr", null, h("td", { class: "mono" }, f.name), h("td", null, bytes(f.size)),
+          h("td", { class: "act" }, h("button", { class: "sm danger", onclick: () => confirmBox(`Delete ${f.name}?`, "VMs already installed from it are not affected.", "Delete", async () => { await act(() => api("/api/vms/isos", { action: "delete", name: f.name }), "Deleted"); m.close(); isoLibrary(); }, true) }, "Delete")))), "") : h("div", { class: "empty" }, "No install discs yet.");
+        const body = h("div", null, list, h("div", { class: "gap" }), field("Download from a link (https, ends in .iso)", url),
+          h("p", { class: "muted", style: "font-size:.85rem" }, `Or copy files into ${i.dir} on the server (for example with scp or from your desktop).`));
+        return { body, url };
+      };
+      const { body, url } = await draw();
+      const m = modal("Install discs", body, [{ label: "Close" }, { label: "Download", primary: true, close: false, fn: async close => {
+        if (!url.value.trim()) return false;
+        const r = await act(() => api("/api/vms/isos", { action: "download", url: url.value.trim() }));
+        if (r && r.job) { close(); jobModal(r.job, "Downloading install disc", ok => { if (ok) toast("Download finished"); }); }
+        return false; } }], true);
+    }
   });
 };
 

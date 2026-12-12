@@ -32,6 +32,8 @@ type Config struct {
 	State        string
 	AdminGroups  []string
 	SharesFile   string
+	ISODir       string // install discs for new VMs
+	ImageDir     string // VM disks
 }
 
 type Server struct {
@@ -45,6 +47,7 @@ type Server struct {
 	metrics *metrics
 	web     fs.FS
 	version string
+	vncPort func(vm string) (int, error)
 }
 
 func newServer(cfg Config) *Server {
@@ -60,6 +63,13 @@ func newServer(cfg Config) *Server {
 		web:     sub,
 	}
 	s.admin = s.isAdmin
+	s.vncPort = s.vncWebSocketPort
+	if s.cfg.ISODir == "" {
+		s.cfg.ISODir = defaultISODir
+	}
+	if s.cfg.ImageDir == "" {
+		s.cfg.ImageDir = defaultImageDir
+	}
 	if b, err := os.ReadFile("/usr/share/aouateos/version"); err == nil {
 		s.version = strings.TrimSpace(string(b))
 	}
@@ -88,6 +98,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/firewall", s.auth(s.handleFirewallSet))
 	mux.HandleFunc("GET /api/vms", s.auth(s.handleVMs))
 	mux.HandleFunc("POST /api/vms", s.auth(s.handleVMAction))
+	mux.HandleFunc("POST /api/vms/create", s.auth(s.handleVMCreate))
+	mux.HandleFunc("POST /api/vms/delete", s.auth(s.handleVMDelete))
+	mux.HandleFunc("GET /api/vms/isos", s.auth(s.handleISOs))
+	mux.HandleFunc("POST /api/vms/isos", s.auth(s.handleISOAction))
+	mux.HandleFunc("GET /api/vms/console/{name}", s.auth(s.handleVMConsole))
+	novnc := s.serveNoVNC()
+	mux.HandleFunc("GET /novnc/", s.auth(func(w http.ResponseWriter, r *http.Request, ss *session) { novnc.ServeHTTP(w, r) }))
 	mux.HandleFunc("GET /api/containers", s.auth(s.handleContainers))
 	mux.HandleFunc("POST /api/containers", s.auth(s.handleContainerAction))
 	mux.HandleFunc("GET /api/apps", s.auth(s.handleApps))

@@ -37,6 +37,8 @@ h2 { font-size: 1rem; margin: 0 0 12px; font-weight: 600; }
 
 /* components */
 .grid { display: grid; gap: 16px; }
+.grid.g3 { grid-template-columns: repeat(3, 1fr); }
+.gap { height: 12px; }
 .g4 { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 .g2 { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }

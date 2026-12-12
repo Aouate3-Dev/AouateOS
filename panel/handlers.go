@@ -399,6 +399,17 @@ func (s *Server) handleVMAction(w http.ResponseWriter, r *http.Request, ss *sess
 	}
 	var args []string
 	switch in.Action {
+	case "eject":
+		// Take the install disc out (sdc is where the panel puts it).
+		s.audit(ss, r, "vm eject "+in.Name)
+		_, errCfg := s.cmd(30*time.Second, "virsh", "-c", "qemu:///system", "change-media", in.Name, "sdc", "--eject", "--config")
+		_, _ = s.cmd(30*time.Second, "virsh", "-c", "qemu:///system", "change-media", in.Name, "sdc", "--eject", "--live")
+		if errCfg != nil {
+			fail(w, 500, "there's no install disc to remove")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
 	case "start", "shutdown", "reboot", "destroy", "suspend", "resume":
 		args = []string{in.Action, in.Name}
 	case "autostart":
