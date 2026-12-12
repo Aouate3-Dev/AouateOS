@@ -18,6 +18,7 @@ jobs:
       - name: Static checks
         run: sudo tests/run-tests.sh   # root so nft -c can use netlink
       - uses: actions/upload-artifact@v4
+        continue-on-error: true   # storage quota must not hide test results
         with:
           name: debs
           path: build/debs/*.deb
@@ -37,6 +38,7 @@ jobs:
       - name: Build ISO
         run: scripts/build-iso.sh --native
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: iso
           path: build/*.iso
