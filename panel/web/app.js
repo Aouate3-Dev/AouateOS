@@ -41,6 +41,7 @@ const ICONS = {
   containers: "M21 8l-9-5-9 5v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8",
   tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.5-.5-2.2z",
   network: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M3 12h18|M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z",
+  snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
   apps: "M4 4h7v7H4z|M13 4h7v7h-7z|M4 13h7v7H4z|M16.5 13v7|M13 16.5h7",
   services: "M22 12h-4l-3 9L9 3l-3 9H2",
@@ -183,7 +184,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -444,6 +445,44 @@ PAGES.streaming = el => {
           h("dt", null, "Sunshine ports"), h("dd", null, yes(s.firewallSunshine, "Open to LAN", "Closed")))),
       ),
       h("p", { class: "muted" }, "Change what is installed with: sudo aouateos-setup  (Desktop step), or open ports on the Firewall page."));
+  });
+};
+
+PAGES.snapshots = el => {
+  const KINDS = { manual: ["Manual", ""], auto: ["Before updates", "warn"], weekly: ["Weekly", "ok"], fresh: ["Fresh install", "ok"], rollback: ["Before a rollback", "bad"] };
+  const load = live(el, 15000, async () => {
+    const d = await api("/api/snapshots");
+    const rows = d.items.map(i => h("tr", null,
+      h("td", { class: "mono" }, "#" + i.id), h("td", null, i.time ? new Date(i.time * 1000).toLocaleString() : "–"),
+      h("td", null, badge((KINDS[i.kind] || [i.kind])[0], (KINDS[i.kind] || [])[1])), h("td", null, i.note),
+      h("td", { class: "act" }, h("button", { class: "sm", onclick: () => rollback(i) }, "Roll back"), " ",
+        h("button", { class: "sm danger", onclick: () => confirmBox(`Delete snapshot #${i.id}?`, "You can't get this restore point back.", "Delete", async () => { await act(() => api("/api/snapshots", { action: "delete", id: i.id }), "Deleted"); load(); }, true) }, "Delete"))));
+    put(el, h("h1", null, "Snapshots"),
+      h("p", { class: "sub" }, "Restore points for the system itself. A bad update or a broken setting can be undone by rolling back."),
+      d.enabled ? null : h("div", { class: "banner" }, h("span", null, "Snapshots aren't available on this install: " + (d.reason || "unknown reason") + ".")),
+      d.enabled ? h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: createForm }, "Take a snapshot now")) : null,
+      d.enabled ? h("div", { class: "card tight" }, table(["#", "When", "Type", "What", ""], rows, "No snapshots yet.")) : null,
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("h2", null, "What a rollback covers"),
+        h("p", { class: "muted" }, "Snapshots cover the operating system: installed programs, settings in /etc, and the panel itself. Your files (/home, /srv), virtual machines, containers, Plex data and logs are kept separately and are never rolled back."),
+        h("p", { class: "muted" }, "One is taken automatically before packages change, one every Sunday, and one after the first setup. Rolling back keeps the current state as its own snapshot, so you can undo a rollback. Use Backups for your files.")));
+    function createForm() {
+      const note = h("input", { placeholder: "Before I try the new Pi-hole config" });
+      modal("Take a snapshot", h("div", null, field("What is this for? (optional)", note)),
+        [{ label: "Cancel" }, { label: "Take snapshot", primary: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/snapshots", { action: "create", note: note.value }), "Snapshot taken"); if (r) { close(); load(); } return false; } }]);
+    }
+    function rollback(i) {
+      confirmBox(`Roll back to snapshot #${i.id}?`,
+        `The system returns to how it was on ${i.time ? new Date(i.time * 1000).toLocaleString() : "that day"}. Programs and settings installed since then are removed. Your files, VMs and containers are not touched. The server must restart to finish, and the current state is kept as a snapshot so you can undo this.`,
+        "Roll back", async () => {
+          const r = await act(() => api("/api/snapshots", { action: "rollback", id: i.id }));
+          if (!r) return;
+          load();
+          modal("Restart to finish", h("p", { class: "muted" }, r.message || "Rolled back."), [{ label: "Later" },
+            { label: "Restart now", primary: true, fn: async () => { await act(() => api("/api/power", { action: "reboot" }), "Restarting…"); } }]);
+        }, true);
+    }
   });
 };
 

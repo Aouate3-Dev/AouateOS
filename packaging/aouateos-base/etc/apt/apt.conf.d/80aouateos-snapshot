@@ -1,0 +1,4 @@
+// AouateOS: take a system snapshot before packages change, so a bad update
+// can be rolled back. Quiet, skipped when the disk isn't btrfs, and never
+// allowed to block an install.
+DPkg::Pre-Invoke { "[ -x /usr/sbin/aouateos-snapshot ] && /usr/sbin/aouateos-snapshot auto >/dev/null 2>&1 || true"; };

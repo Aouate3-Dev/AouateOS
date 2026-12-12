@@ -1,0 +1,289 @@
+#!/bin/bash
+# aouateos-snapshot: snapshots of the system files, and rollback.
+#
+# The root filesystem is btrfs with the system in the @rootfs subvolume.
+# Data lives in separate subvolumes (@home, @srv, @log, @libvirt,
+# @containers, @plex) that a rollback never touches. Snapshots are kept in
+# a plain folder at the top of the btrfs volume, outside the system itself.
+#
+#   aouateos-snapshot status
+#   aouateos-snapshot list                 id|time|kind|note
+#   aouateos-snapshot create [--kind manual|weekly|fresh] [note...]
+#   aouateos-snapshot delete ID
+#   aouateos-snapshot rollback ID          then reboot
+#   aouateos-snapshot auto                 for the package-manager hook
+#   aouateos-snapshot setup-layout         install time only (creates the subvolumes)
+set -uo pipefail
+# shellcheck source=/dev/null
+. /usr/lib/aouateos/lib.sh
+
+TOPMNT=/run/aouateos/btrfs-top
+SNAPNAME=@aouateos-snapshots
+SNAPDIR=$TOPMNT/$SNAPNAME
+KEEP_AUTO=10 KEEP_WEEKLY=4 KEEP_ROLLBACK=5
+# name:mountpoint:cow
+DATA_SUBVOLS=(
+    "@home:/home:cow"
+    "@srv:/srv:cow"
+    "@log:/var/log:cow"
+    "@libvirt:/var/lib/libvirt:nocow"
+    "@containers:/var/lib/containers:cow"
+    "@plex:/var/lib/plexmediaserver:nocow"
+)
+
+die() { echo "aouateos-snapshot: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run this as root (sudo)"; }
+
+ROOT_UUID="" ROOT_SUB="" WHY=""
+root_info() {
+    local fstype fsroot
+    fstype=$(findmnt -no FSTYPE / 2>/dev/null)
+    if [ "$fstype" != btrfs ]; then
+        WHY="the system disk is ${fstype:-unknown}, not btrfs (choose btrfs when partitioning to get snapshots)"
+        return 1
+    fi
+    ROOT_UUID=$(findmnt -no UUID / 2>/dev/null)
+    fsroot=$(findmnt -no FSROOT / 2>/dev/null)
+    ROOT_SUB=${fsroot#/}
+    case $ROOT_SUB in
+        ""|*/*|*\[*) WHY="the system isn't in a top-level btrfs subvolume (like @rootfs)"; return 1 ;;
+    esac
+    [ -n "$ROOT_UUID" ] || { WHY="can't tell which disk holds the system"; return 1; }
+    return 0
+}
+
+# Home, shared folders and logs must be separate subvolumes, or a rollback
+# would also roll back your files.
+layout_ok() {
+    local m r
+    for m in /home /srv /var/log; do
+        r=$(findmnt -no FSTYPE,FSROOT "$m" 2>/dev/null) || { WHY="$m isn't its own btrfs subvolume (reinstall with the AouateOS layout)"; return 1; }
+        [[ $r == "btrfs /@"* ]] || { WHY="$m isn't its own btrfs subvolume (reinstall with the AouateOS layout)"; return 1; }
+    done
+    return 0
+}
+
+usable() { root_info && layout_ok; }
+
+mount_top() {
+    mkdir -p "$TOPMNT"
+    if ! mountpoint -q "$TOPMNT"; then
+        mount -t btrfs -o subvolid=5 "UUID=$ROOT_UUID" "$TOPMNT" || die "couldn't mount the btrfs volume"
+    fi
+    trap umount_top EXIT
+}
+umount_top() { mountpoint -q "$TOPMNT" && umount "$TOPMNT" 2>/dev/null; return 0; }
+
+take_lock() {
+    exec 8>/run/aouateos-snapshot.lock
+    flock -w 120 8 || die "another snapshot job is running"
+}
+
+clean_note() { printf '%s' "$*" | tr -d '\000-\037\177|' | cut -c1-120; }
+
+next_id() {
+    local m=0 d n
+    for d in "$SNAPDIR"/*; do
+        n=${d##*/}
+        [[ $n =~ ^[0-9]+$ ]] || continue
+        [ $((10#$n)) -gt "$m" ] && m=$((10#$n))
+    done
+    printf '%04d' $((m + 1))
+}
+
+write_info() { # ID KIND NOTE
+    printf 'time=%s\nkind=%s\nnote=%s\nkernel=%s\n' "$(date +%s)" "$2" "$3" "$(uname -r)" > "$SNAPDIR/$1.info"
+}
+info_get() { sed -n "s/^$2=//p" "$SNAPDIR/$1.info" 2>/dev/null | head -1; }
+
+list_ids() {
+    local f id
+    for f in "$SNAPDIR"/*.info; do
+        [ -e "$f" ] || continue
+        id=${f##*/}; id=${id%.info}
+        [ -d "$SNAPDIR/$id" ] && echo "$id"
+    done | sort
+}
+
+prune() {
+    local kind keep id n
+    for kind in auto weekly rollback; do
+        case $kind in auto) keep=$KEEP_AUTO ;; weekly) keep=$KEEP_WEEKLY ;; rollback) keep=$KEEP_ROLLBACK ;; esac
+        n=0
+        # newest first; delete everything past the keep count
+        while read -r id; do
+            [ "$(info_get "$id" kind)" = "$kind" ] || continue
+            n=$((n + 1))
+            if [ "$n" -gt "$keep" ]; then
+                btrfs subvolume delete "$SNAPDIR/$id" >/dev/null 2>&1 && rm -f "$SNAPDIR/$id.info"
+            fi
+        done < <(list_ids | sort -r)
+    done
+}
+
+# ---- commands ----
+
+cmd_status() {
+    if ! root_info; then echo "enabled=no"; echo "reason=$WHY"; return 0; fi
+    if ! layout_ok; then echo "enabled=no"; echo "reason=$WHY"; echo "root=$ROOT_SUB"; return 0; fi
+    echo "enabled=yes"
+    echo "root=$ROOT_SUB"
+}
+
+cmd_list() {
+    need_root
+    usable || { echo "aouateos-snapshot: $WHY" >&2; return 1; }
+    mount_top
+    local id
+    while read -r id; do
+        [ -n "$id" ] || continue
+        printf '%s|%s|%s|%s\n' "$id" "$(info_get "$id" time)" "$(info_get "$id" kind)" "$(info_get "$id" note)"
+    done < <(list_ids)
+}
+
+cmd_create() {
+    need_root
+    local kind=manual note id
+    while [ "${1:-}" = --kind ]; do kind=${2:-}; shift 2 || die "--kind needs a value"; done
+    case $kind in manual|auto|weekly|fresh) ;; *) die "kind must be manual, auto, weekly or fresh" ;; esac
+    note=$(clean_note "$*")
+    [ -n "$note" ] || note="Manual snapshot"
+    usable || die "$WHY"
+    take_lock
+    mount_top
+    mkdir -p "$SNAPDIR"
+    id=$(next_id)
+    btrfs subvolume snapshot -r "$TOPMNT/$ROOT_SUB" "$SNAPDIR/$id" >/dev/null || die "the snapshot failed"
+    write_info "$id" "$kind" "$note"
+    prune
+    echo "$id"
+}
+
+cmd_delete() {
+    need_root
+    local id=${1:-}
+    [[ $id =~ ^[0-9]{1,6}$ ]] || die "give a snapshot number"
+    id=$(printf '%04d' $((10#$id)))
+    usable || die "$WHY"
+    take_lock
+    mount_top
+    [ -d "$SNAPDIR/$id" ] || die "no snapshot $id"
+    btrfs subvolume delete "$SNAPDIR/$id" >/dev/null 2>&1 || die "couldn't delete snapshot $id (the running system may still be using it; reboot first)"
+    rm -f "$SNAPDIR/$id.info"
+    echo "Deleted $id."
+}
+
+cmd_rollback() {
+    need_root
+    local id=${1:-} newid tmp def newroot
+    [[ $id =~ ^[0-9]{1,6}$ ]] || die "give a snapshot number"
+    id=$(printf '%04d' $((10#$id)))
+    usable || die "$WHY"
+    take_lock
+    mount_top
+    [ -d "$SNAPDIR/$id" ] || die "no snapshot $id"
+    newid=$(next_id)
+    tmp=$TOPMNT/$ROOT_SUB.aouateos-new
+    if [ -e "$tmp" ]; then btrfs subvolume delete "$tmp" >/dev/null 2>&1 || die "an earlier rollback left $tmp behind"; fi
+    # A writable copy of the chosen snapshot becomes the new system.
+    btrfs subvolume snapshot "$SNAPDIR/$id" "$tmp" >/dev/null || die "couldn't copy snapshot $id"
+    # The current system is kept as its own snapshot, so the rollback can be undone.
+    if ! mv "$TOPMNT/$ROOT_SUB" "$SNAPDIR/$newid"; then
+        btrfs subvolume delete "$tmp" >/dev/null 2>&1
+        die "couldn't set the current system aside; nothing was changed"
+    fi
+    if ! mv "$tmp" "$TOPMNT/$ROOT_SUB"; then
+        mv "$SNAPDIR/$newid" "$TOPMNT/$ROOT_SUB"
+        die "couldn't put the restored system in place; the current one was kept"
+    fi
+    write_info "$newid" rollback "State before rolling back to #$id"
+    # If the volume's default subvolume is something other than the top, keep
+    # it pointing at the system (some boot loaders follow it).
+    def=$(btrfs subvolume get-default "$TOPMNT" 2>/dev/null | awk '{print $2}')
+    if [ -n "$def" ] && [ "$def" != 5 ]; then
+        newroot=$(btrfs subvolume show "$TOPMNT/$ROOT_SUB" 2>/dev/null | awk '/Subvolume ID:/ {print $NF}')
+        [ -n "$newroot" ] && btrfs subvolume set-default "$newroot" "$TOPMNT" >/dev/null 2>&1
+    fi
+    prune
+    echo "Restored snapshot $id. Reboot to start it. (Your files, VMs and containers are untouched.)"
+}
+
+# Called before package changes. Quiet, quick, never blocks the upgrade.
+cmd_auto() {
+    [ "${AOUATEOS_SNAPSHOT:-on}" = off ] && return 0
+    [ "$(id -u)" = 0 ] || return 0
+    usable || return 0
+    take_lock
+    mount_top
+    mkdir -p "$SNAPDIR"
+    local id last now
+    last=0
+    while read -r id; do
+        [ "$(info_get "$id" kind)" = auto ] && last=$(info_get "$id" time)
+    done < <(list_ids)
+    now=$(date +%s)
+    [ $((now - ${last:-0})) -ge 300 ] || return 0
+    id=$(next_id)
+    btrfs subvolume snapshot -r "$TOPMNT/$ROOT_SUB" "$SNAPDIR/$id" >/dev/null 2>&1 || return 0
+    write_info "$id" auto "Before package changes"
+    prune
+    return 0
+}
+
+# Install time, inside the new system's chroot: split data off the system
+# subvolume so snapshots and rollbacks only cover system files. Never fails
+# the install; anything it can't do is skipped and logged.
+cmd_setup_layout() {
+    need_root
+    local log=/var/lib/aouateos/snapshot-setup.log
+    mkdir -p /var/lib/aouateos
+    exec >> "$log" 2>&1
+    echo "== $(date -Is) setup-layout"
+    local line uuid opts sub top=/mnt/aouateos-top
+    line=$(awk '$2 == "/" && $3 == "btrfs" {print; exit}' /etc/fstab)
+    if [ -z "$line" ]; then echo "root isn't btrfs in fstab; nothing to do"; exit 0; fi
+    uuid=$(echo "$line" | awk '{print $1}' | sed -n 's/^UUID=//p')
+    opts=$(echo "$line" | awk '{print $4}')
+    sub=$(echo "$opts" | tr ',' '\n' | sed -n 's/^subvol=//p')
+    if [ -z "$uuid" ] || [ -z "$sub" ]; then echo "root isn't in a btrfs subvolume (uuid='$uuid' subvol='$sub'); skipping"; exit 0; fi
+    # Same options on every subvolume mount (btrfs applies them volume-wide).
+    local baseopts
+    baseopts=$(echo "$opts" | tr ',' '\n' | grep -v '^subvol=' | paste -sd, -)
+    [ -n "$baseopts" ] || baseopts=defaults
+
+    mkdir -p "$top"
+    mount -t btrfs -o subvolid=5 "UUID=$uuid" "$top" || { echo "couldn't mount the top of the volume"; exit 0; }
+    mkdir -p "$top/$SNAPNAME"
+
+    local spec name mp cow
+    for spec in "${DATA_SUBVOLS[@]}"; do
+        IFS=: read -r name mp cow <<<"$spec"
+        if grep -qE "[[:space:]]$mp[[:space:]]" /etc/fstab; then echo "$mp already in fstab"; continue; fi
+        if [ ! -d "$top/$name" ]; then
+            btrfs subvolume create "$top/$name" >/dev/null || { echo "couldn't create $name"; continue; }
+        fi
+        [ "$cow" = nocow ] && chattr +C "$top/$name" 2>/dev/null
+        mkdir -p "$mp"
+        if [ -n "$(ls -A "$mp" 2>/dev/null)" ]; then
+            if ! rsync -aHAXx "$mp"/ "$top/$name"/; then echo "copy of $mp failed; leaving it on the system subvolume"; continue; fi
+            find "$mp" -mindepth 1 -delete 2>/dev/null
+        fi
+        printf 'UUID=%s %s btrfs %s,subvol=%s 0 0\n' "$uuid" "$mp" "$baseopts" "$name" >> /etc/fstab
+        echo "$mp -> $name"
+    done
+    umount "$top" 2>/dev/null
+    rmdir "$top" 2>/dev/null
+    echo "== done"
+    exit 0
+}
+
+case "${1:-}" in
+    status) cmd_status ;;
+    list) cmd_list ;;
+    create) shift; cmd_create "$@" ;;
+    delete) shift; cmd_delete "$@" ;;
+    rollback) shift; cmd_rollback "$@" ;;
+    auto) cmd_auto ;;
+    setup-layout) cmd_setup_layout ;;
+    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

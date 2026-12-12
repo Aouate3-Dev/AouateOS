@@ -141,6 +141,10 @@ func TestInputValidation(t *testing.T) {
 		{"/api/network", `{"mode":"static","address":"192.168.1.255/24","gateway":"192.168.1.1","dns":"1.1.1.1"}`},
 		{"/api/network", `{"mode":"bridge"}`},
 		{"/api/network/backend", `{"backend":"ifupdown"}`},
+		{"/api/snapshots", `{"action":"rollback","id":"1; reboot"}`},
+		{"/api/snapshots", `{"action":"delete","id":"../../x"}`},
+		{"/api/snapshots", `{"action":"wipe","id":"1"}`},
+		{"/api/snapshots", `{"action":"create","note":"` + strings.Repeat("a", 200) + `"}`},
 		{"/api/shares", `{"name":"x","path":"/etc","readonly":false}`},
 		{"/api/shares", `{"name":"global","path":"/srv","readonly":false}`},
 		{"/api/samba/user", `{"user":"../root","password":"longenough1"}`},
@@ -153,6 +157,9 @@ func TestInputValidation(t *testing.T) {
 		}
 	}
 	for _, c := range *calls {
+		if strings.Contains(c, "aouateos-snapshot rollback") || strings.Contains(c, "aouateos-snapshot delete") {
+			t.Errorf("a rejected snapshot request still ran: %s", c)
+		}
 		if strings.Contains(c, "aouateos-net set") || strings.Contains(c, "aouateos-net use") {
 			t.Errorf("a rejected network request still ran: %s", c)
 		}
@@ -305,5 +312,45 @@ func TestParseIfaces(t *testing.T) {
 	}
 	if r := parseIfaces("not json"); r == nil || len(r) != 0 {
 		t.Errorf("bad json should give an empty list, got %v", r)
+	}
+}
+
+func TestParseSnapshots(t *testing.T) {
+	got := parseSnapshots("0001|1700000000|fresh|Fresh install\n0003|1700005000|auto|Before package changes\ngarbage\n0002|1700001000|manual|my | note\n")
+	if len(got) != 3 || got[0].ID != "0003" || got[2].ID != "0001" || got[1].Note != "my | note" || got[2].Kind != "fresh" {
+		t.Errorf("parseSnapshots: %+v", got)
+	}
+	if r := parseSnapshots(""); r == nil || len(r) != 0 {
+		t.Errorf("empty list should be [], got %v", r)
+	}
+}
+
+func TestSnapshotAPI(t *testing.T) {
+	s, calls := testServer(t)
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	if w := do(h, "GET", "/api/snapshots", "", nil, nil); w.Code != 401 {
+		t.Errorf("snapshots without login: %d", w.Code)
+	}
+	if w := do(h, "GET", "/api/snapshots", "", nil, c); w.Code != 200 || !strings.Contains(w.Body.String(), `"enabled":false`) {
+		t.Errorf("snapshots status: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/api/snapshots", `{"action":"create","note":"--kind auto  before the move"}`, hdr, c); w.Code != 200 {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/api/snapshots", `{"action":"rollback","id":"0004"}`, hdr, c); w.Code != 200 {
+		t.Errorf("rollback: %d %s", w.Code, w.Body)
+	}
+	want := map[string]bool{snapTool + " create kind auto  before the move": false, snapTool + " rollback 0004": false}
+	for _, x := range *calls {
+		if _, ok := want[x]; ok {
+			want[x] = true
+		}
+	}
+	for k, v := range want {
+		if !v {
+			t.Errorf("expected call %q in %q", k, *calls)
+		}
 	}
 }

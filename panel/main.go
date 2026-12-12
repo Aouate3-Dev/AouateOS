@@ -95,6 +95,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/tools", s.auth(s.handleTools))
 	mux.HandleFunc("POST /api/tools", s.auth(s.handleToolInstall))
 	mux.HandleFunc("GET /api/streaming", s.auth(s.handleStreaming))
+	mux.HandleFunc("GET /api/snapshots", s.auth(s.handleSnapshots))
+	mux.HandleFunc("POST /api/snapshots", s.auth(s.handleSnapshotAction))
 	mux.HandleFunc("GET /api/network", s.auth(s.handleNetwork))
 	mux.HandleFunc("POST /api/network", s.auth(s.handleNetworkSet))
 	mux.HandleFunc("POST /api/network/confirm", s.auth(s.handleNetworkConfirm))

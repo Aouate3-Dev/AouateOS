@@ -154,6 +154,14 @@ check "Toolkit installer lists bundles" "aouateos-tools list | grep -q '^pentest
 check "Network tool reports a backend" "aouateos-net status | grep -q '^backend=\\(networkd\\|networkmanager\\)'"
 check "Network tool rejects a bad gateway" "! aouateos-net check-args static 192.168.1.20/24 10.9.9.9 '1.1.1.1' >/dev/null 2>&1"
 check "Web panel network API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/network)\" = 401"
+check "System disk is btrfs (@rootfs)" "findmnt -no FSTYPE,FSROOT / | grep -q '^btrfs /@rootfs'"
+check "Data has its own subvolumes" "test \"\$(findmnt -no FSROOT /home)\" = /@home && test \"\$(findmnt -no FSROOT /srv)\" = /@srv && test \"\$(findmnt -no FSROOT /var/log)\" = /@log"
+check "VM disks are copy-on-write free" "lsattr -d /var/lib/libvirt | awk '{print \$1}' | grep -q C"
+check "Snapshots are available" "aouateos-snapshot status | grep -q '^enabled=yes'"
+check "Fresh install snapshot exists" "aouateos-snapshot list | grep -q '|fresh|'"
+check "Weekly snapshot timer on" "systemctl is-enabled aouateos-snapshot-weekly.timer"
+check "Package hook takes snapshots" "test -e /etc/apt/apt.conf.d/80aouateos-snapshot && AOUATEOS_SNAPSHOT=on aouateos-snapshot auto && aouateos-snapshot list | grep -q '|auto|'"
+check "Panel snapshots API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/snapshots)\" = 401"
 check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"
 check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
 check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"
@@ -182,6 +190,34 @@ if [ "$PROFILE" = desktop ]; then
     check "Calibration in menu"      "test -e /usr/local/share/applications/aouateos-touch-calibrate.desktop"
     check "Calibration helper packaged" "test -x /usr/lib/aouateos/touch-save && test -x /usr/bin/aouateos-touch-calibrate"
     check "Steam firewall preset"    "test -e /etc/aouateos/firewall.d/steam.nft"
+fi
+
+# --- 4. rollback: restore a snapshot, reboot, and make sure data survived -----
+if [ "$PROFILE" = headless ]; then
+    log "rollback test: snapshot, change things, roll back, reboot"
+    if sudo_vm "sh -c $(printf '%q' 'S=$(aouateos-snapshot create e2e-before) && touch /etc/e2e-marker /home/e2e-keep && aouateos-snapshot rollback "$S"')" >>"$OUT/checks.log" 2>&1; then
+        log "  PASS  Rollback command ran"
+    else
+        log "  FAIL  Rollback command ran"; fails=$((fails + 1))
+    fi
+    sudo_vm 'systemctl reboot' >/dev/null 2>&1 || true
+    sleep 45
+    up=0
+    for i in $(seq 1 60); do
+        if [ "$(ssh_vm 'cut -d. -f1 /proc/uptime' 2>/dev/null || echo 99999)" -lt 400 ]; then up=1; break; fi
+        sleep 10
+    done
+    if [ "$up" = 1 ]; then
+        log "rebooted into the restored system"
+        check "Rollback removed later changes" "! test -e /etc/e2e-marker"
+        check "Rollback kept data subvolumes" "test -e /home/e2e-keep"
+        check "Still booting from @rootfs" "findmnt -no FSTYPE,FSROOT / | grep -q '^btrfs /@rootfs'"
+        check "Pre-rollback state was kept" "aouateos-snapshot list | grep -q '|rollback|'"
+        check "Panel runs after rollback" "systemctl is-active aouateos-panel"
+    else
+        log "  FAIL  System did not come back after the rollback reboot"; fails=$((fails + 1))
+        tail -n 40 "$OUT/boot-serial.log" 2>/dev/null | tr -d '\r' | cut -c1-200 || true
+    fi
 fi
 sudo_vm aouateos-info > "$OUT/aouateos-info.txt" 2>&1 || true
 

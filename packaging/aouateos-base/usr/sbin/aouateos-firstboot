@@ -5,6 +5,9 @@
 set -uo pipefail
 
 STEPS=/usr/lib/aouateos/firstboot.d
+# Package installs during first boot shouldn't each take a snapshot; one
+# "Fresh install" snapshot is taken at the end (step 99).
+export AOUATEOS_SNAPSHOT=off
 STATE=/var/lib/aouateos/firstboot
 LOG=/var/log/aouateos-firstboot.log
 

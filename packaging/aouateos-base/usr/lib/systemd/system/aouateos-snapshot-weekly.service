@@ -1,0 +1,8 @@
+[Unit]
+Description=AouateOS weekly system snapshot
+ConditionPathExists=/usr/sbin/aouateos-snapshot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aouateos-snapshot create --kind weekly Weekly snapshot
+Nice=10
