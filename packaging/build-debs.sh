@@ -26,7 +26,7 @@ for dir in "$ROOT"/packaging/*/; do
     # The web panel is a compiled Go binary: build it into the package.
     if [ "$name" = "$DISTRO_ID-panel" ]; then
         command -v go >/dev/null || { echo "build-debs: Go is needed to build the panel (apt install golang-go)" >&2; exit 1; }
-        (cd "$ROOT/panel" && CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags "-s -w" \
+        (cd "$ROOT/panel" && CGO_ENABLED=0 GOTOOLCHAIN=local go build -buildvcs=false -trimpath -ldflags "-s -w" \
             -o "$stage/usr/sbin/$DISTRO_ID-panel" .)
     fi
 
