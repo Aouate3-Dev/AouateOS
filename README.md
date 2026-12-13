@@ -406,7 +406,11 @@ Install from **Apps** in the panel (or `sudo aouateos-app install <name>`).
 
 - **Ollama** (`ollama`): runs language models locally; API on port 11434 for your
   LAN (it has no login, so don't forward it). AMD and Intel GPUs are passed
-  through when present; NVIDIA needs `nvidia-container-toolkit` added first.
+  through when present. With an NVIDIA GPU whose driver is running, install adds
+  NVIDIA's container toolkit (downloaded from NVIDIA's package server) and
+  gives Ollama the GPU; if the driver isn't running (for example Secure Boot is
+  on) it says so and Ollama uses the CPU. If you add the driver later,
+  remove and reinstall Ollama. Check with `podman exec ollama nvidia-smi`.
   Try it: `podman exec -it ollama ollama run llama3.2`.
 - **Torrents through a VPN** (`vpn-torrent`): qBittorrent runs inside a Gluetun
   container's network, so its traffic can only leave through the VPN and stops

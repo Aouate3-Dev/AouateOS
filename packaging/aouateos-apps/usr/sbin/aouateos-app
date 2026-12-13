@@ -55,6 +55,8 @@ install_app() {
         echo "vpn-torrent needs this server to have a LAN address first" >&2
         exit 1
     fi
+    local nvidia=""
+    [ "$app" = ollama ] && nvidia=$(nvidia_device_line)
     tz=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
     puid=$(id -u "$APPUSER"); pgid=$(getent group media | cut -d: -f3)
     install -d -m 2775 -o root -g media /srv/downloads
@@ -64,7 +66,7 @@ install_app() {
             grep -q "/srv/apps/$m/$sub" "$CAT/$m.container" && \
                 install -d -o "$puid" -g "$pgid" "/srv/apps/$m/$sub"
         done
-        sed -e "s|@TZ@|$tz|g" -e "s|@PUID@|$puid|g" -e "s|@PGID@|$pgid|g" -e "s|@LANIP@|$(primary_ipv4)|g" \
+        sed -e "s|@TZ@|$tz|g" -e "s|@PUID@|$puid|g" -e "s|@PGID@|$pgid|g" -e "s|@LANIP@|$(primary_ipv4)|g" -e "s|@NVIDIA@|$nvidia|g" \
             "$CAT/$m.container" > "$UNITS/$m.container"
         image=$(sed -n 's/^Image=//p' "$UNITS/$m.container")
         log "pulling $image"
@@ -76,6 +78,33 @@ install_app() {
     # Weekly image updates for catalog apps (AutoUpdate=registry).
     systemctl enable --now podman-auto-update.timer >/dev/null 2>&1 || true
     log "$app installed"
+}
+
+# Containers reach an NVIDIA GPU through the CDI spec that NVIDIA's container
+# toolkit generates. Prints the Quadlet line to use ("" when there's no GPU
+# or no driver); progress goes to stderr.
+nvidia_device_line() {
+    has_nvidia_gpu || return 0
+    if ! nvidia-smi -L >/dev/null 2>&1; then
+        log "an NVIDIA GPU is present but its driver isn't running (Secure Boot on? driver not installed?): Ollama will use the CPU" >&2
+        return 0
+    fi
+    if ! command -v nvidia-ctk >/dev/null 2>&1; then
+        log "adding NVIDIA's container toolkit so Ollama can use the GPU" >&2
+        {
+            curl -fsSL --proto '=https' --retry 3 -o /usr/share/keyrings/nvidia-container-toolkit.asc https://nvidia.github.io/libnvidia-container/gpgkey &&
+            echo 'deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit.asc] https://nvidia.github.io/libnvidia-container/stable/deb/amd64 /' > /etc/apt/sources.list.d/nvidia-container-toolkit.list &&
+            apt-get update -q >/dev/null &&
+            DEBIAN_FRONTEND=noninteractive apt-get install -y nvidia-container-toolkit >/dev/null
+        } >&2 || { log "couldn't install the NVIDIA container toolkit: Ollama will use the CPU" >&2; return 0; }
+    fi
+    install -d /etc/cdi
+    if nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml >/dev/null 2>&1 && [ -s /etc/cdi/nvidia.yaml ]; then
+        log "NVIDIA GPU ready for containers" >&2
+        echo "AddDevice=nvidia.com/gpu=all"
+    else
+        log "couldn't set up GPU access: Ollama will use the CPU" >&2
+    fi
 }
 
 remove_app() {

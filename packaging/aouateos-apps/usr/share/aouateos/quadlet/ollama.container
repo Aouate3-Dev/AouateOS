@@ -12,9 +12,11 @@ Network=host
 Environment=OLLAMA_HOST=0.0.0.0:11434
 Environment=TZ=@TZ@
 # AMD and Intel GPUs when present ("-" skips a device that doesn't exist).
-# NVIDIA needs nvidia-container-toolkit; see the README.
+# NVIDIA: the line below is filled in at install time when an NVIDIA GPU with
+# its driver is present (it needs NVIDIA's container toolkit and a CDI spec).
 AddDevice=-/dev/kfd
 AddDevice=-/dev/dri
+@NVIDIA@
 Volume=/srv/apps/ollama:/root/.ollama
 AutoUpdate=registry
 
