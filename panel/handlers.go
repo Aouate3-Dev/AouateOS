@@ -598,50 +598,6 @@ func (s *Server) handleStreaming(w http.ResponseWriter, r *http.Request, ss *ses
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// ---- updates ----
-
-func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request, ss *session) {
-	out, _ := s.cmd(60*time.Second, "apt", "list", "--upgradable")
-	pk := []map[string]string{}
-	for _, l := range strings.Split(out, "\n") {
-		if !strings.Contains(l, "upgradable from") {
-			continue
-		}
-		f := strings.Fields(l)
-		if len(f) < 2 {
-			continue
-		}
-		name, _, _ := strings.Cut(f[0], "/")
-		old := ""
-		if i := strings.Index(l, "upgradable from: "); i >= 0 {
-			old = strings.TrimSuffix(l[i+len("upgradable from: "):], "]")
-		}
-		pk = append(pk, map[string]string{"name": name, "new": f[1], "old": old})
-	}
-	sort.Slice(pk, func(i, j int) bool { return pk[i]["name"] < pk[j]["name"] })
-	var last string
-	if fi, err := os.Stat("/var/lib/apt/periodic/update-success-stamp"); err == nil {
-		last = fi.ModTime().Format(time.RFC3339)
-	}
-	_, reboot := os.Stat("/var/run/reboot-required")
-	writeJSON(w, 200, map[string]any{"packages": pk, "lastCheck": last, "rebootNeeded": reboot == nil})
-}
-
-func (s *Server) handleUpdatesAction(w http.ResponseWriter, r *http.Request, ss *session) {
-	var in struct{ Action string }
-	if !readJSON(w, r, &in) {
-		return
-	}
-	switch in.Action {
-	case "check":
-		s.startJob(w, r, ss, "apt", "Check for updates", "apt-get", "update")
-	case "apply":
-		s.startJob(w, r, ss, "apt", "Install updates", "apt-get", "-y", "-o", "Dpkg::Options::=--force-confold", "dist-upgrade")
-	default:
-		fail(w, 400, "bad action")
-	}
-}
-
 // ---- backups ----
 
 func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request, ss *session) {

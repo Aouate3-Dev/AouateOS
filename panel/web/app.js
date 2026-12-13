@@ -992,13 +992,28 @@ PAGES.firewall = el => {
 
 PAGES.updates = el => {
   const load = live(el, 60000, async () => {
-    const u = await api("/api/updates");
-    const rows = u.packages.map(p => h("tr", null, h("td", null, p.name), h("td", { class: "mono muted" }, p.old), h("td", { class: "mono" }, p.new)));
+    const u = await api("/api/updates"), a = u.auto || {}, sn = u.snapshots || {};
+    const rows = u.packages.map(p => h("tr", null, h("td", null, p.name, " ", p.security ? badge("security", "warn") : null), h("td", { class: "mono muted" }, p.old), h("td", { class: "mono" }, p.new)));
+    const set = async (key, value) => { await act(() => api("/api/updates", { action: "set", key, value }), "Saved"); load(); };
+    const modes = [["security", "Security updates only"], ["all", "All updates"], ["off", "Off"]];
+    const restore = sn.enabled
+      ? (sn.last ? `A restore point is taken before every update. The latest was ${new Date(sn.last.time * 1000).toLocaleString()}.` : "A restore point is taken before every update.")
+      : "Restore points are not available on this disk, so an update can't be rolled back (see Snapshots).";
     put(el, h("h1", null, "Updates"), h("p", { class: "sub" }, u.lastCheck ? "Last checked " + new Date(u.lastCheck).toLocaleString() : "Not checked yet."),
       u.rebootNeeded ? h("div", { class: "banner" }, h("span", null, "A restart is needed to finish installing updates."), h("button", { onclick: powerMenu }, "Restart…")) : null,
       h("div", { class: "toolbar" }, h("button", { onclick: () => startJob("/api/updates", { action: "check" }, "Checking for updates", load) }, "Check now"),
-        u.packages.length ? h("button", { class: "primary", onclick: () => confirmBox(`Install ${u.packages.length} updates?`, "Services may restart briefly. Security updates are also installed automatically every night.", "Install", () => startJob("/api/updates", { action: "apply" }, "Installing updates", load)) }, `Install ${u.packages.length} updates`) : null),
-      h("div", { class: "card tight" }, table(["Package", "Installed", "Available"], rows, "Everything is up to date.")));
+        u.packages.length ? h("button", { class: "primary", onclick: () => confirmBox(`Install ${u.packages.length} updates?`, "A restore point is taken first. Services may restart briefly." + (u.security ? ` ${u.security} of these are security fixes.` : ""), "Install", () => startJob("/api/updates", { action: "apply" }, "Installing updates", load)) }, `Install ${u.packages.length} updates`) : null,
+        h("button", { onclick: () => confirmBox("Update apps?", "Updates Flatpak apps and pulls newer images for your container apps, which then restart.", "Update apps", () => startJob("/api/updates", { action: "apps" }, "Updating apps", load)) }, "Update apps")),
+      h("p", { class: "muted", style: "font-size:.9rem" }, restore, " ", sn.enabled ? h("a", { href: "#snapshots" }, "Restore points") : null),
+      h("div", { class: "card tight" }, table(["Package", "Installed", "Available"], rows, "Everything is up to date.")),
+      h("div", { class: "card" }, h("h2", null, "Automatic updates"),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "Choose what installs by itself every night. Updates that need a restart wait until you restart, unless you turn on automatic restarts."),
+        h("div", { class: "row wrap" }, modes.map(([val, label]) => h("button", { class: a.mode === val ? "primary" : "", disabled: a.mode === val, onclick: () => set("mode", val) }, label))),
+        h("div", { class: "row wrap", style: "margin-top:12px" },
+          h("span", { class: "muted" }, "Restart automatically when needed:"),
+          h("button", { class: a.reboot === "on" ? "primary" : "", disabled: a.reboot === "on", onclick: () => set("reboot", "on") }, "On"),
+          h("button", { class: a.reboot === "off" ? "primary" : "", disabled: a.reboot === "off", onclick: () => set("reboot", "off") }, "Off"),
+          a.reboot === "on" ? h("input", { type: "time", value: a.reboottime, onchange: ev => ev.target.value && set("reboottime", ev.target.value) }) : null)));
   });
 };
 
@@ -1013,8 +1028,41 @@ PAGES.backups = el => {
         h("button", { onclick: showList }, "Show snapshots")),
       b.error ? h("div", { class: "banner" }, b.error) : null,
       h("div", { class: "card" }, h("h2", null, "Status"), h("pre", { class: "log" }, b.status || "Backups are not set up yet. Run: sudo aouateos-backup setup /mnt/backup")),
+      h("div", { class: "card" }, h("h2", null, "Save and restore settings"),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "Save this server's settings (shares, firewall, apps, alerts, 2FA, Wi-Fi, VPN and the keys for encrypted disks) to one encrypted file. After a reinstall, restore it to get everything back. It doesn't include your files or app data; backups cover those."),
+        h("div", { class: "row wrap" }, h("button", { onclick: exportSettings }, "Save settings…"), h("button", { onclick: importSettings }, "Restore settings…"))),
       h("p", { class: "muted" }, "Cloud and SSH-server backups are encrypted before they leave this server."));
   });
+  function exportSettings() {
+    const pw = h("input", { type: "password", autocomplete: "new-password", placeholder: "At least 8 characters" }), pw2 = h("input", { type: "password", autocomplete: "new-password" });
+    modal("Save settings", h("div", null, h("p", { class: "muted" }, "The file contains secrets, so it is encrypted with a passphrase you choose. Without the passphrase it can't be opened, and it can't be recovered if you lose it."), field("Passphrase", pw), field("Type it again", pw2)),
+      [{ label: "Cancel" }, { label: "Save file", primary: true, fn: async () => {
+        if (pw.value.length < 8) { toast("Use at least 8 characters", true); return false; }
+        if (pw.value !== pw2.value) { toast("The passphrases don't match", true); return false; }
+        try {
+          const r = await fetch("/api/config/export", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify({ passphrase: pw.value }) });
+          if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) { /* not json */ } throw new Error(d.error || `Request failed (${r.status})`); }
+          const url = URL.createObjectURL(await r.blob());
+          const a = h("a", { href: url, download: `aouateos-settings-${new Date().toISOString().slice(0, 10)}.aoc` });
+          document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+          toast("Settings file saved");
+        } catch (e) { toast(e.message, true); return false; }
+      } }]);
+  }
+  function importSettings() {
+    const file = h("input", { type: "file", accept: ".aoc" }), pw = h("input", { type: "password", autocomplete: "off" });
+    modal("Restore settings", h("div", null, h("p", { class: "muted" }, "This replaces the current settings with the ones in the file. A restore point is taken first. Restart the machine afterwards so everything applies."), field("Settings file", file), field("Passphrase", pw)),
+      [{ label: "Cancel" }, { label: "Restore", danger: true, fn: async () => {
+        if (!file.files[0]) { toast("Choose the settings file", true); return false; }
+        const fd = new FormData(); fd.append("file", file.files[0]); fd.append("passphrase", pw.value);
+        try {
+          const r = await fetch("/api/config/import", { method: "POST", headers: { "X-CSRF-Token": csrf }, body: fd });
+          let d = {}; try { d = await r.json(); } catch (e) { /* not json */ }
+          if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+          toast(d.message || "Settings restored");
+        } catch (e) { toast(e.message, true); return false; }
+      } }]);
+  }
   async function showPassword() {
     try { const r = await api("/api/backup", { action: "password" }); modal("Cloud backup password", h("div", null, h("p", { class: "muted" }, "Without this password a cloud backup can't be restored. Keep a copy somewhere that isn't this server."), h("pre", { class: "log", style: "user-select:all" }, r.password)), [{ label: "Close" }]); }
     catch (e) { toast(e.message, true); }

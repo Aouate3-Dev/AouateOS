@@ -1,0 +1,138 @@
+#!/bin/bash
+# aouateos-config: save this server's settings to one encrypted file, and
+# put them back on a fresh install.
+#   aouateos-config export FILE     the passphrase is read from stdin
+#   aouateos-config import FILE     the passphrase is read from stdin
+#   aouateos-config list            what an export contains
+#
+# It saves SETTINGS, not data: panel and web-name settings, shares, firewall
+# presets, backup/alert/UPS/VPN settings, 2FA, share links, installed-app
+# definitions, Wi-Fi networks, WireGuard, and the keys for encrypted disks.
+# It does not save your files, Plex library, VMs or app data (that is what
+# backups are for), or the install choices and Samba/Linux passwords.
+# The file holds secrets, so it is encrypted with your passphrase (AES-256).
+set -uo pipefail
+
+ROOT=${AOUATEOS_CONFIG_ROOT:-}
+# Paths (relative to /) that go into an export.
+INCLUDE=(
+    etc/aouateos
+    etc/samba/aouateos-shares.conf
+    etc/wireguard
+    etc/NetworkManager/system-connections
+    etc/containers/systemd
+    etc/caddy/aouateos.d
+    etc/nut
+    etc/exports.d
+    etc/systemd/system/aouateos-panel.service.d
+    etc/systemd/system/aouateos-tunnel.service
+    var/lib/aouateos/totp.json
+    var/lib/aouateos/links.json
+    var/lib/aouateos/panel
+)
+# Never restored, even if present in the file.
+EXCLUDE=(etc/aouateos/install-choices.conf)
+MANIFEST=aouateos-config-manifest
+
+die() { echo "aouateos-config: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run this as root (sudo)"; }
+
+read_pass() {
+    local p
+    IFS= read -r p || true
+    [ "${#p}" -ge 8 ] || die "the passphrase must be at least 8 characters"
+    PASS=$p
+}
+
+existing() {
+    local p
+    for p in "${INCLUDE[@]}"; do [ -e "$ROOT/$p" ] && echo "$p"; done
+}
+
+cmd_export() {
+    local out=$1 stage paths ex=() p
+    need_root
+    [ -n "$out" ] || die "usage: export FILE"
+    read_pass
+    mapfile -t paths < <(existing)
+    [ "${#paths[@]}" -gt 0 ] || die "nothing to export"
+    stage=$(mktemp -d) || die "no temp space"
+    trap 'rm -rf "$stage"' RETURN
+    printf 'format=1\ncreated=%s\nhost=%s\n' "$(date -Is)" "$(hostname)" > "$stage/$MANIFEST"
+    for p in "${EXCLUDE[@]}"; do ex+=(--exclude="$p"); done
+    ( umask 077
+      tar -czf - "${ex[@]}" -C "$stage" "$MANIFEST" -C "${ROOT:-/}" "${paths[@]}" 2>/dev/null \
+          | AOC_PASS=$PASS openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:AOC_PASS -out "$out.new" ) \
+        || { rm -f "$out.new"; die "the export failed"; }
+    [ -s "$out.new" ] || { rm -f "$out.new"; die "the export failed"; }
+    mv "$out.new" "$out"
+    echo "saved $(printf '%s ' "${paths[@]}" | wc -w) settings folders to $out"
+}
+
+# Decrypt to a plain tar in $1; fail clearly on a wrong passphrase.
+decrypt() { # in out
+    AOC_PASS=$PASS openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:AOC_PASS -in "$1" -out "$2" 2>/dev/null \
+        || return 1
+    gzip -t "$2" 2>/dev/null
+}
+
+# Only plain files and folders under the known paths, nothing absolute or
+# with "..", no links or devices: a hostile file must not write elsewhere.
+validate() {
+    local line type name ok p
+    while IFS= read -r line; do
+        type=${line:0:1}
+        case $type in -|d) ;; *) echo "unsupported entry: $line"; return 1 ;; esac
+        name=${line#*[0-9][0-9]:[0-9][0-9] }
+        name=${name#./}
+        case $name in /*|*..*) echo "unsafe path: $name"; return 1 ;; esac
+        [ "$name" = "$MANIFEST" ] && continue
+        ok=0
+        for p in "${INCLUDE[@]}"; do
+            case $name in "$p"|"$p"/*|"$p/") ok=1 ;; esac
+        done
+        # Parent folders that tar lists on the way (etc/, var/lib/ ...).
+        case ${name%/} in etc|var|var/lib|etc/samba|etc/caddy|etc/systemd|etc/systemd/system|var/lib/aouateos) ok=1 ;; esac
+        [ $ok = 1 ] || { echo "unexpected path: $name"; return 1; }
+    done
+}
+
+cmd_import() {
+    local in=$1 tmp bad p ex=()
+    need_root
+    [ -f "$in" ] || die "no such file: $in"
+    read_pass
+    tmp=$(mktemp -d) || die "no temp space"
+    trap 'rm -rf "$tmp"' RETURN
+    chmod 700 "$tmp"
+    decrypt "$in" "$tmp/c.tgz" || die "wrong passphrase, or this isn't an AouateOS settings file"
+    tar -tzf "$tmp/c.tgz" 2>/dev/null | grep -qx "$MANIFEST" \
+        || die "this isn't an AouateOS settings file"
+    bad=$(tar -tvzf "$tmp/c.tgz" 2>/dev/null | validate) || die "refusing this file: $bad"
+    # A restore point first, so the restore itself can be undone.
+    if [ -z "$ROOT" ] && [ -x /usr/sbin/aouateos-snapshot ]; then
+        /usr/sbin/aouateos-snapshot create "Before restoring settings" >/dev/null 2>&1 || true
+    fi
+    for p in "${EXCLUDE[@]}"; do ex+=(--exclude="$p"); done
+    tar -xzf "$tmp/c.tgz" -C "${ROOT:-/}" --no-same-owner --same-permissions \
+        --exclude="$MANIFEST" "${ex[@]}" 2>/dev/null || die "the restore failed part-way; check the snapshot list"
+    if [ -z "$ROOT" ]; then
+        systemctl daemon-reload 2>/dev/null || true
+        /usr/sbin/aouateos-firewall apply >/dev/null 2>&1 || true
+        nmcli connection reload >/dev/null 2>&1 || true
+        systemctl try-reload-or-restart smbd.service caddy.service >/dev/null 2>&1 || true
+    fi
+    echo "settings restored. Restart the machine to apply everything; sign in to the panel again."
+}
+
+cmd_list() {
+    local p
+    for p in "${INCLUDE[@]}"; do [ -e "$ROOT/$p" ] && echo "/$p"; done
+}
+
+case "${1:-}" in
+export) shift; [ $# -eq 1 ] || die "usage: export FILE"; cmd_export "$1" ;;
+import) shift; [ $# -eq 1 ] || die "usage: import FILE"; cmd_import "$1" ;;
+list) cmd_list ;;
+*) die "usage: aouateos-config export FILE | import FILE | list" ;;
+esac

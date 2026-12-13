@@ -183,6 +183,10 @@ check "History API needs login"     "test \"\$(curl -sk -m 10 -o /dev/null -w '%
 check "Machine never sleeps by default" "aouateos-hw status | grep -q '^sleep=off' && test \"\$(systemctl is-enabled sleep.target 2>&1)\" = masked"
 check "Lid is ignored by default"       "grep -q '^HandleLidSwitch=ignore' /etc/systemd/logind.conf.d/50-aouateos-power.conf"
 check "Settings tool rejects bad input" "! aouateos-hw set foo bar && ! aouateos-hw set lid suspend"
+check "Update settings default to security-only" "aouateos-update status | grep -q '^mode=security'"
+check "Update settings reject bad input" "! aouateos-update set mode everything && ! aouateos-update set reboottime 25:99"
+check "Settings export refuses a short passphrase" "! echo short | aouateos-config export /tmp/x.aoc"
+check "Settings export and restore round-trip" "echo 'e2e passphrase' | aouateos-config export /tmp/e2e.aoc && test -s /tmp/e2e.aoc && echo 'e2e passphrase' | aouateos-config import /tmp/e2e.aoc && ! echo 'wrong passphrase' | aouateos-config import /tmp/e2e.aoc"
 check "Settings API needs login"     "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/settings)\" = 401"
 for api in health notify wifi tailscale; do
 check "$api API needs login"       "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/$api)\" = 401"

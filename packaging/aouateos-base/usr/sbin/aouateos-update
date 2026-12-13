@@ -1,0 +1,87 @@
+#!/bin/bash
+# aouateos-update: automatic-update settings and app updates.
+#   aouateos-update status                 mode=, reboot=, reboottime=
+#   aouateos-update set mode security|all|off
+#   aouateos-update set reboot on|off
+#   aouateos-update set reboottime HH:MM
+#   aouateos-update apply                  rewrite the apt settings from the saved ones
+#   aouateos-update apps                   update Flatpak apps and catalog app containers
+#
+# Modes: "security" installs Debian security updates every night (the
+# default), "all" installs every update from every enabled repository, "off"
+# only refreshes the package lists. A system snapshot is taken before any
+# package changes (see aouateos-snapshot), so an update can be rolled back.
+set -uo pipefail
+
+CONF=${AOUATEOS_UPDATE_CONF:-/etc/aouateos/updates.conf}
+DROPIN=${AOUATEOS_UPDATE_DROPIN:-/etc/apt/apt.conf.d/53aouateos-auto-updates}
+
+die() { echo "aouateos-update: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run this as root (sudo)"; }
+
+val() { # key default
+    local v
+    v=$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n1)
+    echo "${v:-$2}"
+}
+
+save() { # key value
+    mkdir -p "$(dirname "$CONF")"
+    { grep -v "^$1=" "$CONF" 2>/dev/null; echo "$1=$2"; } > "$CONF.new" || die "can't save settings"
+    mv "$CONF.new" "$CONF"
+}
+
+apply() {
+    local mode reboot rtime
+    mode=$(val mode security); reboot=$(val reboot off); rtime=$(val reboottime 04:00)
+    mkdir -p "$(dirname "$DROPIN")"
+    {
+        echo "// AouateOS: written by aouateos-update from $CONF. Edit the settings, not this file."
+        if [ "$mode" = off ]; then
+            echo 'APT::Periodic::Unattended-Upgrade "0";'
+        else
+            echo 'APT::Periodic::Unattended-Upgrade "1";'
+        fi
+        [ "$mode" = all ] && echo 'Unattended-Upgrade::Origins-Pattern { "origin=*"; };'
+        if [ "$reboot" = on ]; then
+            echo 'Unattended-Upgrade::Automatic-Reboot "true";'
+            echo "Unattended-Upgrade::Automatic-Reboot-Time \"$rtime\";"
+        else
+            echo 'Unattended-Upgrade::Automatic-Reboot "false";'
+        fi
+    } > "$DROPIN.new" || die "can't write $DROPIN"
+    mv "$DROPIN.new" "$DROPIN"
+}
+
+case "${1:-status}" in
+status)
+    echo "mode=$(val mode security)"
+    echo "reboot=$(val reboot off)"
+    echo "reboottime=$(val reboottime 04:00)" ;;
+apply) need_root; apply ;;
+set)
+    [ $# -eq 3 ] || die "usage: set KEY VALUE"
+    need_root
+    case "$2:$3" in
+        mode:security|mode:all|mode:off) save mode "$3" ;;
+        reboot:on|reboot:off) save reboot "$3" ;;
+        reboottime:*)
+            [[ $3 =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || die "time must look like 04:00"
+            save reboottime "$3" ;;
+        *) die "unknown setting or value" ;;
+    esac
+    apply ;;
+apps)
+    need_root
+    rc=0
+    if command -v flatpak >/dev/null 2>&1; then
+        echo "== Flatpak apps"
+        flatpak update -y --noninteractive || rc=1
+    fi
+    if command -v podman >/dev/null 2>&1; then
+        echo "== App containers"
+        podman auto-update || rc=1
+    fi
+    exit $rc ;;
+*) die "usage: aouateos-update status|set KEY VALUE|apply|apps" ;;
+esac

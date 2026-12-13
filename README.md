@@ -179,6 +179,14 @@ GitHub Actions runs both profiles on every push after building the ISO, and
 uploads the serial console and first-boot logs. Locally you need
 `qemu-system-x86 qemu-utils ovmf xorriso sshpass` and KVM.
 
+## Updates
+
+The panel's **Updates** page lists what can be updated (security fixes are marked), installs it, and updates your Flatpak and container apps. A restore point is taken automatically before packages change, so a bad update can be rolled back from the Snapshots page. Under **Automatic updates** you choose what installs by itself every night: security updates only (the default), all updates, or none, and whether the machine restarts itself at a set time when an update needs it. From a shell: `aouateos-update status|set|apps`.
+
+## Save and restore settings
+
+On the **Backups** page, **Save settings** downloads one file that holds this server's settings: shares, firewall presets, backup, alert, UPS and VPN settings, installed-app definitions, 2FA, share links, Wi-Fi and WireGuard, and the keys for encrypted disks. Because that is secret, the file is encrypted with a passphrase you choose (AES-256); keep the passphrase, it can't be recovered. After a reinstall, **Restore settings** puts it all back (a restore point is taken first). It saves settings only: your files, Plex library, VMs and app data come from your backups, and Linux and Samba passwords are not included. From a shell: `aouateos-config export FILE` / `import FILE` (the passphrase is read from standard input).
+
 ## Backups
 
 `sudo aouateos-backup setup /mnt/backup` (or `user@host:/path`) sets up
