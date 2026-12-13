@@ -43,3 +43,4 @@ memtest86+
 atop
 sysstat
 tmux
+timeshift
