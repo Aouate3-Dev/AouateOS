@@ -59,3 +59,27 @@ Description: Send alerts to your phone?
  crashed service) through ntfy.sh, a free push service. First boot
  generates a private topic; subscribe to it in the ntfy app (shown by
  'aouateos-info'). Alerts contain the hostname and a short message.
+
+Template: aouateos/wifi-ssid
+Type: string
+Default:
+Description: Wi-Fi network name (leave empty to skip):
+ This machine has Wi-Fi and no network cable is connected. First boot
+ downloads Steam, your chosen toolkits and updates, so it needs a network.
+ Enter the name of your Wi-Fi network to connect on first boot, or leave
+ this empty to plug in a cable or set up Wi-Fi later (Network page in the
+ web panel, or: sudo aouateos-wifi console).
+
+Template: aouateos/wifi-pass
+Type: password
+Description: Wi-Fi password (leave empty for an open network):
+ 8 to 63 characters (or a 64-digit hex key). It is saved only in the
+ network settings of the new system, readable by root.
+
+Template: aouateos/wifi-invalid
+Type: error
+Description: That Wi-Fi name or password isn't valid
+ The network name can be up to 32 characters. A WPA password is 8 to 63
+ characters (or 64 hex digits). Please try again, or leave the name empty
+ to skip Wi-Fi for now.
+

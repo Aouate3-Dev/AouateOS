@@ -106,6 +106,7 @@ qfail=0
 for q in $(sed -n 's/^Template: //p' iso/config/includes.installer/aouateos.templates); do
     for prof in headless desktop; do
         [ "$q" = aouateos/gamer-autologin ] && [ "$prof" = headless ] && continue
+        [ "$q" = aouateos/wifi-invalid ] && continue   # an error dialog, not a question
         grep -q "^aouateos $q " "tests/preseed/$prof.cfg" || { bad "tests/preseed/$prof.cfg doesn't answer $q (the e2e install would wait forever)"; qfail=1; }
     done
 done

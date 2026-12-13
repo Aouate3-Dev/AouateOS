@@ -16,6 +16,11 @@ if [ -e "$NETDIR/10-br0.netdev" ]; then
     exit 0
 fi
 
+# A Wi-Fi login chosen in the installer: give it time to connect, so the
+# Wi-Fi link (not an unplugged cable port) is picked as the primary one.
+if grep -qs '^[[:space:]]*wpa-ssid' "$IFACES"; then
+    for _ in $(seq 1 30); do [ -n "$(ip -o -4 route show default 2>/dev/null)" ] && break; sleep 2; done
+fi
 nic=$(primary_iface)
 [ -n "$nic" ] && [ "$nic" != br0 ] || { log "no physical NIC found"; exit 1; }
 # Wi-Fi can't be bridged. Let NetworkManager run the link; VMs use the NAT network.
