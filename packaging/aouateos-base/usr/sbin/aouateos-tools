@@ -26,6 +26,7 @@ android-studio|1|Android Studio (Flatpak), adb and fastboot, JDK
 makers|1|Electronics and CAD: KiCad, FreeCAD, OpenSCAD, Inkscape, GIMP, Wireshark
 fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer, Cura, Blender, MeshLab, LinuxCNC, Printrun
 repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
+kicad-3d|1|KiCad 3D models for the board viewer and renders (large download, about 1 GB)
 printserver|0|Machine control server: OctoPrint (3D printers), CNCjs (GRBL mills and lasers), serial-port fixes
 '
 
@@ -243,6 +244,10 @@ EOF
         log "Repair bench: boardview = openboardview (open .brd/.bdv/.fz/.cad files you own),"
         log "PCB = kicad / librepcb / gerbv, logic analyzers = pulseview, scopes = pyvisa (USBTMC)."
         log "Log out and back in once so the new group access applies." ;;
+    kicad-3d)
+        apt_install_available kicad kicad-packages3d || return 1
+        command -v kicad >/dev/null 2>&1 || { log "KiCad isn't installed; install the repair bundle first"; return 1; }
+        log "KiCad 3D models installed" ;;
     printserver)
         serial_fixes
         apt_install_available pipx nodejs npm python3-venv python3-dev build-essential libyaml-dev

@@ -252,6 +252,7 @@ step_toolkits() {
         makers "Electronics and CAD (KiCad, FreeCAD, OpenSCAD, Inkscape)" \
         fabrication "3D printing and CNC desktop (PrusaSlicer, OrcaSlicer, Cura, LinuxCNC)" \
         repair "Electronics repair bench (OpenBoardView, KiCad, PulseView, scope tools; needs a desktop)" \
+        kicad-3d "KiCad 3D models (about 1 GB download; needs a desktop)" \
         printserver "Machine control server (OctoPrint, CNCjs for printers, mills, lasers)") || return 1
     t=$(echo "$t" | xargs)
     [ "$t" = "$(echo "${TOOLKITS:-}" | xargs)" ] || NEW[toolkits]=$t
