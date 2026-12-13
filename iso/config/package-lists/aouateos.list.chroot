@@ -13,5 +13,14 @@ firmware-misc-nonfree
 firmware-realtek
 firmware-intel-graphics
 firmware-amd-graphics
+firmware-iwlwifi
+firmware-atheros
+firmware-brcm80211
+firmware-mediatek
+firmware-sof-signed
+bluez
+fwupd
+power-profiles-daemon
+mokutil
 intel-microcode
 amd64-microcode

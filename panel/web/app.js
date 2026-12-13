@@ -34,6 +34,7 @@ function icon(path) {
   return s;
 }
 const ICONS = {
+  settings: "M12 8a4 4 0 100 8 4 4 0 000-8z|M12 2v3|M12 19v3|M2 12h3|M19 12h3|M5 5l2 2|M17 17l2 2|M19 5l-2 2|M7 17l-2 2",
   history: "M3 3v18h18|M7 15l4-5 3 3 5-7",
   dashboard: "M3 3h7v9H3z|M14 3h7v5h-7z|M14 12h7v9h-7z|M3 16h7v5H3z",
   storage: "M3 12h18|M5 4h14l2 8v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7z|M7 16h.01|M11 16h.01",
@@ -195,7 +196,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["settings", "Settings"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -721,6 +722,35 @@ PAGES.ups = el => {
         h("div", { class: "grid g4" }, tile("Status", onBatt ? "On battery" : /OL/.test(st) ? "On mains power" : st || "–"), tile("Battery", (r["battery.charge"] || "–") + "%"),
           tile("Runtime left", dur(r["battery.runtime"])), tile("Load", (r["ups.load"] || "–") + "%")),
         h("p", { class: "muted", style: "font-size:.9rem" }, [r["ups.mfr"], r["ups.model"]].filter(Boolean).join(" "))] : null);
+  });
+};
+
+PAGES.settings = el => {
+  const load = live(el, 20000, async () => {
+    const d = await api("/api/settings"), v = d.values || {};
+    const set = async (key, value, ok) => {
+      if (key === "printing" && value === "on") { startJob("/api/settings", { key, value }, "Turning on printing", load); return; }
+      await act(() => api("/api/settings", { key, value }), ok || "Saved"); load();
+    };
+    const choice = (title, blurb, key, opts, disabled) => h("div", { class: "card" }, h("h2", null, title), h("p", { class: "muted", style: "font-size:.9rem" }, blurb),
+      h("div", { class: "row wrap" }, opts.map(([val, label]) => h("button", { class: v[key] === val ? "primary" : "", disabled: disabled || v[key] === val, onclick: () => set(key, val) }, label))));
+    const unavailable = what => h("div", { class: "card" }, h("h2", null, what), h("p", { class: "muted" }, "Not available on this machine."));
+    put(el, h("h1", null, "Settings"), h("p", { class: "sub" }, "Power and hardware. By default this machine never sleeps and ignores the lid, so your services and game streams keep running."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "grid g2" },
+        choice("Sleep", "Allow the machine to suspend. Leave off for a server; turn on for a laptop you carry around.", "sleep", [["off", "Never sleep"], ["on", "Allow sleep"]]),
+        choice("Closing the lid", v.sleep === "on" ? "What happens when the lid closes." : "Turn sleep on first to be able to suspend when the lid closes.", "lid", [["ignore", "Keep running"], ["suspend", "Suspend"]], v.sleep !== "on"),
+        choice("Power button", "A short press of the power button.", "powerkey", [["poweroff", "Shut down"], ["ignore", "Do nothing"]]),
+        v.profile && v.profile !== "unavailable" ? choice("Power profile", "Performance uses more power and runs hotter; power saver is for battery.", "profile", [["power-saver", "Power saver"], ["balanced", "Balanced"], ["performance", "Performance"]]) : unavailable("Power profile"),
+        v.bluetooth !== "absent" ? choice("Bluetooth", "Headsets, controllers and keyboards.", "bluetooth", [["on", "On"], ["off", "Off"]]) : unavailable("Bluetooth"),
+        choice("Printing", v.printing === "absent" ? "Not installed yet. Turning it on installs the print system (CUPS), reachable from this machine only." : "Print system (CUPS), reachable from this machine only.", "printing", [["on", v.printing === "absent" ? "Install and turn on" : "On"], ["off", "Off"]]),
+        h("div", { class: "card" }, h("h2", null, "Firmware updates"), h("p", { class: "muted", style: "font-size:.9rem" }, "BIOS, SSD and device firmware from the Linux Vendor Firmware Service. Some updates finish at the next restart."),
+          v.fwupd === "yes" ? h("div", { class: "row wrap" }, h("button", { onclick: () => startJob("/api/settings/firmware", { action: "check" }, "Checking for firmware updates") }, "Check"),
+            h("button", { class: "primary", onclick: () => confirmBox("Install firmware updates?", "Keep the machine plugged in and don't turn it off while this runs.", "Install", () => startJob("/api/settings/firmware", { action: "update" }, "Installing firmware updates")) }, "Install updates")) : h("p", { class: "muted" }, "fwupd isn't installed.")),
+        h("div", { class: "card" }, h("h2", null, "This machine"), h("dl", { class: "kv" },
+          h("dt", null, "Type"), h("dd", null, v.laptop === "yes" ? `Laptop, battery ${v.battery}% (${(v.charging || "").toLowerCase()})` : "Desktop or server"),
+          h("dt", null, "Secure Boot"), h("dd", null, { on: "On", off: "Off", bios: "Not used (legacy BIOS boot)", unknown: "Unknown" }[v.secureboot] || "–")),
+          v.secureboot === "on" ? h("p", { class: "muted", style: "font-size:.85rem" }, "Secure Boot is on. The NVIDIA driver can't load with it, so it isn't installed automatically. Turn Secure Boot off in the firmware settings if you want it.") : null)));
   });
 };
 

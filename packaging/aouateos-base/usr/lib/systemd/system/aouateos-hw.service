@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply AouateOS power and hardware settings
+After=power-profiles-daemon.service systemd-logind.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aouateos-hw apply
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

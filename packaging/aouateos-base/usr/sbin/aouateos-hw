@@ -1,0 +1,141 @@
+#!/bin/bash
+# aouateos-hw — power and hardware settings for a server that may also be a
+# laptop. Defaults: the machine never sleeps and ignores the lid, so
+# services and game streams keep running.
+#
+#   aouateos-hw status               key=value lines
+#   sudo aouateos-hw set KEY VALUE   change one setting (keys below)
+#   sudo aouateos-hw apply           write the saved settings to the system
+#   sudo aouateos-hw firmware check|update   firmware updates (fwupd)
+#
+# Keys:  sleep on|off            allow suspend and hibernate
+#        lid ignore|suspend      closing the lid (suspend needs sleep on)
+#        powerkey poweroff|ignore   short press of the power button
+#        profile power-saver|balanced|performance
+#        bluetooth on|off
+#        printing on|off         installs the print system when first turned on
+set -euo pipefail
+CONF=/etc/aouateos/hw.conf
+DROPIN=/etc/systemd/logind.conf.d/50-aouateos-power.conf
+die() { echo "aouateos-hw: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run with sudo"; }
+
+get() { { grep -m1 "^$1=" "$CONF" 2>/dev/null | cut -d= -f2-; } || true; }
+val() { local v; v=$(get "$1"); echo "${v:-$2}"; }
+save() { # key value
+    install -d -m 0755 /etc/aouateos
+    touch "$CONF"
+    { grep -v "^$1=" "$CONF" || true; echo "$1=$2"; } > "$CONF.new"
+    mv "$CONF.new" "$CONF"
+    chmod 0644 "$CONF"
+}
+
+apply_power() {
+    local sleep lid pk
+    sleep=$(val sleep off); lid=$(val lid ignore); pk=$(val powerkey poweroff)
+    [ "$sleep" = off ] && lid=ignore
+    install -d -m 0755 "$(dirname "$DROPIN")"
+    {
+        echo "# Written by aouateos-hw; change it on the panel's Settings page."
+        echo "[Login]"
+        echo "HandleLidSwitch=$lid"
+        echo "HandleLidSwitchExternalPower=$lid"
+        echo "HandleLidSwitchDocked=ignore"
+        echo "HandlePowerKey=$pk"
+        echo "HandleSuspendKey=$([ "$sleep" = on ] && echo suspend || echo ignore)"
+        echo "HandleHibernateKey=ignore"
+        echo "IdleAction=ignore"
+    } > "$DROPIN"
+    if [ "$sleep" = on ]; then
+        systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
+    else
+        systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
+    fi
+    if [ -d /run/systemd/system ]; then systemctl kill -s HUP systemd-logind 2>/dev/null || true; fi
+}
+
+apply_runtime() { # the power profile does not survive a reboot on its own
+    local p; p=$(get profile)
+    if [ -n "$p" ] && command -v powerprofilesctl >/dev/null 2>&1; then
+        powerprofilesctl set "$p" >/dev/null 2>&1 || true
+    fi
+}
+
+secureboot() {
+    [ -d /sys/firmware/efi ] || { echo bios; return; }
+    if command -v mokutil >/dev/null 2>&1; then
+        case "$(mokutil --sb-state 2>/dev/null)" in
+            *enabled*) echo on ;; *disabled*) echo off ;; *) echo unknown ;;
+        esac
+    else echo unknown; fi
+}
+
+svc_state() { # unit
+    systemctl cat "$1" >/dev/null 2>&1 || { echo absent; return; }
+    if systemctl is-enabled "$1" >/dev/null 2>&1; then echo on; else echo off; fi
+}
+
+status() {
+    local sleep; sleep=$(val sleep off)
+    echo "sleep=$sleep"
+    echo "lid=$([ "$sleep" = off ] && echo ignore || val lid ignore)"
+    echo "powerkey=$(val powerkey poweroff)"
+    if command -v powerprofilesctl >/dev/null 2>&1 && p=$(powerprofilesctl get 2>/dev/null); then echo "profile=$p"; else echo "profile=unavailable"; fi
+    echo "bluetooth=$(svc_state bluetooth.service)"
+    echo "printing=$(svc_state cups.service)"
+    echo "secureboot=$(secureboot)"
+    if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
+        echo "laptop=yes"
+        b=$(ls -d /sys/class/power_supply/BAT* | head -1)
+        echo "battery=$(cat "$b/capacity" 2>/dev/null || echo 0)"
+        echo "charging=$(cat "$b/status" 2>/dev/null || echo unknown)"
+    else
+        echo "laptop=no"
+    fi
+    echo "fwupd=$(command -v fwupdmgr >/dev/null 2>&1 && echo yes || echo no)"
+}
+
+case "${1:-status}" in
+status) status ;;
+apply) need_root; apply_power; apply_runtime ;;
+set)
+    [ $# -eq 3 ] || die "usage: set KEY VALUE"
+    need_root
+    key=$2; v=$3
+    case "$key:$v" in
+        sleep:on) save sleep on; apply_power ;;
+        sleep:off) save sleep off; save lid ignore; apply_power ;;
+        lid:ignore) save lid ignore; apply_power ;;
+        lid:suspend)
+            [ "$(val sleep off)" = on ] || die "turn sleep on first; suspend is off"
+            save lid suspend; apply_power ;;
+        powerkey:poweroff|powerkey:ignore) save powerkey "$v"; apply_power ;;
+        profile:power-saver|profile:balanced|profile:performance)
+            command -v powerprofilesctl >/dev/null 2>&1 || die "power profiles aren't available on this machine"
+            powerprofilesctl set "$v" || die "this machine doesn't support the $v profile"
+            save profile "$v" ;;
+        bluetooth:on|bluetooth:off)
+            systemctl cat bluetooth.service >/dev/null 2>&1 || die "Bluetooth support isn't installed"
+            if [ "$v" = on ]; then systemctl enable --now bluetooth.service; else systemctl disable --now bluetooth.service; fi ;;
+        printing:on)
+            if ! systemctl cat cups.service >/dev/null 2>&1; then
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cups >/dev/null || die "couldn't install the print system"
+            fi
+            systemctl enable --now cups.socket cups.service >/dev/null 2>&1 || true ;;
+        printing:off)
+            systemctl disable --now cups.socket cups.path cups.service >/dev/null 2>&1 || true ;;
+        *) die "unknown setting or value: $key $v" ;;
+    esac
+    ;;
+firmware)
+    need_root
+    command -v fwupdmgr >/dev/null 2>&1 || die "fwupd isn't installed"
+    case "${2:-}" in
+        check)
+            fwupdmgr refresh --force || echo "(couldn't refresh the firmware list; is the server online?)"
+            fwupdmgr get-updates || echo "No firmware updates are available for this machine." ;;
+        update) fwupdmgr update -y --no-reboot-check || echo "Nothing was updated." ;;
+        *) die "usage: firmware check|update" ;;
+    esac ;;
+*) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

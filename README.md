@@ -236,6 +236,19 @@ small login helper sets the same wallpaper the first time each user signs in
 (after that it leaves your choice alone), and the login screens (SDDM and
 Slick Greeter) use the AouateOS background.
 
+## Settings (power and hardware)
+
+The **Settings** page (or `sudo aouateos-hw`) controls what a laptop or desktop
+does when nobody is at it. By default the machine **never sleeps**, ignores
+the lid and runs services all the time. You can allow sleep, make the lid
+suspend, change the power button, pick a power profile, switch Bluetooth and
+printing on or off, and check for firmware updates (fwupd). It also shows
+whether this is a laptop (with battery level) and whether Secure Boot is on.
+
+Secure Boot and the NVIDIA driver don't mix: with Secure Boot on, the driver
+module would not load, so the installer skips it and says so in the first-boot
+log. Turn Secure Boot off in the firmware settings to use it.
+
 ## Layout
 
 ```
