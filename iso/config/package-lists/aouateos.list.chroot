@@ -22,5 +22,8 @@ bluez
 fwupd
 power-profiles-daemon
 mokutil
+wpasupplicant
+iw
+rfkill
 intel-microcode
 amd64-microcode

@@ -1,0 +1,184 @@
+#!/bin/bash
+# aouateos-wifi — join Wi-Fi networks (uses NetworkManager, installed on demand).
+#
+#   aouateos-wifi status                 device, state, connected network
+#   aouateos-wifi scan                   nearby networks: SSID<TAB>signal<TAB>security
+#   sudo aouateos-wifi connect "SSID"    password on standard input (empty line for an open network)
+#   sudo aouateos-wifi forget "SSID"
+#   sudo aouateos-wifi saved             remembered networks
+#   sudo aouateos-wifi console           ask for network and password (console use)
+#   sudo aouateos-wifi adopt IFACE       first boot: move a Wi-Fi link set up by the installer to NetworkManager
+set -uo pipefail
+# shellcheck source=/dev/null
+[ -r /usr/lib/aouateos/lib.sh ] && . /usr/lib/aouateos/lib.sh
+CONNDIR=/etc/NetworkManager/system-connections
+die() { echo "aouateos-wifi: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run with sudo"; }
+
+wifi_dev() {
+    local d
+    for d in /sys/class/net/*; do
+        if [ -d "$d/wireless" ] || [ -d "$d/phy80211" ]; then basename "$d"; return 0; fi
+    done
+    return 1
+}
+valid_ssid() { # 1..32 bytes, no control characters
+    local s=$1
+    [ -n "$s" ] && [ "${#s}" -le 32 ] && [ "$(printf %s "$s" | wc -c)" -le 32 ] && ! printf %s "$s" | LC_ALL=C grep -q '[[:cntrl:]]'
+}
+nm_ready() {
+    command -v nmcli >/dev/null 2>&1 || return 1
+    systemctl is-active --quiet NetworkManager.service
+}
+ensure_nm() {
+    need_root
+    if ! command -v nmcli >/dev/null 2>&1; then
+        echo "Installing NetworkManager..."
+        DEBIAN_FRONTEND=noninteractive apt-get install -y network-manager >/dev/null || die "couldn't install NetworkManager"
+    fi
+    systemctl enable --now NetworkManager.service >/dev/null 2>&1 || die "couldn't start NetworkManager"
+    nmcli radio wifi on >/dev/null 2>&1 || true
+    local _; for _ in 1 2 3 4 5 6 7 8; do nm_ready && nmcli -t -f DEVICE,TYPE device 2>/dev/null | grep -q ':wifi$' && return 0; sleep 1; done
+    return 0
+}
+esc() { printf %s "$1" | sed -e 's/\\/\\\\/g' -e 's/;/\;/g'; }
+connid() { printf 'aouateos-%s' "$(printf %s "$1" | sha1sum | cut -c1-10)"; }
+
+write_conn() { # ssid psk(optional) keymgmt iface-or-empty
+    local ssid=$1 psk=$2 km=$3 dev=${4:-} id file uuid
+    id=$(connid "$ssid"); file="$CONNDIR/$id.nmconnection"
+    uuid=$(cat /proc/sys/kernel/random/uuid)
+    install -d -m 0755 "$CONNDIR"
+    ( umask 077
+      {
+        echo "[connection]"
+        echo "id=$(esc "$ssid")"
+        echo "uuid=$uuid"
+        echo "type=wifi"
+        [ -n "$dev" ] && echo "interface-name=$dev"
+        echo "autoconnect=true"
+        echo
+        echo "[wifi]"
+        echo "mode=infrastructure"
+        echo "ssid=$(esc "$ssid")"
+        if [ -n "$psk" ]; then
+            echo
+            echo "[wifi-security]"
+            echo "key-mgmt=$km"
+            echo "psk=$psk"
+        fi
+        echo
+        echo "[ipv4]"
+        echo "method=auto"
+        echo
+        echo "[ipv6]"
+        echo "method=auto"
+      } > "$file" )
+    chmod 0600 "$file"
+    echo "$id"
+}
+
+case "${1:-status}" in
+status)
+    dev=$(wifi_dev) || { echo "available=no"; exit 0; }
+    echo "available=yes"; echo "device=$dev"
+    if nm_ready; then
+        echo "manager=yes"
+        cur=$(nmcli -t -f ACTIVE,SSID,SIGNAL device wifi list ifname "$dev" 2>/dev/null | grep '^yes:' | head -1)
+        if [ -n "$cur" ]; then
+            rest=${cur#yes:}; echo "connected=${rest%:*}"; echo "signal=${rest##*:}"
+        fi
+        echo "state=$(nmcli -t -f DEVICE,STATE device 2>/dev/null | awk -F: -v d="$dev" '$1==d{print $2}')"
+    else
+        echo "manager=no"
+    fi
+    ;;
+scan)
+    need_root
+    wifi_dev >/dev/null || die "no Wi-Fi adapter found"
+    ensure_nm
+    nmcli device wifi rescan >/dev/null 2>&1 || true
+    sleep 2
+    nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null | awk -F: '
+        { sec=$NF; sig=$(NF-1); ssid=$1; for (i=2;i<=NF-2;i++) ssid=ssid ":" $i; gsub(/\\:/, ":", ssid)
+          if (ssid=="") next
+          if (!(ssid in best) || sig+0 > best[ssid]+0) { best[ssid]=sig; s[ssid]=(sec==""?"open":sec) } }
+        END { for (k in best) printf "%s\t%s\t%s\n", k, best[k], s[k] }' | sort -t$'\t' -k2 -nr
+    ;;
+connect)
+    need_root
+    ssid=${2:-}; valid_ssid "$ssid" || die "bad network name"
+    IFS= read -r pw || true
+    dev=$(wifi_dev) || die "no Wi-Fi adapter found"
+    ensure_nm
+    if [ -n "$pw" ]; then
+        if [[ "$pw" =~ ^[0-9a-fA-F]{64}$ ]] || { [ "${#pw}" -ge 8 ] && [ "${#pw}" -le 63 ] && [[ "$pw" =~ ^[[:print:]]+$ ]]; }; then :; else die "a Wi-Fi password is 8 to 63 characters"; fi
+        sec=$(nmcli -t -f SSID,SECURITY device wifi list 2>/dev/null | grep -F "$ssid:" | head -1)
+        case "$sec" in *802.1X*) die "that network uses company (802.1X) sign-in, which isn't supported here" ;; esac
+        km=wpa-psk
+        case "$sec" in *WPA3*) case "$sec" in *WPA2*) ;; *) km=sae ;; esac ;; esac
+    else
+        km=""
+    fi
+    id=$(write_conn "$ssid" "$pw" "$km" "") || die "couldn't save the network"
+    nmcli connection reload >/dev/null 2>&1 || true
+    if timeout 45 nmcli connection up "$id" ifname "$dev" >/dev/null 2>&1; then
+        echo "Connected to $ssid"
+    else
+        rm -f "$CONNDIR/$id.nmconnection"; nmcli connection reload >/dev/null 2>&1 || true
+        die "couldn't join $ssid. Check the password and signal strength."
+    fi
+    ;;
+forget)
+    need_root
+    ssid=${2:-}; valid_ssid "$ssid" || die "bad network name"
+    id=$(connid "$ssid")
+    [ -e "$CONNDIR/$id.nmconnection" ] || die "that network isn't saved"
+    nm_ready && nmcli connection delete "$id" >/dev/null 2>&1 || true
+    rm -f "$CONNDIR/$id.nmconnection"
+    nm_ready && nmcli connection reload >/dev/null 2>&1 || true
+    ;;
+saved)
+    for f in "$CONNDIR"/aouateos-*.nmconnection; do
+        [ -e "$f" ] || continue
+        grep -m1 '^id=' "$f" | cut -d= -f2- | sed -e 's/\;/;/g' -e 's/\\\\/\\/g'
+    done
+    ;;
+console)
+    need_root
+    wifi_dev >/dev/null || die "no Wi-Fi adapter found"
+    echo "Looking for networks..."
+    list=$("$0" scan) || exit 1
+    [ -n "$list" ] || die "no networks found"
+    echo "$list" | awk -F'\t' '{printf "%2d  %-32s %3s%%  %s\n", NR, $1, $2, $3}'
+    read -r -p "Number (or type the name): " pick
+    if [[ "$pick" =~ ^[0-9]+$ ]]; then ssid=$(echo "$list" | sed -n "${pick}p" | cut -f1); else ssid=$pick; fi
+    [ -n "$ssid" ] || die "no network chosen"
+    read -r -s -p "Password for $ssid (empty if open): " pw; echo
+    printf '%s\n' "$pw" | "$0" connect "$ssid"
+    ;;
+adopt)
+    need_root
+    nic=${2:-}; [ -d "/sys/class/net/$nic" ] || die "no such interface"
+    ensure_nm
+    # The installer put the Wi-Fi login in /etc/network/interfaces; carry it over.
+    ssid=$(awk -v n="$nic" '$1=="iface"{inside=($2==n);next} inside && $1=="wpa-ssid"{$1="";sub(/^ /,"");print;exit}' /etc/network/interfaces 2>/dev/null)
+    psk=$(awk -v n="$nic" '$1=="iface"{inside=($2==n);next} inside && $1=="wpa-psk"{print $2;exit}' /etc/network/interfaces 2>/dev/null)
+    if [ -n "$ssid" ] && valid_ssid "$ssid"; then
+        km=""; [ -n "$psk" ] && km=wpa-psk
+        write_conn "$ssid" "$psk" "$km" "" >/dev/null
+        echo "Carried over the Wi-Fi network $ssid"
+    fi
+    printf 'auto lo\niface lo inet loopback\n\nsource /etc/network/interfaces.d/*\n' > /etc/network/interfaces
+    systemctl disable networking.service >/dev/null 2>&1 || true
+    ifdown --force "$nic" >/dev/null 2>&1 || true
+    pkill -f "wpa_supplicant.*$nic" 2>/dev/null || true
+    pkill -f "dhcpcd.*$nic" 2>/dev/null || true
+    pkill -f "dhclient.*$nic" 2>/dev/null || true
+    systemctl disable --now dhcpcd.service >/dev/null 2>&1 || true
+    nmcli connection reload >/dev/null 2>&1 || true
+    nmcli device set "$nic" managed yes >/dev/null 2>&1 || true
+    nmcli device connect "$nic" >/dev/null 2>&1 || true
+    ;;
+*) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -196,7 +196,9 @@ func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request, ss *sess
 	}
 	host, _ := os.Hostname()
 	uri := "otpauth://totp/" + url.PathEscape("AouateOS "+host+":"+ss.User) + "?secret=" + u.Pending + "&issuer=" + url.QueryEscape("AouateOS "+host) + "&algorithm=SHA1&digits=6&period=30"
-	writeJSON(w, 200, map[string]string{"secret": u.Pending, "uri": uri})
+	// A QR code is easier than typing the key; fine without it if qrencode is missing.
+	qr, _ := s.cmdIn(20*time.Second, uri, "qrencode", "-t", "SVG", "-o", "-", "-m", "2")
+	writeJSON(w, 200, map[string]string{"secret": u.Pending, "uri": uri, "qr": qr})
 }
 
 func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request, ss *session) {

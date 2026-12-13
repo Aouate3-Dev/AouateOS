@@ -1,0 +1,48 @@
+#!/bin/bash
+# aouateos-tailscale — reach this server from your other devices with Tailscale,
+# without opening a port on your router.
+#
+#   aouateos-tailscale status        key=value lines
+#   sudo aouateos-tailscale up       install if needed, then sign in (prints a link to open)
+#   sudo aouateos-tailscale down     disconnect (stays signed in)
+#   sudo aouateos-tailscale logout   remove this server from your tailnet
+set -uo pipefail
+# shellcheck source=/dev/null
+[ -r /usr/lib/aouateos/lib.sh ] && . /usr/lib/aouateos/lib.sh
+die() { echo "aouateos-tailscale: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run with sudo"; }
+
+install_ts() {
+    command -v tailscale >/dev/null 2>&1 && return 0
+    echo "Adding the Tailscale package source..."
+    curl -fsSL --proto '=https' --retry 3 -o /usr/share/keyrings/tailscale-archive-keyring.gpg \
+        https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg || die "couldn't download Tailscale's signing key (is the server online?)"
+    echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian trixie main' \
+        > /etc/apt/sources.list.d/tailscale.list
+    apt-get update -q >/dev/null || die "apt update failed"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y tailscale >/dev/null || die "couldn't install Tailscale"
+}
+
+case "${1:-status}" in
+status)
+    if ! command -v tailscale >/dev/null 2>&1; then echo "installed=no"; exit 0; fi
+    echo "installed=yes"
+    st=$(timeout 8 tailscale status --json 2>/dev/null) || { echo "state=unknown"; exit 0; }
+    echo "state=$(printf '%s' "$st" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("BackendState","unknown"))' 2>/dev/null || echo unknown)"
+    ip=$(timeout 5 tailscale ip -4 2>/dev/null | head -1); [ -z "$ip" ] || echo "ip=$ip"
+    name=$(printf '%s' "$st" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("Self",{}).get("DNSName","").rstrip("."))' 2>/dev/null); [ -z "$name" ] || echo "name=$name"
+    ;;
+up)
+    need_root
+    install_ts
+    systemctl enable --now tailscaled.service >/dev/null 2>&1 || die "couldn't start tailscaled"
+    aouateos-firewall enable tailscale >/dev/null 2>&1 || true
+    echo "Signing in. Open the link below on any device to add this server to your Tailscale network:"
+    # Pi-hole is this network's DNS, so don't let Tailscale take over DNS here.
+    timeout 300 tailscale up --accept-dns=false --hostname="$(hostname)" 2>&1 || die "sign-in didn't finish; run it again"
+    echo "Connected: $(tailscale ip -4 2>/dev/null | head -1)"
+    ;;
+down) need_root; command -v tailscale >/dev/null 2>&1 && tailscale down ;;
+logout) need_root; command -v tailscale >/dev/null 2>&1 && tailscale logout; aouateos-firewall disable tailscale >/dev/null 2>&1 || true ;;
+*) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

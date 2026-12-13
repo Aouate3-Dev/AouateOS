@@ -18,6 +18,18 @@ fi
 
 nic=$(primary_iface)
 [ -n "$nic" ] && [ "$nic" != br0 ] || { log "no physical NIC found"; exit 1; }
+# Wi-Fi can't be bridged. Let NetworkManager run the link; VMs use the NAT network.
+if [ -d "/sys/class/net/$nic/wireless" ] || [ -d "/sys/class/net/$nic/phy80211" ]; then
+    log "primary NIC $nic is Wi-Fi: no bridge; NetworkManager takes over"
+    if /usr/sbin/aouateos-wifi adopt "$nic"; then
+        touch "$AOUATEOS_STATE/network-wifi"
+        for _ in $(seq 1 30); do [ -n "$(primary_ipv4)" ] && break; sleep 2; done
+        log "Wi-Fi is up: $(primary_ipv4)"
+        exit 0
+    fi
+    log "Wi-Fi handover failed; leaving the installer's network config"
+    exit 0
+fi
 mac=$(cat "/sys/class/net/$nic/address")
 log "primary NIC: $nic ($mac)"
 

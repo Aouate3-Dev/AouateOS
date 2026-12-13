@@ -4,6 +4,9 @@
 #   aouateos-notify [-p low|default|high|urgent] "Title" "Message"
 #   sudo aouateos-notify --setup [ntfy-url]   create /etc/aouateos/notify.conf
 #   aouateos-notify --test
+#   aouateos-notify --status             url=... and mute=... lines
+#   sudo aouateos-notify --mute LIST     comma list of: backup,service,disk,ups,system ("" = none)
+#   sudo aouateos-notify --off           stop phone alerts (the journal still gets them)
 #
 # Config: /etc/aouateos/notify.conf  NTFY_URL=https://ntfy.sh/<private-topic>
 # (any self-hosted ntfy server works too). Without a config, alerts only go
@@ -26,9 +29,33 @@ if [ "${1:-}" = --setup ]; then
         topic="aouateos-$(head -c 32 /dev/urandom | base64 | tr -dc 'a-z0-9' | head -c 20)"
         url="https://ntfy.sh/$topic"
     fi
-    ( umask 077; printf '# AouateOS alerts. Subscribe to this URL in the ntfy app.\nNTFY_URL=%s\n' "$url" > "$CONF" )
+    mute=$(sed -n 's/^MUTE=//p' "$CONF" 2>/dev/null | head -n1)
+    ( umask 077; printf '# AouateOS alerts. Subscribe to this URL in the ntfy app.\nNTFY_URL=%s\n' "$url" > "$CONF"
+      [ -z "$mute" ] || printf 'MUTE=%s\n' "$mute" >> "$CONF" )
     echo "Alerts will go to: $url"
     echo "Install the ntfy app on your phone and subscribe to that topic."
+    exit 0
+fi
+
+if [ "${1:-}" = --status ]; then
+    echo "url=$(sed -n 's/^NTFY_URL=//p' "$CONF" 2>/dev/null | head -n1)"
+    echo "mute=$(sed -n 's/^MUTE=//p' "$CONF" 2>/dev/null | head -n1)"
+    exit 0
+fi
+if [ "${1:-}" = --mute ]; then
+    [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+    list=${2:-}
+    [[ "$list" =~ ^(backup|service|disk|ups|system)(,(backup|service|disk|ups|system))*$ ]] || [ -z "$list" ] || { echo "unknown alert type in: $list" >&2; exit 1; }
+    touch "$CONF"; chmod 0600 "$CONF"
+    { grep -v '^MUTE=' "$CONF" || true; [ -z "$list" ] || echo "MUTE=$list"; } > "$CONF.new"
+    mv "$CONF.new" "$CONF"; chmod 0600 "$CONF"
+    exit 0
+fi
+if [ "${1:-}" = --off ]; then
+    [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+    [ -e "$CONF" ] || exit 0
+    { grep -v '^NTFY_URL=' "$CONF" || true; } > "$CONF.new"
+    mv "$CONF.new" "$CONF"; chmod 0600 "$CONF"
     exit 0
 fi
 
@@ -42,6 +69,19 @@ logger -t aouateos-notify -p "user.$( [ "$prio" = high ] || [ "$prio" = urgent ]
 
 NTFY_URL=$(sed -n 's/^NTFY_URL=//p' "$CONF" 2>/dev/null | head -n1)
 [ -n "$NTFY_URL" ] || exit 0
+
+# Alert type, from the title; the user can mute types on the Notifications page.
+case "$title" in
+    "Backup"*) kind=backup ;;
+    "Service failed"*) kind=service ;;
+    "Disk"*|"RAID"*) kind=disk ;;
+    "UPS"*) kind=ups ;;
+    *) kind=system ;;
+esac
+if [ "$title" != "Test alert" ]; then
+    MUTE=$(sed -n 's/^MUTE=//p' "$CONF" 2>/dev/null | head -n1)
+    case ",$MUTE," in *",$kind,"*) exit 0 ;; esac
+fi
 
 curl -fsS -m 15 --retry 2 \
     -H "Title: [$(hostname)] $title" \

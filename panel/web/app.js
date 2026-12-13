@@ -34,6 +34,7 @@ function icon(path) {
   return s;
 }
 const ICONS = {
+  notifications: "M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9|M10.3 21a1.9 1.9 0 003.4 0",
   settings: "M12 8a4 4 0 100 8 4 4 0 000-8z|M12 2v3|M12 19v3|M2 12h3|M19 12h3|M5 5l2 2|M17 17l2 2|M19 5l-2 2|M7 17l-2 2",
   history: "M3 3v18h18|M7 15l4-5 3 3 5-7",
   dashboard: "M3 3h7v9H3z|M14 3h7v5h-7z|M14 12h7v9h-7z|M3 16h7v5H3z",
@@ -196,7 +197,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["settings", "Settings"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -228,6 +229,8 @@ function route() {
   if (!PAGES[page]) page = "dashboard";
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.id === page));
   const el = document.getElementById("content");
+  const navItem = NAV.find(x => x[0] === page);
+  document.title = (navItem ? navItem[1] + " · " : "") + (hostName || "AouateOS");
   put(el, h("p", { class: "muted" }, "Loading…"));
   PAGES[page](el);
 }
@@ -255,9 +258,13 @@ function live(el, every, load) {
 /* ---------- pages ---------- */
 const PAGES = {};
 
+let healthCache = { t: 0, d: null };
 PAGES.dashboard = el => {
+  healthCache = { t: 0, d: null };
   live(el, 3000, async () => {
     const o = await api("/api/overview"), sv = await api("/api/services");
+    if (Date.now() - healthCache.t > 30000) { healthCache = { t: Date.now(), d: await api("/api/health").catch(() => healthCache.d) }; }
+    const hd = healthCache.d || { items: [], checklist: [] };
     const cpu = o.history.cpu || [], mem = o.history.mem || [], cpuNow = cpu.at(-1) ?? 0, memNow = mem.at(-1) ?? 0;
     const failed = sv.filter(x => x.active === "failed"), up = sv.filter(x => x.active === "active").length;
     const notes = [];
@@ -276,10 +283,26 @@ PAGES.dashboard = el => {
     const uiCard = uis.length ? [h("div", { class: "gap" }), h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", null, "Web interfaces")),
       h("div", { class: "grid g4" }, uis.map(([, name, sch, port, path, blurb]) => h("a", { class: "btn", style: "display:block;text-decoration:none;padding:12px 14px", href: `${sch}://${location.hostname}:${port}${path}`, target: "_blank", rel: "noopener" },
         h("div", null, h("strong", null, name)), h("div", { class: "muted", style: "font-size:.82rem;font-weight:400" }, blurb)))))] : [];
+    const LV = { bad: "bad", warn: "warn" };
+    const healthCard = hd.items.length ? [h("div", { class: "card", style: "margin-bottom:16px" }, h("div", { class: "hd" }, h("h2", null, "Needs attention")),
+      h("ul", { style: "list-style:none;padding:0;margin:0" }, hd.items.map(i => h("li", { class: "row sp", style: "padding:6px 0" },
+        h("span", null, badge(i.level === "bad" ? "Problem" : "Check", LV[i.level]), " ", i.text), i.link ? h("a", { href: "#" + i.link }, "Open →") : null))))] : [];
+    const todo = (hd.checklist || []).filter(c => !c.done);
+    let hidden = false; try { hidden = localStorage.getItem("aouateos-checklist-hidden") === "1"; } catch { /* private mode */ }
+    const showList = todo.length && !hidden && (hd.checklist || []).length;
+    const listCard = showList ? [h("div", { class: "card", style: "margin-bottom:16px" }, h("div", { class: "hd" }, h("h2", null, "Finish setting up"),
+      h("span", { class: "muted" }, `${(hd.checklist || []).filter(c => c.done).length} of ${hd.checklist.length} done`),
+      h("button", { class: "sm", onclick: () => { try { localStorage.setItem("aouateos-checklist-hidden", "1"); } catch { /* ignore */ } toast("Hidden. Bring it back from the link under the title."); } }, "Hide")),
+      h("div", { class: "grid g2" }, (hd.checklist || []).map(c => h("div", { class: "row", style: "gap:10px;align-items:flex-start;opacity:" + (c.done ? ".55" : "1") },
+        h("span", { style: "font-size:1.1rem;line-height:1.3" }, c.done ? "✓" : "○"),
+        h("div", null, c.link && !c.done ? h("a", { href: "#" + c.link }, h("strong", null, c.title)) : h("strong", null, c.title), c.optional ? h("span", { class: "muted" }, " (optional)") : null,
+          h("div", { class: "muted", style: "font-size:.86rem" }, c.blurb))))))] : [];
     const tile = (label, val, unit, hist, color) => h("div", { class: "card stat" }, h("div", { class: "lbl" }, label),
       h("div", { class: "val" }, val, h("small", null, unit)), spark(hist, color));
     put(el, 
       h("h1", null, "Dashboard"), h("p", { class: "sub" }, `${o.os} · kernel ${o.kernel} · up ${dur(o.uptime)}`), ...notes,
+      todo.length && hidden ? h("p", { class: "muted", style: "margin-top:-4px" }, h("a", { href: "#dashboard", onclick: () => { try { localStorage.removeItem("aouateos-checklist-hidden"); } catch { /* ignore */ } } }, `Show the setup list (${todo.length} left)`)) : null,
+      ...healthCard, ...listCard,
       h("div", { class: "grid g4" },
         tile("CPU", cpuNow.toFixed(0), "%", cpu, "#3b82f6"),
         tile("Memory", memNow.toFixed(0), `% of ${bytes(o.memTotal)}`, mem, "#a78bfa"),
@@ -354,7 +377,7 @@ PAGES.shares = el => {
         h("button", { class: "sm danger", onclick: () => confirmBox(`Remove Samba login for ${u.name}?`, "The system account stays; they just can't connect to shares.", "Remove", async () => { await act(() => api("/api/samba/user/delete", { user: u.name }), "Removed"); load(); }, true) }, "Remove"))));
     put(el, h("h1", null, "Shares"), h("p", { class: "sub" }, "Folders shared over the network with Windows, Mac and Linux (SMB)."),
       h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: shareForm }, "Add share")),
-      h("div", { class: "card tight" }, table(["Share", "Folder", "Who can connect", "Access", ""], rows, "No shares yet.")),
+      h("div", { class: "card tight" }, table(["Share", "Folder", "Who can connect", "Access", ""], rows, "No shares yet. Use the button above to share a folder with your network.")),
       h("div", { class: "gap" }), h("div", { class: "toolbar" }, h("h2", { class: "grow", style: "margin:0" }, "Samba logins"),
         h("button", { onclick: () => userForm("") }, "Add login")),
       h("div", { class: "card tight" }, table(["User", ""], urows, "No Samba logins yet. Add one so people can connect.")));
@@ -455,12 +478,12 @@ PAGES.containers = el => {
       return h("tr", null, h("td", null, h("strong", null, name)), h("td", { class: "mono" }, c.Image || ""),
         h("td", null, badge(c.State || "?", on ? "ok" : c.State === "exited" ? "warn" : "")), h("td", { class: "muted" }, c.Status || ""), h("td", { class: "mono" }, ports),
         h("td", { class: "act" }, h("button", { class: "sm", onclick: () => logsModal(name) }, "Logs"), " ",
-          on ? [h("button", { class: "sm", onclick: call(name, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: call(name, "stop", "Stopped") }, "Stop")]
+          on ? [h("button", { class: "sm", onclick: call(name, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: () => confirmBox(`Stop ${name}?`, "The container stops until you start it again.", "Stop", call(name, "stop", "Stopped"), true) }, "Stop")]
             : h("button", { class: "sm primary", onclick: call(name, "start", "Started") }, "Start")));
     });
     put(el, h("h1", null, "Containers"), h("p", { class: "sub" }, "Podman containers: Pi-hole and the apps you install."),
       d.error ? h("div", { class: "banner" }, d.error) : null,
-      h("div", { class: "card tight" }, table(["Name", "Image", "State", "Status", "Ports", ""], rows, "No containers.")));
+      h("div", { class: "card tight" }, table(["Name", "Image", "State", "Status", "Ports", ""], rows, "No containers yet. Install an app from the Apps page, or run your own with podman.")));
   });
   async function logsModal(name) {
     const pre = h("pre", { class: "log" }, "Loading…");
@@ -667,7 +690,7 @@ PAGES.links = el => {
   });
 };
 
-PAGES.remote = el => {
+const remoteWG = el => {
   const load = live(el, 10000, async () => {
     const d = await api("/api/wg"), on = d.active === "active";
     const ago = x => x === "never" ? "never connected" : Number(x) < 90 ? "connected now" : Number(x) < 3600 ? Math.round(x / 60) + " min ago" : Number(x) < 86400 ? Math.round(x / 3600) + " h ago" : Math.round(x / 86400) + " days ago";
@@ -754,6 +777,33 @@ PAGES.settings = el => {
   });
 };
 
+PAGES.notifications = el => {
+  const KINDS = [["backup", "Backups", "A backup failed or is overdue"], ["service", "Services", "Plex, Pi-hole, Samba and other key services stop"], ["disk", "Disks", "Disk health warnings, RAID problems, a disk nearly full"], ["ups", "Power", "The UPS runs on battery or power returns"], ["system", "System", "First-boot problems and other system messages"]];
+  const load = live(el, 30000, async () => {
+    const d = await api("/api/notify"), muted = new Set(d.mute || []), on = !!d.url;
+    const save = async k => { const m = new Set(muted); m.has(k) ? m.delete(k) : m.add(k); await act(() => api("/api/notify", { action: "mute", mute: [...m] }), "Saved"); load(); };
+    put(el, h("h1", null, "Alerts"), h("p", { class: "sub" }, "Get a message on your phone when something needs you. Everything is also kept in the system log."),
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Phone alerts are "), badge(on ? "on" : "off", on ? "ok" : "warn")),
+        on ? [h("button", { onclick: async () => { await act(() => api("/api/notify", { action: "test" }), "Test alert sent"); } }, "Send a test"),
+          h("button", { class: "danger", onclick: () => confirmBox("Turn off phone alerts?", "You will no longer get messages on your phone. The system log still records them.", "Turn off", async () => { await act(() => api("/api/notify", { action: "off" }), "Turned off"); load(); }, true) }, "Turn off")]
+          : [h("button", { class: "primary", onclick: async () => { const r = await act(() => api("/api/notify", { action: "enable" }), "Alerts turned on"); if (r) load(); } }, "Turn on"),
+            h("button", { onclick: ownServer }, "Use my own ntfy server")]),
+        on ? h("div", null, h("p", { class: "muted", style: "font-size:.9rem;margin:8px 0 4px" }, "Install the free ntfy app on your phone and subscribe to this topic:"), h("code", { class: "mono", style: "word-break:break-all" }, d.url))
+          : h("p", { class: "muted", style: "font-size:.9rem" }, "Turning on creates a private topic on ntfy.sh. Anyone who knows its address can read the alerts, so keep it to yourself.")),
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("h2", null, "What to tell me about"),
+        KINDS.map(([k, name, blurb]) => h("label", { class: "chk", style: "display:flex;gap:10px;align-items:flex-start;margin:10px 0" },
+          h("input", { type: "checkbox", checked: !muted.has(k), disabled: !on, onchange: () => save(k) }),
+          h("span", null, h("strong", null, name), h("div", { class: "muted", style: "font-size:.88rem" }, blurb))))));
+    function ownServer() {
+      const url = h("input", { class: "mono", placeholder: "https://ntfy.example.com/my-topic" });
+      modal("Your own ntfy server", h("div", null, h("p", { class: "muted" }, "The full address of a topic on a ntfy server you run or trust."), field("Topic address", url)),
+        [{ label: "Cancel" }, { label: "Save", primary: true, close: false, fn: async close => { const r = await act(() => api("/api/notify", { action: "enable", url: url.value.trim() }), "Saved"); if (r) { close(); load(); } return false; } }]);
+    }
+  });
+};
+
 PAGES.security = el => {
   const load = live(el, 15000, async () => {
     const d = await api("/api/2fa");
@@ -766,8 +816,11 @@ PAGES.security = el => {
     async function turnOn() {
       const s = await act(() => api("/api/2fa/setup", {})); if (!s) return;
       const code = h("input", { inputmode: "numeric", autocomplete: "off", placeholder: "6-digit code", maxlength: 7 });
+      const qr = h("div", { style: "background:#fff;padding:8px;border-radius:10px;width:230px;margin:0 auto 12px" });
+      if (s.qr) { try { const doc = new DOMParser().parseFromString(s.qr, "image/svg+xml").documentElement; doc.setAttribute("width", "214"); doc.setAttribute("height", "214"); qr.append(document.importNode(doc, true)); } catch { /* no QR */ } }
       modal("Set up two-factor sign-in", h("div", null,
-        h("p", { class: "muted" }, "In your authenticator app choose “Enter a setup key” (or open the link on your phone) and use:"),
+        s.qr ? [h("p", { class: "muted" }, "Scan this with your authenticator app (Aegis, Google Authenticator, Bitwarden, 1Password):"), qr] : null,
+        h("p", { class: "muted" }, s.qr ? "Or choose “Enter a setup key” in the app and use:" : "In your authenticator app choose “Enter a setup key” (or open the link on your phone) and use:"),
         h("div", { class: "card tight", style: "padding:12px" }, h("div", { class: "mono", style: "font-size:1.05rem;letter-spacing:.06em;word-break:break-all" }, s.secret.replace(/(.{4})/g, "$1 ").trim()),
           h("div", { class: "muted", style: "font-size:.82rem;margin-top:6px" }, "Time based, 6 digits, SHA-1. ", h("a", { href: s.uri }, "Open in app"))),
         field("Then enter the code it shows", code)),
@@ -826,6 +879,22 @@ PAGES.snapshots = el => {
   });
 };
 
+async function wifiPicker(w, reload) {
+  const list = h("div", null, h("p", { class: "muted" }, "Scanning…"));
+  const pass = h("input", { type: "password", placeholder: "Wi-Fi password", autocomplete: "off" });
+  let chosen = null;
+  const pick = n => { chosen = n; pass.style.display = n.security === "open" ? "none" : ""; put(list, h("p", null, h("strong", null, n.ssid), h("span", { class: "muted" }, ` · ${n.signal}% · ${n.security}`)), pass); };
+  modal("Wi-Fi networks", h("div", null, list), [{ label: "Close" }, { label: "Connect", primary: true, close: false, fn: async close => {
+    if (!chosen) { toast("Pick a network first", true); return false; }
+    const r = await act(() => api("/api/wifi/connect", { ssid: chosen.ssid, password: chosen.security === "open" ? "" : pass.value }), "Connected");
+    if (r) { close(); reload(); } return false; } }]);
+  try {
+    const r = await api("/api/wifi/scan", {});
+    put(list, r.networks.length ? h("div", null, r.networks.map(n => h("button", { class: "btn", style: "display:flex;width:100%;justify-content:space-between;margin-bottom:6px", onclick: () => pick(n) },
+      h("span", null, n.ssid), h("span", { class: "muted" }, `${n.signal}% · ${n.security}`)))) : h("p", { class: "muted" }, "No networks found."));
+  } catch (e) { put(list, h("p", { class: "err" }, e.message)); }
+}
+
 PAGES.network = el => {
   const BACKENDS = { networkd: "systemd-networkd", networkmanager: "NetworkManager", ifupdown: "Plain ifupdown (bridge setup failed)", unknown: "Unknown" };
   const load = live(el, 4000, async () => {
@@ -842,6 +911,16 @@ PAGES.network = el => {
       h("span", { style: "white-space:nowrap" }, h("button", { class: "sm primary", onclick: async () => { await act(() => api("/api/network/confirm", {}), "Network change kept"); load(); } }, "Keep it"), " ",
         h("button", { class: "sm", onclick: async () => { await act(() => api("/api/network/revert", {}), "Undone"); load(); } }, "Undo"))) : null;
     const other = n.backend === "networkmanager" ? "networkd" : "networkmanager";
+    const hasWifi = n.ifaces.some(i => i.kind === "wifi");
+    const w = hasWifi ? await api("/api/wifi").catch(() => null) : null;
+    const wifiCard = w && w.available ? [h("div", { class: "gap" }), h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, "Wi-Fi"), h("button", { class: "sm primary", onclick: () => wifiPicker(w, load) }, "Find networks")),
+      h("dl", { class: "kv", style: "margin-top:12px" }, h("dt", null, "Adapter"), h("dd", { class: "mono" }, w.device || "–"),
+        h("dt", null, "Connected to"), h("dd", null, w.connected ? `${w.connected} (${w.signal}%)` : "Not connected")),
+      w.manager ? null : h("p", { class: "muted", style: "font-size:.9rem" }, "Wi-Fi needs NetworkManager. It is installed the first time you connect."),
+      (w.saved || []).length ? h("div", null, h("div", { class: "muted", style: "margin:8px 0 4px" }, "Saved networks"),
+        h("div", { class: "row wrap" }, w.saved.map(x => h("span", { class: "row", style: "gap:6px;margin-right:12px" }, x,
+          h("button", { class: "sm danger", onclick: () => confirmBox(`Forget ${x}?`, "This server will no longer join it automatically.", "Forget", async () => { await act(() => api("/api/wifi/forget", { ssid: x }), "Forgotten"); load(); }, true) }, "Forget"))))) : null)] : [];
     put(el, h("h1", null, "Network"), h("p", { class: "sub" }, "How this server connects to your network. VMs share this connection through the br0 bridge."),
       pending,
       h("div", { class: "grid g2" },
@@ -852,7 +931,7 @@ PAGES.network = el => {
             h("dt", null, "Address"), h("dd", { class: "mono" }, (n.ifaces.find(i => i.name === "br0") || { addrs: [] }).addrs.join(", ") || "–"),
             h("dt", null, "Gateway"), h("dd", { class: "mono" }, n.routeVia || "–"),
             h("dt", null, "DNS"), h("dd", { class: "mono" }, (n.resolvers.length ? n.resolvers : n.dns).join(", ") || "–")),
-          canEdit ? null : h("p", { class: "muted" }, "The br0 bridge isn't set up, so the network can't be changed here. Run aouateos-check on the console.")),
+          canEdit ? null : h("p", { class: "muted" }, hasWifi ? "This machine is on Wi-Fi, which can't be bridged, so there is no br0 and virtual machines use the NAT network. Manage the connection under Wi-Fi below." : "The br0 bridge isn't set up, so the network can't be changed here. Run aouateos-check on the console.")),
         h("div", { class: "card" }, h("h2", null, "Network manager"),
           h("p", { class: "muted" }, n.backend === "networkmanager"
             ? "NetworkManager runs the connection, so the desktop's network icon and this page show the same thing. Good for desktop installs and Wi-Fi."
@@ -860,6 +939,7 @@ PAGES.network = el => {
           canEdit ? h("button", { onclick: () => confirmBox(`Switch to ${BACKENDS[other]}?`,
             "The connection drops for up to a minute while it switches, then comes back at the same address. If it can't, it goes back automatically. Shut down your virtual machines first.",
             "Switch", async () => { const r = await act(() => api("/api/network/backend", { backend: other })); if (r) toast(r.message || "Switching…"); }) }, `Switch to ${BACKENDS[other]}`) : null)),
+      ...wifiCard,
       h("div", { class: "gap" }), h("h2", null, "Interfaces"),
       h("div", { class: "card tight" }, table(["Name", "Type", "State", "Address", "MAC"], rows, "No interfaces found.")));
     function editForm() {
@@ -892,7 +972,7 @@ PAGES.services = el => {
       h("td", null, badge(s.active === "active" ? "Running" : s.active === "failed" ? "Failed" : s.active === "activating" ? "Starting" : "Stopped", s.active === "active" ? "ok" : s.active === "failed" ? "bad" : s.active === "activating" ? "warn" : "")),
       h("td", null, h("label", { class: "chk", style: "margin:0" }, h("input", { type: "checkbox", checked: s.enabled === "enabled", onchange: call(s.unit, s.enabled === "enabled" ? "disable" : "enable") }), "At boot")),
       h("td", { class: "act" }, h("button", { class: "sm", onclick: () => { location.hash = "logs"; sessionStorage.setItem("logUnit", s.unit); } }, "Logs"), " ",
-        s.active === "active" ? [h("button", { class: "sm", onclick: call(s.unit, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: call(s.unit, "stop", "Stopped") }, "Stop")]
+        s.active === "active" ? [h("button", { class: "sm", onclick: call(s.unit, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: () => confirmBox(`Stop ${s.label}?`, "It stays stopped until you start it again or restart the server.", "Stop", call(s.unit, "stop", "Stopped"), true) }, "Stop")]
           : h("button", { class: "sm primary", onclick: call(s.unit, "start", "Started") }, "Start"))));
     put(el, h("h1", null, "Services"), h("p", { class: "sub" }, "Everything AouateOS runs for you."), h("div", { class: "card tight" }, table(["Service", "Status", "Start", ""], rows)));
   });
@@ -1004,6 +1084,24 @@ PAGES.history = el => {
   };
   put(el, h("h1", null, "History"), h("p", { class: "sub" }, "Averages, one point a minute, kept for 7 days."), tabs, h("div", { class: "gap" }), body);
   live(el, 60000, load);
+};
+
+PAGES.remote = el => {
+  const wg = h("div"), ts = h("div");
+  put(el, wg, h("div", { class: "gap" }), ts);
+  remoteWG(wg);
+  const load = async () => {
+    const d = await api("/api/tailscale").catch(e => ({ error: e.message })), up = d.state === "Running";
+    put(ts, h("div", { class: "card" }, h("div", { class: "toolbar" },
+      h("div", { class: "grow" }, h("strong", null, "Tailscale is "), badge(!d.installed ? "not installed" : up ? "connected" : d.state === "NeedsLogin" ? "needs sign-in" : "off", up ? "ok" : "warn"),
+        d.ip ? h("span", { class: "muted mono" }, "  " + d.ip + (d.name ? "  " + d.name : "")) : null),
+      up ? [h("button", { onclick: async () => { await act(() => api("/api/tailscale", { action: "down" }), "Disconnected"); load(); } }, "Disconnect"),
+        h("button", { class: "danger", onclick: () => confirmBox("Remove this server from Tailscale?", "It leaves your tailnet and you sign in again to add it back.", "Remove", async () => { await act(() => api("/api/tailscale", { action: "logout" }), "Removed"); load(); }, true) }, "Sign out")]
+        : h("button", { class: "primary", onclick: () => startJob("/api/tailscale", { action: "up" }, "Connecting to Tailscale", load) }, d.installed ? "Connect" : "Install and connect")),
+      h("p", { class: "muted", style: "font-size:.9rem" }, "An easier alternative to WireGuard: no router port to open. Install the Tailscale app on your phone or laptop, sign in with the same account, and this server (and its panel) is reachable from anywhere. Tailscale is a separate company's service with a free personal plan."),
+      d.error ? h("p", { class: "err" }, d.error) : null));
+  };
+  load();
 };
 
 PAGES.logs = el => {

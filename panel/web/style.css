@@ -119,3 +119,12 @@ pre.log { background: #070a10; color: #cdd6e8; border: 1px solid var(--line); bo
 .linechart { width: 100%; height: 150px; display: block; }
 .chart .ymax, .chart .ymin { position: absolute; left: 6px; font-size: .75rem; pointer-events: none; }
 .chart .ymax { top: 6px; } .chart .ymin { bottom: 10px; }
+
+@media (max-width: 860px) {
+  .grid.g2, .grid.g3 { grid-template-columns: 1fr; }
+  .grid.g4 { grid-template-columns: 1fr 1fr; }
+  .card.tight { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .card.tight table { min-width: 560px; }
+  .toolbar { flex-wrap: wrap; }
+}
+@media (max-width: 480px) { .grid.g4 { grid-template-columns: 1fr; } }

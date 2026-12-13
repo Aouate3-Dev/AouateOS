@@ -249,6 +249,35 @@ Secure Boot and the NVIDIA driver don't mix: with Secure Boot on, the driver
 module would not load, so the installer skips it and says so in the first-boot
 log. Turn Secure Boot off in the firmware settings to use it.
 
+## Wi-Fi
+
+On a laptop, **Network → Wi-Fi** scans, joins and forgets networks (or run
+`sudo aouateos-wifi console`). If the installer was on Wi-Fi, the login is
+carried over at first boot. Wi-Fi can't be bridged, so on a Wi-Fi-only machine
+there is no `br0` and virtual machines use the NAT network instead. Company
+(802.1X) networks aren't supported.
+
+## Dashboard checklist and health
+
+New installs show a **Finish setting up** list (wizard, name, two-factor,
+backups, alerts and a few optional extras) that ticks itself off. The **Needs
+attention** card appears when something is wrong: a failed service, a disk
+over 85% full, a failed or overdue backup, a restart waiting, a hot sensor or a
+low battery. An hourly check sends a phone alert for a nearly full disk or an
+overdue backup.
+
+## Alerts
+
+**Alerts** turns on phone notifications (ntfy), sends a test, and lets you
+mute whole kinds: backups, services, disks, power, system.
+
+## Tailscale
+
+**Remote access** also has Tailscale: no router port to open. Press Connect,
+open the sign-in link it prints, and install Tailscale on your devices. Devices
+on your tailnet get the same access as your LAN (SSH, the panel). Tailscale
+doesn't take over this server's DNS, so Pi-hole keeps working.
+
 ## Layout
 
 ```

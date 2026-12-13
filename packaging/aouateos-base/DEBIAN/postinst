@@ -19,7 +19,7 @@ if [ "$1" = "configure" ]; then
     systemctl disable nftables.service >/dev/null 2>&1 || true
 
     systemctl enable aouateos-firewall.service >/dev/null 2>&1 || true
-    systemctl enable aouateos-firstboot.service aouateos-hw.service >/dev/null 2>&1 || true
+    systemctl enable aouateos-firstboot.service aouateos-hw.service aouateos-health.timer >/dev/null 2>&1 || true
     # Never sleep by default (the unit applies this again at every boot).
     /usr/sbin/aouateos-hw apply >/dev/null 2>&1 || true
     systemctl enable aouateos-hostkeys.service fail2ban.service >/dev/null 2>&1 || true

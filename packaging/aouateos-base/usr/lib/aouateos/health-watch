@@ -1,0 +1,27 @@
+#!/bin/bash
+# Hourly check for things that need a person: a nearly full disk or a backup
+# that hasn't run. Each problem alerts once a day at most.
+set -uo pipefail
+STATE=/var/lib/aouateos/health-watch
+mkdir -p "$STATE"
+once() { # key title message
+    local f="$STATE/$1"
+    if [ -e "$f" ] && [ -z "$(find "$f" -mmin +1440 2>/dev/null)" ]; then return 0; fi
+    : > "$f"
+    /usr/sbin/aouateos-notify -p high "$2" "$3" || true
+}
+clear_key() { rm -f "$STATE/$1"; }
+
+while read -r mnt pct; do
+    key="disk-$(printf %s "$mnt" | tr -c 'A-Za-z0-9' _)"
+    if [ "${pct%\%}" -ge 90 ] 2>/dev/null; then once "$key" "Disk almost full" "$(hostname): $mnt is ${pct} full"; else clear_key "$key"; fi
+done < <(df -P -x tmpfs -x devtmpfs -x squashfs -x overlay 2>/dev/null | awk 'NR>1 && $6 !~ /^\/(run|sys|proc|dev|var\/lib\/containers)/ {print $6, $5}')
+
+if grep -q '^TARGET="\?[^"[:space:]]' /etc/aouateos/backup.conf 2>/dev/null; then
+    last=$(cat /var/lib/aouateos/backup-last 2>/dev/null || true)
+    when=$(echo "$last" | awk '{print $2}')
+    if [ -n "$when" ] && ts=$(date -d "$when" +%s 2>/dev/null); then
+        if [ $(( $(date +%s) - ts )) -gt 259200 ]; then once backup-stale "Backup is overdue" "$(hostname): the last backup was more than 3 days ago"; else clear_key backup-stale; fi
+    fi
+fi
+exit 0

@@ -134,6 +134,14 @@ Lowercase letters, digits and dashes." "${NEW[hostname]:-$(cur_hostname)}") || r
 
 step_network() {
     local mode ip gw dns
+    # Wi-Fi can't be bridged: the address is handled by NetworkManager.
+    if [ ! -d /sys/class/net/br0 ] && [ -e "$AOUATEOS_STATE/network-wifi" ]; then
+        ui_msg "This machine is on Wi-Fi (current address: $(primary_ipv4 || echo none)).
+A Wi-Fi link can't carry the VM bridge, so there is no fixed-address step here.
+To join another network run: sudo aouateos-wifi console
+or use the Network page of the web panel."
+        return 0
+    fi
     mode=$(ui_radio "Network address for this server (on the br0 bridge).
 A fixed address is best for a server: Plex, Samba and Pi-hole stay reachable at the same IP.
 Currently: $(primary_ipv4 || echo none)" "$(cur_net)" \

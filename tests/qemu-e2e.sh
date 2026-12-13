@@ -184,6 +184,15 @@ check "Machine never sleeps by default" "aouateos-hw status | grep -q '^sleep=of
 check "Lid is ignored by default"       "grep -q '^HandleLidSwitch=ignore' /etc/systemd/logind.conf.d/50-aouateos-power.conf"
 check "Settings tool rejects bad input" "! aouateos-hw set foo bar && ! aouateos-hw set lid suspend"
 check "Settings API needs login"     "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/settings)\" = 401"
+for api in health notify wifi tailscale; do
+check "$api API needs login"       "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/$api)\" = 401"
+done
+check "Wi-Fi tool runs without an adapter" "aouateos-wifi status | grep -q '^available='"
+check "Wi-Fi tool rejects an empty name" "! aouateos-wifi connect '' </dev/null"
+check "Alert settings readable"      "aouateos-notify --status | grep -q '^mute='"
+check "Alert mute rejects unknown type" "! aouateos-notify --mute bogus"
+check "Health watch timer enabled"   "systemctl is-enabled aouateos-health.timer"
+check "Tailscale tool reports state" "aouateos-tailscale status | grep -q '^installed='"
 check "Disk tool refuses the system disk" "! aouateos-disk encrypt /dev/vda e2e-test --wipe"
 check "Disk tool refuses bad input" "! aouateos-disk encrypt /dev/vda1 x && ! aouateos-disk encrypt sda x"
 check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"

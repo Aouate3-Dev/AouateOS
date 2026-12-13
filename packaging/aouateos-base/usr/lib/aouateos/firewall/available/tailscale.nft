@@ -1,0 +1,3 @@
+# Tailscale: your own devices on the tailnet get the same access as the LAN
+# (SSH, this panel, and any LAN-only service). Nothing else is opened.
+add rule inet aouateos presets iifname "tailscale0" jump lan_services

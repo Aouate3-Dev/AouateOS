@@ -1,0 +1,6 @@
+[Unit]
+Description=AouateOS health watch (disk space, overdue backups)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/aouateos/health-watch
