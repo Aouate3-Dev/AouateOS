@@ -25,6 +25,7 @@ vscode|1|Visual Studio Code from Microsoft
 android-studio|1|Android Studio (Flatpak), adb and fastboot, JDK
 makers|1|Electronics and CAD: KiCad, FreeCAD, OpenSCAD, Inkscape, GIMP, Wireshark
 fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer, Cura, Blender, MeshLab, LinuxCNC, Printrun
+repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
 printserver|0|Machine control server: OctoPrint (3D printers), CNCjs (GRBL mills and lasers), serial-port fixes
 '
 
@@ -217,6 +218,31 @@ EOF
             done
         fi
         log "Laser engravers: design in Inkscape, send G-code with CNCjs (aouateos-tools install printserver) or LightBurn/LaserGRBL on another machine" ;;
+    repair)
+        # Boardview, PCB design/inspection, simulation, and instrument tools.
+        apt_install_available openboardview kicad kicad-symbols kicad-footprints kicad-templates \
+            librepcb gerbv ngspice gtkwave fritzing sigrok-cli pulseview sigrok-firmware-fx2lafw \
+            python3-pyvisa python3-pyvisa-py python3-usb python3-serial python3-numpy \
+            python3-matplotlib flashrom i2c-tools avrdude dfu-util stlink-tools openocd \
+            minicom picocom guvcview v4l-utils usbutils inkscape gimp
+        serial_fixes
+        cat > /etc/udev/rules.d/97-aouateos-instruments.rules <<'EOF'
+# Oscilloscopes, multimeters and logic analyzers: let the plugdev group use them
+# without root (USBTMC instruments and the common Cypress FX2 logic analyzers).
+KERNEL=="usbtmc*", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:fe0300:*", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0925", ATTR{idProduct}=="3881", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="04b4", ATTR{idProduct}=="8613", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d50", MODE="0660", GROUP="plugdev"
+EOF
+        udevadm control --reload-rules 2>/dev/null || true
+        add_user_groups plugdev dialout
+        # OpenBoardView is packaged in some Debian releases only; say so plainly if not.
+        command -v openboardview >/dev/null 2>&1 \
+            || log "OpenBoardView isn't in this Debian's repos; build it from https://github.com/OpenBoardView/OpenBoardView"
+        log "Repair bench: boardview = openboardview (open .brd/.bdv/.fz/.cad files you own),"
+        log "PCB = kicad / librepcb / gerbv, logic analyzers = pulseview, scopes = pyvisa (USBTMC)."
+        log "Log out and back in once so the new group access applies." ;;
     printserver)
         serial_fixes
         apt_install_available pipx nodejs npm python3-venv python3-dev build-essential libyaml-dev

@@ -445,7 +445,9 @@ toward the same lockout as wrong passwords.
 installs one. They can also be picked in the installer, in `aouateos-setup`, or on the
 panel's Toolkits page: `pentest`, `wireless`, `webtest`, `recon`, `exploit`, `forensics`, `netmon`, `hardening`, `devtools`, `embedded`,
 `adminutils`, `vscode`, `android-studio`, `makers`, `fabrication` (3D printing, laser,
-CNC desktop software) and `printserver` (OctoPrint and CNCjs). The hacking and
+CNC desktop software), `repair` (electronics repair bench: OpenBoardView boardview viewer, KiCad,
+LibrePCB, Gerbv, ngspice, PulseView/sigrok logic analyzers, USBTMC/VISA oscilloscope tools, flashrom,
+programmers; board files come from you) and `printserver` (OctoPrint and CNCjs). The hacking and
 penetration-testing bundles are for systems and networks you own or are authorized to test.
 
 For Steam streaming the first boot applies what SteamOS tunes: a high

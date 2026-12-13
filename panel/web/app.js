@@ -538,7 +538,7 @@ PAGES.apps = el => {
 const TOOL_NAMES = {
   pentest: "Penetration testing", netmon: "Network monitoring", hardening: "Security hardening", devtools: "Programming tools",
   embedded: "Embedded and firmware", adminutils: "Admin tools", vscode: "Visual Studio Code", "android-studio": "Android Studio",
-  makers: "Electronics and CAD", wireless: "Wi-Fi and Bluetooth auditing", webtest: "Web application testing", recon: "Recon and OSINT", exploit: "Exploitation (Metasploit and more)", forensics: "Forensics and reverse engineering", fabrication: "3D printing and CNC (desktop)", printserver: "Machine control server",
+  makers: "Electronics and CAD", wireless: "Wi-Fi and Bluetooth auditing", webtest: "Web application testing", recon: "Recon and OSINT", exploit: "Exploitation (Metasploit and more)", forensics: "Forensics and reverse engineering", fabrication: "3D printing and CNC (desktop)", repair: "Electronics repair bench", printserver: "Machine control server",
 };
 
 PAGES.tools = el => {
