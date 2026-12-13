@@ -126,6 +126,10 @@ key-only login, file-sharing password, desktop / Steam / RDP / apps, Pi-hole
 upstream DNS and password, backups, phone alerts, firewall ports, and
 automatic reboot after updates. Log: `/var/log/aouateos-setup.log`.
 
+## Browsers
+
+Desktop installs get Firefox and Google Chrome. Chrome isn't in Debian, so first boot (step `63-chrome`) downloads Google's package, which also adds Google's apt repo so Chrome updates with the system. Firefox stays the default browser. If the download fails the step retries next boot; to retry now: `sudo aouateos-firstboot`.
+
 ## Remote desktop (RDP)
 
 Picked by default on desktop installs. Connect with Windows Remote Desktop
