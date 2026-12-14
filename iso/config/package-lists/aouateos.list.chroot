@@ -44,3 +44,22 @@ atop
 sysstat
 tmux
 timeshift
+
+# Graphical installer (Calamares) and what the installed system needs from it.
+aouateos-installer
+ifupdown
+dhcpcd-base
+grub-efi-amd64
+grub-efi-amd64-signed
+shim-signed
+grub-pc-bin
+efibootmgr
+locales
+keyboard-configuration
+console-setup
+squashfs-tools
+rsync
+dosfstools
+parted
+gdisk
+e2fsprogs

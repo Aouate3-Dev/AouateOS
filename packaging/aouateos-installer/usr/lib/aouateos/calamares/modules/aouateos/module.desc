@@ -1,0 +1,5 @@
+---
+type: "job"
+name: "aouateos"
+interface: "python"
+script: "main.py"

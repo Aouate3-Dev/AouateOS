@@ -42,6 +42,8 @@ for dir in "$ROOT"/packaging/*/; do
                "$stage"/usr/lib/"$DISTRO_ID"/setup-autostart \
                "$stage"/usr/lib/"$DISTRO_ID"/branding/set-wallpaper \
                "$stage"/usr/lib/"$DISTRO_ID"/steam-autostart \
+               "$stage"/usr/lib/"$DISTRO_ID"/live-session \
+               "$stage"/usr/lib/"$DISTRO_ID"/installer-detect \
                "$stage"/usr/lib/"$DISTRO_ID"/touch-save \
                "$stage"/usr/lib/"$DISTRO_ID"/touch-session \
                "$stage"/DEBIAN/{preinst,postinst,prerm,postrm}; do

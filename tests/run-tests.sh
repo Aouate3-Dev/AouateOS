@@ -140,6 +140,7 @@ if [ "$(id -u)" = 0 ]; then
     if out=$(timeout 60 tests/fingerprint-test.sh 2>&1); then pass "fingerprint tool"; else bad "fingerprint tool: $out"; fi
     if out=$(timeout 120 tests/autoupdate-test.sh 2>&1); then pass "auto-update channels"; else bad "auto-update channels: $out"; fi
     if out=$(timeout 60 tests/wol-test.sh 2>&1); then pass "wake-on-lan"; else bad "wake-on-lan: $out"; fi
+    if out=$(timeout 60 python3 -I tests/installer-test.py 2>&1); then pass "graphical installer config"; else bad "graphical installer config: $out"; fi
     if out=$(timeout 60 tests/proxy-mode-test.sh 2>&1); then pass "web names public mode"; else bad "web names public mode: $out"; fi
     if out=$(timeout 60 tests/schedule-test.sh 2>&1); then pass "scheduled tasks"; else bad "scheduled tasks: $out"; fi
 else

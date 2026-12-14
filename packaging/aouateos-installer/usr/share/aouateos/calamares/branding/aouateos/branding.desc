@@ -1,0 +1,36 @@
+---
+componentName: aouateos
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 900px,580px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+  productName: AouateOS
+  shortProductName: AouateOS
+  version: ""
+  shortVersion: ""
+  versionedName: AouateOS
+  shortVersionedName: AouateOS
+  bootloaderEntryName: AouateOS
+  productUrl: https://github.com/Aouate3-Dev/AouateOS
+  supportUrl: https://github.com/Aouate3-Dev/AouateOS/issues
+  knownIssuesUrl: https://github.com/Aouate3-Dev/AouateOS/issues
+  releaseNotesUrl: https://github.com/Aouate3-Dev/AouateOS
+
+images:
+  productLogo: "logo.png"
+  productIcon: "logo.png"
+  productWelcome: "logo.png"
+
+style:
+  SidebarBackground: "#0f172a"
+  SidebarText: "#e5e7eb"
+  SidebarTextCurrent: "#ffffff"
+  SidebarBackgroundCurrent: "#2563eb"
+
+slideshow: "show.qml"
+slideshowAPI: 2

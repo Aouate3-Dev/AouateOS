@@ -264,6 +264,19 @@ The panel's **Updates** page lists what can be updated (security fixes are marke
 
 On the **Backups** page, **Save settings** downloads one file that holds this server's settings: shares, firewall presets, backup, alert, UPS and VPN settings, installed-app definitions, 2FA, share links, Wi-Fi and WireGuard, and the keys for encrypted disks. Because that is secret, the file is encrypted with a passphrase you choose (AES-256); keep the passphrase, it can't be recovered. After a reinstall, **Restore settings** puts it all back (a restore point is taken first). It saves settings only: your files, Plex library, VMs and app data come from your backups, and Linux and Samba passwords are not included. From a shell: `aouateos-config export FILE` / `import FILE` (the passphrase is read from standard input).
 
+## Graphical installer
+
+The ISO's default boot entry starts a small graphical session with a Wi-Fi icon (bottom
+panel) and the Calamares installer, so you can pick a network, partition (btrfs by default,
+same snapshot layout), create your admin account and choose your desktop, extras and
+toolkits with the mouse. It saves the same first-boot choices as the text installer, and
+carries the Wi-Fi login you used over to first boot when there is no cable. **Install
+AouateOS (text mode)** in the boot menu still works as a fallback, and `aouateos.nogui` on
+the kernel command line skips the graphical session (then run
+`sudo calamares -c /usr/share/aouateos/calamares` from the console).
+Code: `packaging/aouateos-installer/` (settings, branding, and the job module
+`usr/lib/aouateos/calamares/modules/aouateos/main.py`).
+
 ## Backups
 
 `sudo aouateos-backup setup /mnt/backup` (or `user@host:/path`) sets up

@@ -1,0 +1,13 @@
+Package: aouateos-installer
+Version: @VERSION@
+Architecture: all
+Maintainer: Chris Aouate <chris.aouate@outlook.com>
+Section: admin
+Priority: optional
+Depends: aouateos-base (= @VERSION@), calamares, xserver-xorg, xinit, x11-xserver-utils,
+ openbox, tint2, network-manager, network-manager-gnome, fonts-dejavu-core,
+ libxcb-cursor0, sudo, python3
+Description: AouateOS graphical installer (live ISO only)
+ Boots the live ISO into a small graphical session with a Wi-Fi icon and
+ the Calamares installer, asking the same questions as the text installer.
+ The installer removes this package and its helpers from the installed system.

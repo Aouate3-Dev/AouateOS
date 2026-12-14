@@ -1,0 +1,30 @@
+[Unit]
+Description=AouateOS graphical installer session
+# Only in the live session, and not when asked for the text console
+# (add aouateos.nogui to the kernel command line).
+ConditionKernelCommandLine=boot=live
+ConditionKernelCommandLine=!aouateos.nogui
+After=live-config.service systemd-user-sessions.service plymouth-quit-wait.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+User=user
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty-force
+StandardOutput=journal
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+UtmpIdentifier=tty1
+UtmpMode=user
+ExecStart=/usr/bin/startx /usr/lib/aouateos/live-session -- vt1 -keeptty -nolisten tcp
+# If the graphical session can't start (odd graphics hardware) or ends, fall back
+# to the console, where "sudo calamares -c /usr/share/aouateos/calamares" still works.
+ExecStopPost=-/usr/bin/systemctl --no-block start getty@tty1.service
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

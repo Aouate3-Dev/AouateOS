@@ -1,0 +1,22 @@
+#!/bin/sh
+# Print the extras (comma separated ids) worth preselecting on this hardware.
+# Same detection the text installer uses (aouateos-choices.sh).
+extras="steam, desktop-apps, rdp"
+for d in /sys/bus/pci/devices/*; do
+    [ "$(cat "$d/vendor" 2>/dev/null)" = "0x10de" ] || continue
+    case "$(cat "$d/class" 2>/dev/null)" in 0x03*) extras="$extras, nvidia" ;; esac
+done
+for d in /sys/class/input/input*; do
+    p=$(cat "$d/properties" 2>/dev/null) || continue
+    a=$(cat "$d/capabilities/abs" 2>/dev/null) || continue
+    [ "$a" != 0 ] || continue
+    if [ $(( 0x${p##* } & 2 )) -ne 0 ]; then extras="$extras, touch"; break; fi
+done
+conn=0; live=0
+for c in /sys/class/drm/card*-HDMI-A-* /sys/class/drm/card*-DP-* /sys/class/drm/card*-DVI-*; do
+    [ -e "$c/status" ] || continue
+    conn=$((conn + 1))
+    [ "$(cat "$c/status" 2>/dev/null)" = connected ] && live=$((live + 1))
+done
+[ "$conn" -gt 0 ] && [ "$live" -eq 0 ] && extras="$extras, headless"
+printf '%s\n' "$extras"
