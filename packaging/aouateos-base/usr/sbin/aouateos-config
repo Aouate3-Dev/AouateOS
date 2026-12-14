@@ -59,9 +59,12 @@ cmd_export() {
     stage=$(mktemp -d) || die "no temp space"
     trap 'rm -rf "$stage"' RETURN
     printf 'format=1\ncreated=%s\nhost=%s\n' "$(date -Is)" "$(hostname)" > "$stage/$MANIFEST"
-    for p in "${EXCLUDE[@]}"; do ex+=(--exclude="$p"); done
+    # Plain files and folders only (an import refuses links), minus the excluded paths.
+    ( cd "${ROOT:-/}" && find "${paths[@]}" \( -type f -o -type d \) -print ) > "$stage/list" 2>/dev/null
+    for p in "${EXCLUDE[@]}"; do ex+=(-e "^$p\$"); done
+    [ "${#ex[@]}" -eq 0 ] || { grep -v "${ex[@]}" "$stage/list" > "$stage/list2"; mv "$stage/list2" "$stage/list"; }
     ( umask 077
-      tar -czf - "${ex[@]}" -C "$stage" "$MANIFEST" -C "${ROOT:-/}" "${paths[@]}" 2>/dev/null \
+      tar -czf - -C "$stage" "$MANIFEST" -C "${ROOT:-/}" --no-recursion -T "$stage/list" 2>/dev/null \
           | AOC_PASS=$PASS openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:AOC_PASS -out "$out.new" ) \
         || { rm -f "$out.new"; die "the export failed"; }
     [ -s "$out.new" ] || { rm -f "$out.new"; die "the export failed"; }
@@ -106,9 +109,12 @@ cmd_import() {
     trap 'rm -rf "$tmp"' RETURN
     chmod 700 "$tmp"
     decrypt "$in" "$tmp/c.tgz" || die "wrong passphrase, or this isn't an AouateOS settings file"
-    tar -tzf "$tmp/c.tgz" 2>/dev/null | grep -qx "$MANIFEST" \
-        || die "this isn't an AouateOS settings file"
-    bad=$(tar -tvzf "$tmp/c.tgz" 2>/dev/null | validate) || die "refusing this file: $bad"
+    # List into files first: grep -q would close a pipe early and, with
+    # pipefail, make tar's SIGPIPE look like a failure on any large archive.
+    tar -tzf "$tmp/c.tgz" > "$tmp/names" 2>/dev/null || die "this isn't an AouateOS settings file"
+    grep -qx "$MANIFEST" "$tmp/names" || die "this isn't an AouateOS settings file"
+    tar -tvzf "$tmp/c.tgz" > "$tmp/long" 2>/dev/null || die "this isn't an AouateOS settings file"
+    bad=$(validate < "$tmp/long") || die "refusing this file: $bad"
     # A restore point first, so the restore itself can be undone.
     if [ -z "$ROOT" ] && [ -x /usr/sbin/aouateos-snapshot ]; then
         /usr/sbin/aouateos-snapshot create "Before restoring settings" >/dev/null 2>&1 || true
