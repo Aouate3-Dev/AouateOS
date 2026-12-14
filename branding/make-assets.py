@@ -104,7 +104,8 @@ save(bar(320, 6, BLUE + (255,)), th, "bar-fill.png")
 
 bg = os.path.join(BR, "usr/share/backgrounds/aouateos")
 save(scene(2560, 1440, 0.075, 0.40), bg, "default.png")
-save(scene(1920, 1080, 0.085, 0.40), bg, "login.png")
+# Logo near the top: the login box sits in the middle and must not cover it.
+save(scene(1920, 1080, 0.085, 0.10), bg, "login.png")
 
 grub = os.path.join(BR, "boot/grub/themes/aouateos")
 save(scene(1920, 1080, 0.085, 0.10), grub, "background.png")
