@@ -231,6 +231,10 @@ sys.exit(bad)
 PY
 then pass "installer menu labels match values"; else bad "installer menu labels match values"; fi
 
+echo "== boot speed"
+dropin=packaging/aouateos-desktop/usr/lib/systemd/system/NetworkManager-wait-online.service.d/10-aouateos.conf
+if grep -q '^ExecStart=/usr/bin/nm-online -s -q --timeout=10$' "$dropin" 2>/dev/null; then pass "network wait at boot is capped at 10 s"; else bad "NetworkManager wait-online drop-in missing or wrong"; fi
+
 echo "== systemd units"
 if have systemd-analyze; then
     units=(packaging/*/usr/lib/systemd/system/*.service)
