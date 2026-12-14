@@ -126,6 +126,19 @@ key-only login, file-sharing password, desktop / Steam / RDP / apps, Pi-hole
 upstream DNS and password, backups, phone alerts, firewall ports, and
 automatic reboot after updates. Log: `/var/log/aouateos-setup.log`.
 
+## Desktop Settings
+
+On the XFCE desktop, **AouateOS Settings** (Applications menu, Settings) is the control
+panel. Hardware (display, sound, keyboard, mouse and touchpad, power and battery,
+Bluetooth, touch keyboard), network, and personal settings (appearance, wallpaper,
+default and startup applications, accessibility) open the matching tool, and only the
+tools that are installed are shown. **Users** (add, change password, make or remove
+administrator, delete) and **Date and time** (time zone, automatic time) are built in.
+**Server** opens the web panel pages for updates, backups, shares, disks, virtual machines
+and services. User changes go through `aouateos-users` with an administrator password;
+it only touches ordinary accounts and refuses to remove the last administrator or the
+account you are using. KDE and Cinnamon keep their own system settings.
+
 ## Browsers
 
 Desktop installs get Firefox and Google Chrome. Chrome isn't in Debian, so first boot (step `63-chrome`) downloads Google's package, which also adds Google's apt repo so Chrome updates with the system. Firefox stays the default browser. If the download fails the step retries next boot; to retry now: `sudo aouateos-firstboot`.

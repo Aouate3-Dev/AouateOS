@@ -120,7 +120,8 @@ apt-get install -y -q --reinstall \
 if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 2>&1; then
     say "Desktop extras"
     apt-get install -y -q --no-install-recommends upower xfce4-power-manager xfce4-power-manager-plugins \
-        || echo "couldn't install the battery icon packages; try again later"
+        python3-gi gir1.2-gtk-3.0 blueman \
+        || echo "couldn't install the desktop extras (battery icon, Settings app, Bluetooth); try again later"
 fi
 
 systemctl daemon-reload || true

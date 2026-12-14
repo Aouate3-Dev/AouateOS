@@ -17,7 +17,8 @@ case "$DESKTOP" in
         # mate-polkit: XFCE has no password-prompt agent of its own in Debian 13.
         pkgs=(xfce4 mate-polkit xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter
               light-locker pavucontrol network-manager-gnome
-              xfce4-power-manager xfce4-power-manager-plugins)
+              xfce4-power-manager xfce4-power-manager-plugins
+              python3-gi gir1.2-gtk-3.0 blueman)
         dm=lightdm ;;
     kde)
         # X11 session too: Steam Remote Play is most reliable on X11.

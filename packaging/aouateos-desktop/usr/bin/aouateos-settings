@@ -1,0 +1,467 @@
+#!/usr/bin/python3
+"""AouateOS Settings: the desktop's everyday settings in one window.
+
+Display, sound, keyboard, power, network and the other settings tools open
+from here; user accounts and date/time are built in; the server side (shares,
+backups, updates, virtual machines) opens in the web panel.
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk  # noqa: E402
+
+HELPER = "/usr/sbin/aouateos-users"
+PANEL = "https://127.0.0.1"
+
+# Each tile: (title, icon name, program to run or None, web panel page or None)
+HARDWARE = [
+    ("Display", "preferences-desktop-display", "xfce4-display-settings", None),
+    ("Sound", "audio-volume-high", "pavucontrol", None),
+    ("Keyboard", "input-keyboard", "xfce4-keyboard-settings", None),
+    ("Mouse and touchpad", "input-mouse", "xfce4-mouse-settings", None),
+    ("Power and battery", "battery", "xfce4-power-manager-settings", None),
+    ("Bluetooth", "bluetooth", "blueman-manager", None),
+    ("Touch keyboard", "input-tablet", "onboard-settings", None),
+]
+NETWORK = [
+    ("Wi-Fi and network", "network-wireless", "nm-connection-editor", None),
+    ("Network (server)", "preferences-system-network", None, "network"),
+    ("Remote access", "preferences-system-network-sharing", None, "remote"),
+]
+PERSONAL = [
+    ("Appearance", "preferences-desktop-theme", "xfce4-appearance-settings", None),
+    ("Desktop and wallpaper", "preferences-desktop-wallpaper", "xfdesktop-settings", None),
+    ("Windows", "preferences-system-windows", "xfwm4-settings", None),
+    ("Default applications", "preferences-desktop-default-applications", "xfce4-mime-settings", None),
+    ("Startup applications", "system-run", "xfce4-session-settings", None),
+    ("Accessibility", "preferences-desktop-accessibility", "xfce4-accessibility-settings", None),
+    ("All XFCE settings", "preferences-system", "xfce4-settings-manager", None),
+]
+SERVER = [
+    ("Server dashboard", "utilities-system-monitor", None, ""),
+    ("Software updates", "system-software-update", None, "updates"),
+    ("Backups and snapshots", "drive-harddisk", None, "snapshots"),
+    ("Shared folders", "folder-remote", None, "shares"),
+    ("Disks", "drive-harddisk", None, "disks"),
+    ("Virtual machines", "computer", None, "vms"),
+    ("Containers and apps", "application-x-executable", None, "containers"),
+    ("Services", "preferences-system-session", None, "services"),
+]
+PAGES = [
+    ("hardware", "Hardware", "tiles", HARDWARE),
+    ("network", "Network", "tiles", NETWORK),
+    ("personal", "Personal", "tiles", PERSONAL),
+    ("users", "Users", "users", None),
+    ("time", "Date and time", "time", None),
+    ("server", "Server", "tiles", SERVER),
+    ("about", "About", "about", None),
+]
+
+
+# ---- logic that needs no window (also what the tests exercise) -------------
+
+def available(tiles, which=shutil.which):
+    """Tiles whose program is installed, plus every web panel tile."""
+    return [t for t in tiles if t[3] is not None or (t[2] and which(t[2]))]
+
+
+def read_users(passwd="/etc/passwd", group="/etc/group"):
+    """Ordinary accounts: [(name, uid, full name, is_admin, home)]."""
+    admins = set()
+    try:
+        with open(group) as f:
+            for line in f:
+                p = line.rstrip("\n").split(":")
+                if len(p) >= 4 and p[0] in ("sudo", "admins"):
+                    admins.update(x for x in p[3].split(",") if x)
+    except OSError:
+        pass
+    users = []
+    try:
+        with open(passwd) as f:
+            for line in f:
+                p = line.rstrip("\n").split(":")
+                if len(p) < 7:
+                    continue
+                try:
+                    uid = int(p[2])
+                except ValueError:
+                    continue
+                if 1000 <= uid <= 59999 and not p[6].endswith(("nologin", "false")):
+                    users.append((p[0], uid, p[4].split(",")[0], p[0] in admins, p[5]))
+    except OSError:
+        pass
+    return sorted(users, key=lambda u: u[1])
+
+
+def run_helper(args, stdin="", runner=subprocess.run):
+    """Run the accounts helper as root through pkexec. Returns (ok, message)."""
+    try:
+        p = runner(["pkexec", HELPER] + list(args), input=stdin, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    msg = (p.stderr or p.stdout or "").strip()
+    if p.returncode in (126, 127):
+        return False, "Cancelled, or the administrator password was wrong."
+    return p.returncode == 0, msg
+
+
+def web_url(page):
+    return PANEL + ("/#" + page if page else "/")
+
+
+def launch(argv):
+    try:
+        subprocess.Popen(argv, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except OSError:
+        return False
+
+
+def read_text(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def about_info():
+    mem = ""
+    for line in read_text("/proc/meminfo").splitlines():
+        if line.startswith("MemTotal:"):
+            mem = "%.1f GB" % (int(line.split()[1]) / 1048576)
+    cpu = ""
+    for line in read_text("/proc/cpuinfo").splitlines():
+        if line.startswith("model name"):
+            cpu = line.split(":", 1)[1].strip()
+            break
+    return [
+        ("System", read_text("/usr/share/aouateos/version", "AouateOS")),
+        ("Computer name", read_text("/etc/hostname", "?")),
+        ("Processor", cpu or "?"),
+        ("Memory", mem or "?"),
+        ("Kernel", os.uname().release),
+    ]
+
+
+def timedate(*args):
+    try:
+        p = subprocess.run(["timedatectl"] + list(args), capture_output=True, text=True, timeout=20)
+        return p.returncode == 0, (p.stdout or p.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+
+
+# ---- the window -------------------------------------------------------------
+
+class SettingsWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="AouateOS Settings")
+        self.set_default_size(920, 620)
+        self.set_icon_name("preferences-system")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self.add(box)
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        side = Gtk.StackSidebar()
+        side.set_stack(self.stack)
+        side.set_size_request(190, -1)
+        box.pack_start(side, False, False, 0)
+        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+        box.pack_start(self.stack, True, True, 0)
+
+        for name, title, kind, tiles in PAGES:
+            if kind == "tiles":
+                page = self.tile_page(available(tiles))
+            elif kind == "users":
+                page = self.users_page()
+            elif kind == "time":
+                page = self.time_page()
+            else:
+                page = self.about_page()
+            self.stack.add_titled(page, name, title)
+
+    # -- helpers
+    def message(self, text, kind=Gtk.MessageType.INFO):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind,
+                              buttons=Gtk.ButtonsType.OK, text=text)
+        d.run()
+        d.destroy()
+
+    def ask(self, text, detail=""):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                              buttons=Gtk.ButtonsType.YES_NO, text=text)
+        if detail:
+            d.format_secondary_text(detail)
+        r = d.run()
+        d.destroy()
+        return r == Gtk.ResponseType.YES
+
+    def heading(self, text):
+        lbl = Gtk.Label(xalign=0)
+        lbl.set_markup("<span size='x-large' weight='bold'>%s</span>" % GLib.markup_escape_text(text))
+        return lbl
+
+    # -- tile pages
+    def tile_page(self, tiles):
+        sw = Gtk.ScrolledWindow()
+        fb = Gtk.FlowBox()
+        fb.set_valign(Gtk.Align.START)
+        fb.set_homogeneous(True)
+        fb.set_min_children_per_line(2)
+        fb.set_max_children_per_line(5)
+        fb.set_selection_mode(Gtk.SelectionMode.NONE)
+        fb.set_margin_top(24)
+        fb.set_margin_bottom(24)
+        fb.set_margin_start(24)
+        fb.set_margin_end(24)
+        fb.set_row_spacing(12)
+        fb.set_column_spacing(12)
+        for title, icon, prog, page in tiles:
+            b = Gtk.Button()
+            b.set_relief(Gtk.ReliefStyle.NONE)
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            v.set_margin_top(10)
+            v.set_margin_bottom(10)
+            v.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG), False, False, 0)
+            lbl = Gtk.Label(label=title)
+            lbl.set_line_wrap(True)
+            lbl.set_justify(Gtk.Justification.CENTER)
+            v.pack_start(lbl, False, False, 0)
+            b.add(v)
+            b.connect("clicked", self.on_tile, prog, page)
+            fb.add(b)
+        sw.add(fb)
+        return sw
+
+    def on_tile(self, _button, prog, page):
+        if page is not None:
+            ok = launch(["xdg-open", web_url(page)])
+        else:
+            ok = launch([prog])
+        if not ok:
+            self.message("Couldn't open that.", Gtk.MessageType.ERROR)
+
+    # -- users
+    def users_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(page, "set_margin_" + m)(24)
+        page.pack_start(self.heading("Users"), False, False, 0)
+        hint = Gtk.Label(xalign=0, wrap=True,
+                         label="Administrators can change settings and install software. Network-share (Samba) "
+                               "passwords are separate; set them in the web panel under Shared folders.")
+        page.pack_start(hint, False, False, 0)
+        sw = Gtk.ScrolledWindow()
+        sw.set_vexpand(True)
+        self.user_list = Gtk.ListBox()
+        self.user_list.connect("row-selected", lambda *_: self.sync_user_buttons())
+        sw.add(self.user_list)
+        page.pack_start(sw, True, True, 0)
+
+        row = Gtk.Box(spacing=8)
+        self.btn_add = Gtk.Button(label="Add user…")
+        self.btn_pw = Gtk.Button(label="Change password…")
+        self.btn_admin = Gtk.Button(label="Make administrator")
+        self.btn_del = Gtk.Button(label="Delete…")
+        self.btn_add.connect("clicked", lambda *_: self.add_user())
+        self.btn_pw.connect("clicked", lambda *_: self.change_password())
+        self.btn_admin.connect("clicked", lambda *_: self.toggle_admin())
+        self.btn_del.connect("clicked", lambda *_: self.delete_user())
+        for b in (self.btn_add, self.btn_pw, self.btn_admin, self.btn_del):
+            row.pack_start(b, False, False, 0)
+        page.pack_start(row, False, False, 0)
+        self.refresh_users()
+        return page
+
+    def selected_user(self):
+        r = self.user_list.get_selected_row()
+        return getattr(r, "aou_user", None) if r else None
+
+    def refresh_users(self):
+        for child in self.user_list.get_children():
+            self.user_list.remove(child)
+        for u in read_users():
+            name, uid, full, is_admin, home = u
+            row = Gtk.ListBoxRow()
+            row.aou_user = u
+            text = "<b>%s</b>  %s%s" % (GLib.markup_escape_text(full or name),
+                                        GLib.markup_escape_text("(" + name + ")" if full else ""),
+                                        "   <i>Administrator</i>" if is_admin else "")
+            lbl = Gtk.Label(xalign=0)
+            lbl.set_markup(text)
+            lbl.set_margin_top(8)
+            lbl.set_margin_bottom(8)
+            lbl.set_margin_start(10)
+            row.add(lbl)
+            self.user_list.add(row)
+        self.user_list.show_all()
+        self.sync_user_buttons()
+
+    def sync_user_buttons(self):
+        u = self.selected_user()
+        for b in (self.btn_pw, self.btn_admin, self.btn_del):
+            b.set_sensitive(u is not None)
+        if u is not None:
+            self.btn_admin.set_label("Remove administrator" if u[3] else "Make administrator")
+
+    def form(self, title, fields, extra=None):
+        """Small dialog of labelled entries. Returns the entered values or None."""
+        d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+        d.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button("OK", Gtk.ResponseType.OK)
+        grid = Gtk.Grid(row_spacing=8, column_spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(grid, "set_margin_" + m)(16)
+        entries = []
+        for i, (label, secret) in enumerate(fields):
+            grid.attach(Gtk.Label(label=label, xalign=1), 0, i, 1, 1)
+            e = Gtk.Entry()
+            e.set_width_chars(28)
+            e.set_visibility(not secret)
+            grid.attach(e, 1, i, 1, 1)
+            entries.append(e)
+        check = None
+        if extra:
+            check = Gtk.CheckButton(label=extra)
+            grid.attach(check, 1, len(fields), 1, 1)
+        d.get_content_area().add(grid)
+        d.show_all()
+        r = d.run()
+        values = [e.get_text() for e in entries] + ([check.get_active()] if check else [])
+        d.destroy()
+        return values if r == Gtk.ResponseType.OK else None
+
+    def add_user(self):
+        v = self.form("Add user", [("User name", False), ("Full name", False),
+                                   ("Password", True), ("Password again", True)],
+                      extra="Administrator (can change settings and install software)")
+        if v is None:
+            return
+        name, full, pw, pw2, admin = v
+        if pw != pw2:
+            return self.message("The two passwords don't match.", Gtk.MessageType.ERROR)
+        ok, msg = run_helper(["add", name.strip()] + (["admin"] if admin else []), "%s\n%s\n" % (full.strip(), pw))
+        self.message(("Created %s." % name.strip()) if ok else msg or "That didn't work.",
+                     Gtk.MessageType.INFO if ok else Gtk.MessageType.ERROR)
+        self.refresh_users()
+
+    def change_password(self):
+        u = self.selected_user()
+        if not u:
+            return
+        v = self.form("Change password for %s" % u[0], [("New password", True), ("Again", True)])
+        if v is None:
+            return
+        if v[0] != v[1]:
+            return self.message("The two passwords don't match.", Gtk.MessageType.ERROR)
+        ok, msg = run_helper(["passwd", u[0]], v[0] + "\n")
+        self.message("Password changed." if ok else msg or "That didn't work.",
+                     Gtk.MessageType.INFO if ok else Gtk.MessageType.ERROR)
+
+    def toggle_admin(self):
+        u = self.selected_user()
+        if not u:
+            return
+        ok, msg = run_helper(["admin", u[0], "off" if u[3] else "on"])
+        if not ok:
+            self.message(msg or "That didn't work.", Gtk.MessageType.ERROR)
+        self.refresh_users()
+
+    def delete_user(self):
+        u = self.selected_user()
+        if not u:
+            return
+        if not self.ask("Delete the account %s?" % u[0],
+                        "Their files in %s can be kept or deleted next." % u[4]):
+            return
+        remove = self.ask("Also delete %s's files?" % u[0],
+                          "Yes deletes the home folder, including documents. No keeps it on disk.")
+        ok, msg = run_helper(["delete", u[0], "remove" if remove else "keep"])
+        if not ok:
+            self.message(msg or "That didn't work.", Gtk.MessageType.ERROR)
+        self.refresh_users()
+
+    # -- date and time
+    def time_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(page, "set_margin_" + m)(24)
+        page.pack_start(self.heading("Date and time"), False, False, 0)
+
+        ok, now = timedate("show", "-p", "TimeUSec", "--value")
+        self.clock_label = Gtk.Label(xalign=0, label=now if ok else "")
+        page.pack_start(self.clock_label, False, False, 0)
+
+        row = Gtk.Box(spacing=8)
+        row.pack_start(Gtk.Label(label="Time zone"), False, False, 0)
+        self.tz = Gtk.ComboBoxText()
+        ok, zones = timedate("list-timezones")
+        _, cur = timedate("show", "-p", "Timezone", "--value")
+        for i, z in enumerate(zones.splitlines() if ok else []):
+            self.tz.append_text(z)
+            if z == cur:
+                self.tz.set_active(i)
+        row.pack_start(self.tz, True, True, 0)
+        b = Gtk.Button(label="Apply")
+        b.connect("clicked", lambda *_: self.apply_tz())
+        row.pack_start(b, False, False, 0)
+        page.pack_start(row, False, False, 0)
+
+        _, ntp = timedate("show", "-p", "NTP", "--value")
+        row2 = Gtk.Box(spacing=8)
+        row2.pack_start(Gtk.Label(label="Set the time automatically from the internet"), False, False, 0)
+        self.ntp = Gtk.Switch()
+        self.ntp.set_active(ntp == "yes")
+        self.ntp.connect("notify::active", self.on_ntp)
+        row2.pack_start(self.ntp, False, False, 0)
+        page.pack_start(row2, False, False, 0)
+        return page
+
+    def apply_tz(self):
+        z = self.tz.get_active_text()
+        if not z:
+            return
+        ok, msg = timedate("set-timezone", z)
+        self.message("Time zone set to %s." % z if ok else msg or "That didn't work.",
+                     Gtk.MessageType.INFO if ok else Gtk.MessageType.ERROR)
+
+    def on_ntp(self, sw, _param):
+        ok, msg = timedate("set-ntp", "true" if sw.get_active() else "false")
+        if not ok:
+            self.message(msg or "That didn't work.", Gtk.MessageType.ERROR)
+
+    # -- about
+    def about_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(page, "set_margin_" + m)(24)
+        page.pack_start(self.heading("About this computer"), False, False, 0)
+        grid = Gtk.Grid(row_spacing=8, column_spacing=16)
+        for i, (k, v) in enumerate(about_info()):
+            grid.attach(Gtk.Label(label=k, xalign=1), 0, i, 1, 1)
+            grid.attach(Gtk.Label(label=v, xalign=0, selectable=True), 1, i, 1, 1)
+        page.pack_start(grid, False, False, 0)
+        return page
+
+
+def main():
+    win = SettingsWindow()
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    # Optional first argument opens a page directly: aouateos-settings users
+    if len(sys.argv) > 1:
+        win.stack.set_visible_child_name(sys.argv[1])
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

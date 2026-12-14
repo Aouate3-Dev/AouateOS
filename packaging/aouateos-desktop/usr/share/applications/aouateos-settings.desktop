@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS Settings
+GenericName=Control Panel
+Comment=Display, sound, network, users, date and time, and server settings in one place
+Exec=/usr/bin/aouateos-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=settings;control panel;display;sound;users;accounts;network;bluetooth;time;
+OnlyShowIn=XFCE;

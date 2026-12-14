@@ -1,0 +1,118 @@
+#!/bin/bash
+# aouateos-users: user accounts for the desktop Settings app (run through pkexec).
+#   aouateos-users list                      name|uid|full name|admin(1/0)|home
+#   aouateos-users add NAME [admin]          stdin: full name, then password
+#   aouateos-users passwd NAME               stdin: the new password
+#   aouateos-users admin NAME on|off         give or take away administrator rights
+#   aouateos-users delete NAME keep|remove   remove the account; keep or delete the home folder
+# Only ordinary accounts (UID 1000 and up) are touched, never root or system
+# accounts, and never the last administrator or the account you are using.
+set -uo pipefail
+
+PASSWD=${AOUATEOS_PASSWD:-/etc/passwd}
+GROUPF=${AOUATEOS_GROUP:-/etc/group}
+ME=""
+if [ -n "${PKEXEC_UID:-}" ]; then ME=$(awk -F: -v u="$PKEXEC_UID" '$3 == u {print $1; exit}' "$PASSWD"); fi
+
+die() { echo "$*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run this as root (sudo)"; }
+valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]]; }
+uid_of() { awk -F: -v n="$1" '$1 == n {print $3; exit}' "$PASSWD"; }
+is_human() { local u; u=$(uid_of "$1"); [ -n "$u" ] && [ "$u" -ge 1000 ] && [ "$u" -le 59999 ]; }
+group_exists() { grep -q "^$1:" "$GROUPF"; }
+is_admin() { awk -F: '($1 == "sudo" || $1 == "admins") {n = split($4, m, ","); for (i = 1; i <= n; i++) if (m[i] == u) f = 1} END {exit !f}' u="$1" "$GROUPF"; }
+
+human_users() { awk -F: '$3 >= 1000 && $3 <= 59999 && $7 !~ /(nologin|false)$/ {print $1}' "$PASSWD"; }
+admin_count() { local n=0 u; while read -r u; do [ -n "$u" ] && is_admin "$u" && n=$((n + 1)); done < <(human_users); echo "$n"; }
+
+require_human() { valid_name "$1" || die "that isn't a valid user name"; is_human "$1" || die "no such user account: $1"; }
+refuse_self() { [ -z "$ME" ] || [ "$1" != "$ME" ] || die "you can't do that to the account you're signed in with"; }
+refuse_last_admin() { is_admin "$1" || return 0; [ "$(admin_count)" -gt 1 ] || die "that's the only administrator; make someone else an administrator first"; }
+
+cmd_list() {
+    awk -F: '$3 >= 1000 && $3 <= 59999 && $7 !~ /(nologin|false)$/ {split($5, g, ","); print $1 "|" $3 "|" g[1] "|" $6}' "$PASSWD" \
+        | while IFS='|' read -r name uid full home; do
+            a=0; is_admin "$name" && a=1
+            printf '%s|%s|%s|%s|%s\n' "$name" "$uid" "$full" "$a" "$home"
+        done
+}
+
+cmd_add() {
+    local name=${1:-} admin=${2:-} full pw groups g
+    need_root
+    valid_name "$name" || die "user names are lowercase letters, digits, - and _, starting with a letter"
+    [ -z "$(uid_of "$name")" ] || die "there's already an account called $name"
+    IFS= read -r full || true
+    IFS= read -r pw || true
+    [ "${#full}" -le 64 ] || die "the full name is too long"
+    [[ "$full" != *[:,]* && ! "$full" =~ [[:cntrl:]] ]] || die "the full name can't contain : or , or control characters"
+    [ "${#pw}" -ge 8 ] || die "the password must be at least 8 characters"
+    [ "${#pw}" -le 128 ] || die "the password is too long"
+    groups=""
+    for g in audio cdrom video media libvirt; do group_exists "$g" && groups+="${groups:+,}$g"; done
+    if [ "$admin" = admin ]; then for g in sudo admins; do group_exists "$g" && groups+="${groups:+,}$g"; done; fi
+    useradd -m -s /bin/bash -c "$full" ${groups:+-G "$groups"} -- "$name" || die "couldn't create the account"
+    if ! printf '%s:%s\n' "$name" "$pw" | chpasswd; then
+        userdel -r -- "$name" >/dev/null 2>&1
+        die "couldn't set the password"
+    fi
+    echo "created $name"
+}
+
+cmd_passwd() {
+    local name=${1:-} pw
+    need_root
+    require_human "$name"
+    IFS= read -r pw || true
+    [ "${#pw}" -ge 8 ] || die "the password must be at least 8 characters"
+    [ "${#pw}" -le 128 ] || die "the password is too long"
+    printf '%s:%s\n' "$name" "$pw" | chpasswd || die "couldn't change the password"
+    echo "password changed for $name"
+}
+
+cmd_admin() {
+    local name=${1:-} mode=${2:-}
+    need_root
+    require_human "$name"
+    case $mode in
+        on)
+            local g gs=""
+            for g in sudo admins; do group_exists "$g" && gs+="${gs:+,}$g"; done
+            [ -n "$gs" ] || die "no administrator group on this system"
+            usermod -aG "$gs" -- "$name" || die "couldn't change the account" ;;
+        off)
+            refuse_self "$name"
+            refuse_last_admin "$name"
+            gpasswd -d "$name" sudo >/dev/null 2>&1
+            gpasswd -d "$name" admins >/dev/null 2>&1
+            ;;
+        *) die "usage: admin NAME on|off" ;;
+    esac
+    echo "ok"
+}
+
+cmd_delete() {
+    local name=${1:-} mode=${2:-}
+    need_root
+    require_human "$name"
+    refuse_self "$name"
+    refuse_last_admin "$name"
+    if pgrep -u "$name" >/dev/null 2>&1; then die "$name is signed in or has programs running; sign them out first"; fi
+    case $mode in
+        keep) userdel -- "$name" || die "couldn't delete the account" ;;
+        remove) userdel -r -- "$name" || die "couldn't delete the account" ;;
+        *) die "usage: delete NAME keep|remove" ;;
+    esac
+    # A network-share (Samba) password is separate; drop it too if there is one.
+    if command -v pdbedit >/dev/null 2>&1; then pdbedit -x -u "$name" >/dev/null 2>&1 || true; fi
+    echo "deleted $name"
+}
+
+case "${1:-}" in
+    list) cmd_list ;;
+    add) shift; cmd_add "$@" ;;
+    passwd) shift; cmd_passwd "$@" ;;
+    admin) shift; cmd_admin "$@" ;;
+    delete) shift; cmd_delete "$@" ;;
+    *) die "usage: aouateos-users list | add NAME [admin] | passwd NAME | admin NAME on|off | delete NAME keep|remove" ;;
+esac

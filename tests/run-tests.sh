@@ -132,6 +132,14 @@ echo "== python"
 mapfile -t pys < <(grep -rlE '^#!/usr/bin/(env )?python3' packaging)
 for p in "${pys[@]}"; do python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$p" || bad "python syntax $p"; done
 pass "python syntax (${#pys[@]} files)"
+# Desktop Settings app: its logic and layout code with GTK stood in for, and
+# the user-accounts helper against fake account files.
+if out=$(python3 -I tests/settings-app-test.py 2>&1); then pass "settings app (no display)"; else bad "settings app: $out"; fi
+if [ "$(id -u)" = 0 ]; then
+    if out=$(timeout 60 tests/users-helper-test.sh 2>&1); then pass "user accounts helper"; else bad "user accounts helper: $out"; fi
+else
+    skip "user accounts helper" "needs root"
+fi
 # Touch calibration maths: recover a known distortion from simulated taps.
 if python3 - packaging/aouateos-desktop/usr/bin/aouateos-touch-calibrate <<'PY'
 import importlib.machinery, importlib.util, random, sys
