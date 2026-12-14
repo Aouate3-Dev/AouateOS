@@ -1,0 +1,114 @@
+#!/bin/bash
+# aouateos-schedule — scheduled tasks. Each task is a command that runs on a
+# schedule as root, as a systemd timer; a failed run sends an alert.
+#
+#   aouateos-schedule list                       task=ID|name|schedule|on/off|next run|last result
+#   sudo aouateos-schedule add NAME SCHEDULE -- COMMAND...
+#   sudo aouateos-schedule remove ID
+#   sudo aouateos-schedule enable|disable ID
+#   sudo aouateos-schedule run ID                run now
+#   aouateos-schedule logs ID                    recent output
+#
+# SCHEDULE is one of: hourly | daily HH:MM | weekly Mon HH:MM | monthly 5 HH:MM | boot
+# (monthly days 1-28). Task output goes to the journal (journalctl -u aouateos-task-ID).
+set -euo pipefail
+
+DIR=${AOUATEOS_TASK_DIR:-/etc/aouateos/tasks}
+UNITS=${AOUATEOS_UNIT_DIR:-/etc/systemd/system}
+NAME_RE='^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$'
+ID_RE='^[0-9a-f]{8}$'
+die() { echo "aouateos-schedule: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run with sudo"; }
+
+# Turn a schedule into timer lines; sets TIMER_LINES, or dies.
+parse_schedule() {
+    local kind=${1:-} a=${2:-} b=${3:-} t
+    local hm='^([01][0-9]|2[0-3]):[0-5][0-9]$'
+    case "$kind" in
+    hourly) TIMER_LINES="OnCalendar=hourly" ;;
+    boot) TIMER_LINES="OnBootSec=3min" ;;
+    daily) [[ $a =~ $hm ]] || die "daily needs a time like 03:30"
+           TIMER_LINES="OnCalendar=*-*-* $a:00" ;;
+    weekly) [[ $a =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$ && $b =~ $hm ]] || die "weekly needs a day and time, like: weekly Mon 03:30"
+            TIMER_LINES="OnCalendar=$a *-*-* $b:00" ;;
+    monthly) [[ $a =~ ^([1-9]|1[0-9]|2[0-8])$ && $b =~ $hm ]] || die "monthly needs a day (1-28) and time, like: monthly 5 03:30"
+             t=$(printf '%02d' "$a"); TIMER_LINES="OnCalendar=*-*-$t $b:00" ;;
+    *) die "schedule must be: hourly | daily HH:MM | weekly Mon HH:MM | monthly 5 HH:MM | boot" ;;
+    esac
+}
+
+field() { sed -n "s/^$2=//p" "$DIR/$1.conf" 2>/dev/null | head -n1; }
+check_id() { [[ ${1:-} =~ $ID_RE ]] || die "bad task id"; [ -f "$DIR/$1.conf" ] || die "no such task"; }
+sc() { systemctl "$@"; }
+
+case "${1:-list}" in
+list)
+    for f in "$DIR"/*.conf; do
+        [ -e "$f" ] || continue
+        id=$(basename "$f" .conf); [[ $id =~ $ID_RE ]] || continue
+        on=$(sc is-enabled "aouateos-task-$id.timer" 2>/dev/null || true)
+        next=$(sc show -p NextElapseUSecRealtime --value "aouateos-task-$id.timer" 2>/dev/null || true)
+        res=$(sc show -p Result --value "aouateos-task-$id.service" 2>/dev/null || true)
+        last=$(sc show -p ExecMainExitTimestamp --value "aouateos-task-$id.service" 2>/dev/null || true)
+        [ -n "$last" ] && last="$res, $last" || last="never run"
+        printf 'task=%s|%s|%s|%s|%s|%s\n' "$id" "$(field "$id" NAME)" "$(field "$id" SCHEDULE)" \
+            "$([ "$on" = enabled ] && echo on || echo off)" "$next" "$last"
+    done
+    ;;
+add)
+    need_root; shift
+    name=${1:-}; shift || true
+    [[ $name =~ $NAME_RE ]] || die "bad name (letters, numbers, spaces, . _ -)"
+    sched=()
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do sched+=("$1"); shift; done
+    [ "${1:-}" = -- ] || die "usage: add NAME SCHEDULE -- COMMAND"
+    shift
+    cmd="$*"
+    [ -n "$cmd" ] || die "give a command to run"
+    [ "${#cmd}" -le 500 ] || die "command is too long (500 characters at most)"
+    case $cmd in *$'\n'*|*$'\r'*) die "the command must be on one line" ;; esac
+    parse_schedule "${sched[@]:-}"
+    id=$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    umask 077; mkdir -p "$DIR"
+    printf 'NAME=%s\nSCHEDULE=%s\n' "$name" "${sched[*]}" > "$DIR/$id.conf"
+    printf '#!/bin/bash\n%s\n' "$cmd" > "$DIR/$id.sh"; chmod 700 "$DIR/$id.sh"
+    umask 022
+    cat > "$UNITS/aouateos-task-$id.service" <<U
+# AouateOS scheduled task: $name
+[Unit]
+Description=AouateOS task: $name
+OnFailure=aouateos-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $DIR/$id.sh
+Nice=10
+TimeoutStartSec=6h
+U
+    cat > "$UNITS/aouateos-task-$id.timer" <<U
+[Unit]
+Description=Schedule for AouateOS task: $name
+
+[Timer]
+$TIMER_LINES
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+U
+    sc daemon-reload
+    sc enable --now "aouateos-task-$id.timer" >/dev/null 2>&1
+    echo "$id"
+    ;;
+remove)
+    need_root; check_id "${2:-}"; id=$2
+    sc disable --now "aouateos-task-$id.timer" >/dev/null 2>&1 || true
+    rm -f "$UNITS/aouateos-task-$id.service" "$UNITS/aouateos-task-$id.timer" "$DIR/$id.conf" "$DIR/$id.sh"
+    sc daemon-reload
+    ;;
+enable) need_root; check_id "${2:-}"; sc enable --now "aouateos-task-$2.timer" >/dev/null 2>&1 ;;
+disable) need_root; check_id "${2:-}"; sc disable --now "aouateos-task-$2.timer" >/dev/null 2>&1 ;;
+run) need_root; check_id "${2:-}"; sc start --no-block "aouateos-task-$2.service"; echo "started" ;;
+logs) check_id "${2:-}"; journalctl -u "aouateos-task-$2.service" -n 40 --no-pager -o short 2>/dev/null || true ;;
+*) sed -n 2,14p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

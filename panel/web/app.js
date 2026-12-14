@@ -50,6 +50,7 @@ const ICONS = {
   remote: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M12 8v4|M12 15h.01",
   ups: "M13 2L4 14h7l-1 8 9-12h-7z",
   wol: "M12 3v9|M6.4 6.4a8 8 0 1 0 11.2 0",
+  schedule: "M12 7v5l3 2|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
   security: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M9 12l2 2 4-4",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
@@ -198,7 +199,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -767,6 +768,38 @@ PAGES.wol = el => {
           h("td", { class: "act" }, h("button", { class: "sm primary", onclick: async () => { await act(() => api("/api/wol", { action: "wake", name: m.name }), "Wake-up sent to " + m.name); } }, "Wake"), " ",
             h("button", { class: "sm danger", onclick: () => confirmBox("Remove " + m.name + "?", "It is only removed from this list.", "Remove", async () => { await act(() => api("/api/wol", { action: "remove", name: m.name }), "Removed"); load(); }, true) }, "Remove")))))) : h("p", { class: "muted" }, "No machines yet."),
         h("div", { class: "row wrap", style: "margin-top:12px" }, name, mac, h("button", { onclick: async () => { await act(() => api("/api/wol", { action: "add", name: name.value.trim(), mac: mac.value.trim() }), "Added"); load(); } }, "Add"))));
+  });
+};
+
+PAGES.schedule = el => {
+  const PRESETS = [["", "Custom command"], ["/usr/sbin/aouateos-backup run", "Back up now"], ["/usr/sbin/aouateos-snapshot create --kind manual Scheduled restore point", "Take a restore point"], ["/usr/sbin/aouateos-check", "Security and health check"], ["/usr/sbin/aouateos-autoupdate now", "Update AouateOS from GitHub"], ["/usr/sbin/shutdown -r now", "Restart this machine"]];
+  const load = live(el, 30000, async () => {
+    const d = await api("/api/schedule"), ts = d.tasks || [];
+    const name = h("input", { placeholder: "Name", maxlength: 40 }), cmd = h("input", { placeholder: "Command to run as root", maxlength: 500, style: "flex:1;min-width:260px" });
+    const kind = h("select", null, [["daily", "Every day"], ["weekly", "Every week"], ["monthly", "Every month"], ["hourly", "Every hour"], ["boot", "A few minutes after boot"]].map(([v, l]) => h("option", { value: v }, l)));
+    const day = h("select", null, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(x => h("option", { value: x }, x)));
+    const dom = h("input", { type: "number", min: 1, max: 28, value: 1, style: "width:70px" });
+    const time = h("input", { type: "time", value: "03:30" });
+    const preset = h("select", { onchange: () => { if (preset.value) { cmd.value = preset.value; if (!name.value) name.value = preset.selectedOptions[0].textContent; } } }, PRESETS.map(([v, l]) => h("option", { value: v }, l)));
+    const sync = () => { day.style.display = kind.value === "weekly" ? "" : "none"; dom.style.display = kind.value === "monthly" ? "" : "none"; time.style.display = ["daily", "weekly", "monthly"].includes(kind.value) ? "" : "none"; };
+    kind.onchange = sync; sync();
+    put(el, h("h1", null, "Scheduled tasks"), h("p", { class: "sub" }, "Run a command on a schedule. A task that fails sends you an alert."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "card" }, h("h2", null, "Tasks"),
+        ts.length ? h("table", null, h("thead", null, h("tr", null, ["Name", "When", "Next run", "Last run", ""].map(x => h("th", null, x)))),
+          h("tbody", null, ts.map(t => h("tr", null, h("td", null, t.name, " ", t.on ? null : badge("off", "warn")), h("td", null, t.schedule), h("td", { class: "muted" }, t.next || "–"), h("td", { class: "muted" }, t.last),
+            h("td", { class: "act" },
+              h("button", { class: "sm", onclick: async () => { await act(() => api("/api/schedule", { action: "run", id: t.id }), "Started"); setTimeout(load, 2000); } }, "Run now"), " ",
+              h("button", { class: "sm", onclick: async () => { const r = await api("/api/schedule", { action: "logs", id: t.id }); modal("Output: " + t.name, h("pre", { class: "log" }, r.log || "Nothing yet."), [{ label: "Close" }], true); } }, "Output"), " ",
+              h("button", { class: "sm", onclick: async () => { await act(() => api("/api/schedule", { action: t.on ? "disable" : "enable", id: t.id }), t.on ? "Paused" : "Resumed"); load(); } }, t.on ? "Pause" : "Resume"), " ",
+              h("button", { class: "sm danger", onclick: () => confirmBox("Delete " + t.name + "?", "It will no longer run.", "Delete", async () => { await act(() => api("/api/schedule", { action: "remove", id: t.id }), "Deleted"); load(); }, true) }, "Delete")))))) : h("p", { class: "muted" }, "No tasks yet.")),
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("h2", null, "New task"),
+        h("div", { class: "row wrap" }, name, kind, day, dom, time),
+        h("div", { class: "row wrap", style: "margin-top:8px" }, preset, cmd),
+        h("div", { class: "row wrap", style: "margin-top:8px" }, h("button", { class: "primary", onclick: async () => {
+          await act(() => api("/api/schedule", { action: "add", name: name.value.trim(), kind: kind.value, day: kind.value === "monthly" ? dom.value : day.value, time: time.value, command: cmd.value }), "Task added"); load(); } }, "Add task")),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "Commands run as root, so only add commands you trust.")));
   });
 };
 

@@ -139,6 +139,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.auth(s.handleSettings))
 	mux.HandleFunc("POST /api/settings", s.auth(s.handleSettingsSet))
 	mux.HandleFunc("POST /api/settings/firmware", s.auth(s.handleFirmware))
+	mux.HandleFunc("GET /api/schedule", s.auth(s.handleSchedule))
+	mux.HandleFunc("POST /api/schedule", s.auth(s.handleScheduleAction))
 	mux.HandleFunc("GET /api/wol", s.auth(s.handleWOL))
 	mux.HandleFunc("POST /api/wol", s.auth(s.handleWOLAction))
 	mux.HandleFunc("GET /api/ups", s.auth(s.handleUPS))
