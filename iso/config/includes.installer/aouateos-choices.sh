@@ -64,23 +64,31 @@ db_get aouateos/notify; notify="$RET"
 
 # Wi-Fi: with no cable, first boot has no network to download from. The
 # installer needn't be online (it copies the live system), so ask for the
-# network here and write it the way the installer itself would, as an
-# ifupdown entry that first boot hands to NetworkManager. Works the same in
-# the text installer; can be preseeded (aouateos/wifi-ssid, aouateos/wifi-pass).
-wifidev=""
+# network here and save it for first boot, which connects automatically
+# (works the same in the text installer; preseed aouateos/wifi-ssid and
+# aouateos/wifi-pass for unattended installs). A Wi-Fi card has no network
+# interface until its firmware is loaded, so look for the card itself
+# (PCI "network controller" class) as well as for an interface.
+wifihw=0
 wired=0
 for d in /sys/class/net/*; do
     n=${d##*/}
     [ "$n" = lo ] && continue
     if [ -d "$d/wireless" ] || [ -d "$d/phy80211" ]; then
-        [ -n "$wifidev" ] || wifidev=$n
+        wifihw=1
     elif [ -e "$d/device" ] && [ "$(cat "$d/carrier" 2>/dev/null)" = 1 ]; then
         wired=1
     fi
 done
+for d in /sys/bus/pci/devices/*; do
+    case "$(cat "$d/class" 2>/dev/null)" in 0x0280*) wifihw=1 ;; esac
+done
+for d in /sys/class/ieee80211/*; do
+    [ -e "$d" ] && wifihw=1
+done
 db_fget aouateos/wifi-ssid seen || true
 ssid_seen=$RET
-if [ -n "$wifidev" ] && ! grep -qs '^[[:space:]]*wpa-ssid' /target/etc/network/interfaces \
+if [ "$wifihw" = 1 ] && ! grep -qs '^[[:space:]]*wpa-ssid' /target/etc/network/interfaces \
     && { [ "$ssid_seen" = true ] || [ "$wired" = 0 ]; }; then
     tries=0
     while [ "$tries" -lt 3 ]; do
@@ -108,19 +116,14 @@ if [ -n "$wifidev" ] && ! grep -qs '^[[:space:]]*wpa-ssid' /target/etc/network/i
             fi
         fi
         if [ "$ok" = 1 ]; then
-            mkdir -p /target/etc/network
-            [ -s /target/etc/network/interfaces ] \
-                || printf 'auto lo\niface lo inet loopback\n' > /target/etc/network/interfaces
+            # First boot (05-wifi) reads this, joins the network under the
+            # interface's real name, then deletes the file.
+            mkdir -p /target/etc/aouateos
             (
                 umask 077
-                {
-                    printf '\n# Wi-Fi network chosen in the AouateOS installer.\n'
-                    printf 'allow-hotplug %s\niface %s inet dhcp\n' "$wifidev" "$wifidev"
-                    printf '    wpa-ssid %s\n' "$ssid"
-                    if [ -n "$psk" ]; then printf '    wpa-psk %s\n' "$psk"; else printf '    wpa-key-mgmt NONE\n'; fi
-                } >> /target/etc/network/interfaces
+                printf '%s\n%s\n' "$ssid" "$psk" > /target/etc/aouateos/wifi-setup
             )
-            chmod 600 /target/etc/network/interfaces
+            chmod 600 /target/etc/aouateos/wifi-setup
             break
         fi
         # Wrong input: say so, then ask again (a preseeded answer isn't retried).

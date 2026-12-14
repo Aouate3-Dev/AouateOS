@@ -265,11 +265,14 @@ log. Turn Secure Boot off in the firmware settings to use it.
 
 On a laptop, **Network → Wi-Fi** scans, joins and forgets networks (or run
 `sudo aouateos-wifi console`). The installer (the text installer included)
-asks for your Wi-Fi network name and password when the machine has Wi-Fi and no
-cable is connected, so first boot can download your apps and toolkits. Leave
-the name empty to skip it; for an unattended install preseed
-`aouateos/wifi-ssid` and `aouateos/wifi-pass`. The login is carried over to
-NetworkManager at first boot. Wi-Fi can't be bridged, so on a Wi-Fi-only machine
+asks for your Wi-Fi network name and password when the machine has a Wi-Fi card
+and no cable is connected (it looks for the card itself, since a card has no
+network interface until its firmware loads). First boot joins that network
+automatically, before anything needs to download, then hands it to
+NetworkManager. Leave the name empty to skip it; for an unattended install
+preseed `aouateos/wifi-ssid` and `aouateos/wifi-pass`. If a machine ends up
+with no network, the login screen says so, and `sudo aouateos-wifi console`
+scans, asks, and connects even with no NetworkManager and no network yet. Wi-Fi can't be bridged, so on a Wi-Fi-only machine
 there is no `br0` and virtual machines use the NAT network instead. Company
 (802.1X) networks aren't supported.
 

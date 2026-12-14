@@ -182,6 +182,7 @@ check "Panel remote access API needs login" "test \"\$(curl -sk -m 10 -o /dev/nu
 check "History API needs login"     "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/metrics/history)\" = 401"
 check "Machine never sleeps by default" "aouateos-hw status | grep -q '^sleep=off' && test \"\$(systemctl is-enabled sleep.target 2>&1)\" = masked"
 check "Lid is ignored by default"       "grep -q '^HandleLidSwitch=ignore' /etc/systemd/logind.conf.d/50-aouateos-power.conf"
+check "Wi-Fi first-boot join does nothing without a saved login" "aouateos-wifi bootstrap"
 check "Settings tool rejects bad input" "! aouateos-hw set foo bar && ! aouateos-hw set lid suspend"
 check "Update settings default to security-only" "aouateos-update status | grep -q '^mode=security'"
 check "Update settings reject bad input" "! aouateos-update set mode everything && ! aouateos-update set reboottime 25:99"

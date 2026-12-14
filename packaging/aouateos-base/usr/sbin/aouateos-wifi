@@ -7,6 +7,7 @@
 #   sudo aouateos-wifi forget "SSID"
 #   sudo aouateos-wifi saved             remembered networks
 #   sudo aouateos-wifi console           ask for network and password (console use)
+#   sudo aouateos-wifi bootstrap         first boot: join the network saved by the installer (needs no NetworkManager)
 #   sudo aouateos-wifi adopt IFACE       first boot: move a Wi-Fi link set up by the installer to NetworkManager
 set -uo pipefail
 # shellcheck source=/dev/null
@@ -41,6 +42,52 @@ ensure_nm() {
     local _; for _ in 1 2 3 4 5 6 7 8; do nm_ready && nmcli -t -f DEVICE,TYPE device 2>/dev/null | grep -q ':wifi$' && return 0; sleep 1; done
     return 0
 }
+# ---- offline mode: no NetworkManager yet and nothing to download it with.
+# Uses wpa_supplicant through ifupdown (the same entry the installer writes),
+# which `adopt` later moves to NetworkManager.
+have_route() { [ -n "$(ip -o -4 route show default 2>/dev/null)" ]; }
+offline() { ! nm_ready && ! have_route; }
+IFACES=/etc/network/interfaces
+
+ifupdown_connect() { # dev ssid psk(optional)
+    local dev=$1 ssid=$2 psk=${3:-} _
+    [ -f "$IFACES" ] || printf 'auto lo\niface lo inet loopback\n' > "$IFACES"
+    sed -i '/^# BEGIN aouateos-wifi$/,/^# END aouateos-wifi$/d' "$IFACES"
+    ( umask 077
+      {
+        echo "# BEGIN aouateos-wifi"
+        echo "allow-hotplug $dev"
+        echo "iface $dev inet dhcp"
+        echo "    wpa-ssid $ssid"
+        if [ -n "$psk" ]; then echo "    wpa-psk $psk"; else echo "    wpa-key-mgmt NONE"; fi
+        echo "# END aouateos-wifi"
+      } >> "$IFACES" )
+    chmod 600 "$IFACES"
+    rfkill unblock wifi >/dev/null 2>&1 || true
+    ifdown --force "$dev" >/dev/null 2>&1 || true
+    ifup "$dev" >/dev/null 2>&1 || true
+    for _ in $(seq 1 20); do
+        ip -o -4 addr show dev "$dev" 2>/dev/null | grep -q inet && have_route && { rm -f /etc/issue.d/aouateos-network.issue; return 0; }
+        sleep 2
+    done
+    return 1
+}
+
+# Same output as the NetworkManager scan: name, signal %, security.
+iw_scan() { # dev
+    local dev=$1
+    rfkill unblock wifi >/dev/null 2>&1 || true
+    ip link set dev "$dev" up >/dev/null 2>&1 || true
+    iw dev "$dev" scan 2>/dev/null | awk '
+        function flush() { if (ssid != "") { p = 2 * (sig + 100); if (p < 0) p = 0; if (p > 100) p = 100
+            if (!(ssid in best) || p > best[ssid]) { best[ssid] = p; sec[ssid] = (wpa ? "WPA2" : "open") } } }
+        /^BSS / { flush(); ssid = ""; sig = -100; wpa = 0 }
+        /^[ \t]*signal:/ { sig = $2 + 0 }
+        /^[ \t]*SSID:/ { sub(/^[ \t]*SSID: ?/, ""); ssid = $0 }
+        /^[ \t]*(RSN|WPA):/ { wpa = 1 }
+        END { flush(); for (k in best) printf "%s\t%d\t%s\n", k, best[k], sec[k] }' | sort -t"$(printf '\t')" -k2 -nr
+}
+
 esc() { printf %s "$1" | sed -e 's/\\/\\\\/g' -e 's/;/\;/g'; }
 connid() { printf 'aouateos-%s' "$(printf %s "$1" | sha1sum | cut -c1-10)"; }
 
@@ -96,6 +143,7 @@ status)
 scan)
     need_root
     wifi_dev >/dev/null || die "no Wi-Fi adapter found"
+    if offline; then iw_scan "$(wifi_dev)"; exit 0; fi
     ensure_nm
     nmcli device wifi rescan >/dev/null 2>&1 || true
     sleep 2
@@ -110,6 +158,14 @@ connect)
     ssid=${2:-}; valid_ssid "$ssid" || die "bad network name"
     IFS= read -r pw || true
     dev=$(wifi_dev) || die "no Wi-Fi adapter found"
+    if [ -n "$pw" ]; then
+        if [[ "$pw" =~ ^[0-9a-fA-F]{64}$ ]] || { [ "${#pw}" -ge 8 ] && [ "${#pw}" -le 63 ] && [[ "$pw" =~ ^[[:print:]]+$ ]]; }; then :; else die "a Wi-Fi password is 8 to 63 characters"; fi
+    fi
+    if offline; then
+        if ifupdown_connect "$dev" "$ssid" "$pw"; then echo "Connected to $ssid"; exit 0; fi
+        sed -i '/^# BEGIN aouateos-wifi$/,/^# END aouateos-wifi$/d' "$IFACES"
+        die "couldn't join $ssid. Check the password and signal strength."
+    fi
     ensure_nm
     if [ -n "$pw" ]; then
         if [[ "$pw" =~ ^[0-9a-fA-F]{64}$ ]] || { [ "${#pw}" -ge 8 ] && [ "${#pw}" -le 63 ] && [[ "$pw" =~ ^[[:print:]]+$ ]]; }; then :; else die "a Wi-Fi password is 8 to 63 characters"; fi
@@ -123,6 +179,7 @@ connect)
     id=$(write_conn "$ssid" "$pw" "$km" "") || die "couldn't save the network"
     nmcli connection reload >/dev/null 2>&1 || true
     if timeout 45 nmcli connection up "$id" ifname "$dev" >/dev/null 2>&1; then
+        rm -f /etc/issue.d/aouateos-network.issue
         echo "Connected to $ssid"
     else
         rm -f "$CONNDIR/$id.nmconnection"; nmcli connection reload >/dev/null 2>&1 || true
@@ -157,13 +214,31 @@ console)
     read -r -s -p "Password for $ssid (empty if open): " pw; echo
     printf '%s\n' "$pw" | "$0" connect "$ssid"
     ;;
+bootstrap)
+    need_root
+    f=/etc/aouateos/wifi-setup
+    [ -s "$f" ] || exit 0
+    { IFS= read -r ssid; IFS= read -r psk; } < "$f"
+    valid_ssid "$ssid" || { echo "the saved Wi-Fi name isn't valid"; rm -f "$f"; exit 1; }
+    dev=""
+    for _ in $(seq 1 30); do dev=$(wifi_dev) && break; sleep 2; done
+    [ -n "$dev" ] || die "no Wi-Fi adapter appeared (is its firmware installed?)"
+    if have_route; then echo "already online"; rm -f "$f"; exit 0; fi
+    if ifupdown_connect "$dev" "$ssid" "$psk"; then
+        echo "Wi-Fi connected: $ssid"
+        rm -f "$f"
+    else
+        sed -i '/^# BEGIN aouateos-wifi$/,/^# END aouateos-wifi$/d' "$IFACES"
+        die "couldn't join $ssid (wrong password or weak signal?)"
+    fi
+    ;;
 adopt)
     need_root
     nic=${2:-}; [ -d "/sys/class/net/$nic" ] || die "no such interface"
     ensure_nm
     # The installer put the Wi-Fi login in /etc/network/interfaces; carry it over.
     ssid=$(awk -v n="$nic" '$1=="iface"{inside=($2==n);next} inside && $1=="wpa-ssid"{$1="";sub(/^ /,"");print;exit}' /etc/network/interfaces 2>/dev/null)
-    psk=$(awk -v n="$nic" '$1=="iface"{inside=($2==n);next} inside && $1=="wpa-psk"{print $2;exit}' /etc/network/interfaces 2>/dev/null)
+    psk=$(awk -v n="$nic" '$1=="iface"{inside=($2==n);next} inside && $1=="wpa-psk"{$1="";sub(/^ /,"");print;exit}' /etc/network/interfaces 2>/dev/null)
     if [ -n "$ssid" ] && valid_ssid "$ssid"; then
         km=""; [ -n "$psk" ] && km=wpa-psk
         write_conn "$ssid" "$psk" "$km" "" >/dev/null
