@@ -64,9 +64,7 @@ build_one() { # name
     log "$name: $(git -C "$src" rev-parse --short HEAD)"
     [ -d "$src/debian" ] || { log "$name has no debian/ packaging"; return 1; }
     # Debian 13 renamed policykit-1 to polkitd + pkexec; older packaging still asks for the old name.
-    if ! apt-cache show policykit-1 >/dev/null 2>&1; then
-        sed -i 's/\bpolicykit-1\b/polkitd, pkexec/g' "$src/debian/control"
-    fi
+    sed -i 's/\bpolicykit-1\b/polkitd, pkexec/g' "$src/debian/control"
     ( cd "$src" \
         && mk-build-deps -i -r -t 'apt-get -y -q --no-install-recommends' debian/control >/dev/null \
         && dpkg-buildpackage -us -uc -b >"$WORK/build-$name.log" 2>&1 ) \
