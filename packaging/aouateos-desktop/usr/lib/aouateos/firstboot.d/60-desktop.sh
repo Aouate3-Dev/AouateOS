@@ -15,7 +15,7 @@ case "$DESKTOP" in
         exit 0 ;;
     xfce)
         # mate-polkit: XFCE has no password-prompt agent of its own in Debian 13.
-        pkgs=(xfce4 mate-polkit xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter
+        pkgs=(xfce4 mate-polkit xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter slick-greeter
               light-locker pavucontrol network-manager-gnome
               xfce4-power-manager xfce4-power-manager-plugins
               python3-gi gir1.2-gtk-3.0 blueman)
@@ -58,6 +58,11 @@ if has_extra desktop-apps; then
                 || log "couldn't install $app from Flathub; run: flatpak install flathub $app"
         done
     fi
+fi
+
+# Login screen with a picture tile per account (LightDM desktops).
+if [ "$dm" = lightdm ]; then
+    /usr/lib/aouateos/use-slick-greeter.sh || log "couldn't switch to the account-tile login screen"
 fi
 
 systemctl enable "$dm.service"

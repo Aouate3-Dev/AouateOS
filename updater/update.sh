@@ -124,6 +124,14 @@ if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 
         || echo "couldn't install the desktop extras (battery icon, Settings app, Bluetooth); try again later"
 fi
 
+# Login screen with a tile per account (LightDM desktops).
+if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s lightdm >/dev/null 2>&1; then
+    say "Login screen"
+    apt-get install -y -q --no-install-recommends slick-greeter \
+        || echo "couldn't install slick-greeter; try again later"
+    /usr/lib/aouateos/use-slick-greeter.sh || true
+fi
+
 systemctl daemon-reload || true
 systemctl try-restart aouateos-panel.service 2>/dev/null || true
 
