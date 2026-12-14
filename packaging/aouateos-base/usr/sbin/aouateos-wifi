@@ -35,7 +35,12 @@ ensure_nm() {
     need_root
     if ! command -v nmcli >/dev/null 2>&1; then
         echo "Installing NetworkManager..."
-        DEBIAN_FRONTEND=noninteractive apt-get install -y network-manager >/dev/null || die "couldn't install NetworkManager"
+        export DEBIAN_FRONTEND=noninteractive
+        # A fresh install has no package lists yet; without them apt says "no installation candidate".
+        if [ -z "$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages*' 2>/dev/null | head -n1)" ]; then
+            apt-get update -q >/dev/null 2>&1 || die "couldn't reach the package servers (is the network up?)"
+        fi
+        apt-get install -y network-manager >/dev/null || die "couldn't install NetworkManager"
     fi
     systemctl enable --now NetworkManager.service >/dev/null 2>&1 || die "couldn't start NetworkManager"
     nmcli radio wifi on >/dev/null 2>&1 || true
