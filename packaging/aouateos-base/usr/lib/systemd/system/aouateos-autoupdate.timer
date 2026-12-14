@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly AouateOS update check
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=40min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

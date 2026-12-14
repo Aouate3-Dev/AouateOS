@@ -1,0 +1,150 @@
+#!/bin/bash
+# aouateos-autoupdate: keep this machine up to date from GitHub, safely.
+#   aouateos-autoupdate status         channel, last result, what is pending
+#   aouateos-autoupdate channel [off|stable|main]   show or set the channel
+#   aouateos-autoupdate check          what would be installed (changes nothing)
+#   aouateos-autoupdate now            update right now (root)
+#   aouateos-autoupdate run            what the nightly timer runs (root)
+# Channels:
+#   off     never updates by itself (default)
+#   stable  only releases whose pointer file is signed with the AouateOS update key
+#   main    every new commit on the main branch, NOT verified (for test machines)
+set -uo pipefail
+# shellcheck source=/dev/null
+. /usr/lib/aouateos/lib.sh
+
+CONF=${AOUATEOS_AU_CONF:-/etc/aouateos/autoupdate.conf}
+STATE=${AOUATEOS_AU_STATE:-$AOUATEOS_STATE/autoupdate}
+KEY=${AOUATEOS_AU_KEY:-/etc/aouateos/update-key.gpg}
+SRC_URL=${AOUATEOS_SOURCE_URL:-https://github.com/Aouate3-Dev/AouateOS.git}
+UPD_URL=${AOUATEOS_UPDATES_URL:-https://github.com/Aouate3-Dev/AouateOS-Updates.git}
+SYSFS_PS=${AOUATEOS_AU_POWER:-/sys/class/power_supply}
+UPDATER_ARGS=${AOUATEOS_AU_UPDATER:-}
+
+channel() { local c=off; [ -r "$CONF" ] && c=$(sed -n 's/^CHANNEL=//p' "$CONF" | tail -n1); echo "${c:-off}"; }
+rd() { cat "$STATE/$1" 2>/dev/null || true; }
+fail() { echo "autoupdate: $*" >&2; exit 1; }
+
+on_battery() { # true when running on battery power
+    local t d
+    for t in "$SYSFS_PS"/*/type; do
+        [ -e "$t" ] || continue
+        d=$(dirname "$t")
+        if [ "$(cat "$t")" = Mains ] && [ "$(cat "$d/online" 2>/dev/null)" = 1 ]; then return 1; fi
+    done
+    compgen -G "$SYSFS_PS/BAT*" >/dev/null
+}
+
+# Sets TARGET_COMMIT, TARGET_VERSION, TARGET_SERIAL for the chosen channel; returns 1 with a message when unusable.
+resolve() {
+    local ch=$1 work=$2 f
+    TARGET_COMMIT=; TARGET_VERSION=; TARGET_SERIAL=
+    case "$ch" in
+    main)
+        TARGET_COMMIT=$(git ls-remote "$SRC_URL" refs/heads/main 2>/dev/null | awk 'NR==1{print $1}')
+        [[ $TARGET_COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "couldn't read the main branch (offline?)" >&2; return 1; }
+        TARGET_VERSION=main ;;
+    stable)
+        [ -s "$KEY" ] || { echo "no update key installed ($KEY); the stable channel can't verify anything yet" >&2; return 1; }
+        git clone -q --depth 1 "$UPD_URL" "$work/upd" 2>/dev/null || { echo "couldn't reach the update channel (offline?)" >&2; return 1; }
+        f=$work/upd/channels/stable
+        [ -s "$f" ] && [ -s "$f.sig" ] || { echo "no signed stable release published yet" >&2; return 1; }
+        GNUPGHOME=$work/gnupg gpgv --keyring "$KEY" "$f.sig" "$f" >/dev/null 2>&1 \
+            || { echo "the stable pointer's signature is NOT valid; refusing" >&2; return 1; }
+        TARGET_COMMIT=$(sed -n 's/^commit=//p' "$f" | head -n1)
+        TARGET_VERSION=$(sed -n 's/^version=//p' "$f" | head -n1)
+        TARGET_SERIAL=$(sed -n 's/^serial=//p' "$f" | head -n1)
+        [[ $TARGET_COMMIT =~ ^[0-9a-f]{40}$ && $TARGET_SERIAL =~ ^[0-9]+$ ]] \
+            || { echo "the stable pointer is malformed; refusing" >&2; return 1; }
+        local have; have=$(rd serial); have=${have:-0}
+        if [ "$TARGET_SERIAL" -lt "$have" ]; then
+            echo "pointer #$TARGET_SERIAL is older than the last installed (#$have); refusing a downgrade" >&2; return 1
+        fi ;;
+    *) echo "channel is off" >&2; return 1 ;;
+    esac
+}
+
+pending() { # 0 when TARGET differs from what is installed
+    [ "$TARGET_COMMIT" != "$(rd last-commit)" ]
+}
+
+fetch_and_apply() { # work dir
+    local work=$1
+    local src=$work/src.git
+    git init -q "$src" || return 1
+    git -C "$src" fetch -q --depth 1 "$SRC_URL" "$TARGET_COMMIT" 2>/dev/null || { echo "couldn't download commit ${TARGET_COMMIT:0:12}" >&2; return 1; }
+    [ "$(git -C "$src" rev-parse FETCH_HEAD)" = "$TARGET_COMMIT" ] || { echo "downloaded commit doesn't match the pointer; refusing" >&2; return 1; }
+    git -C "$src" archive --format=tar.gz --prefix=AouateOS/ -o "$work/src.tar.gz" FETCH_HEAD || return 1
+    mkdir "$work/x" && tar -xzf "$work/src.tar.gz" -C "$work/x" || return 1
+    # shellcheck disable=SC2086
+    AOUATEOS_UPDATE_TARBALL=$work/src.tar.gz bash "$work/x/AouateOS/updater/update.sh" --ref "${TARGET_COMMIT:0:12}" $UPDATER_ARGS
+}
+
+record() { mkdir -p "$STATE"; echo "$1 $(date -Is) ${TARGET_VERSION:-?} ${TARGET_COMMIT:0:12}" > "$STATE/last-result"; }
+
+cmd_apply() { # mode: now|run
+    [ "$(id -u)" -eq 0 ] || fail "run as root (sudo aouateos-autoupdate $1)"
+    local ch; ch=$(channel)
+    [ "$ch" != off ] || { [ "$1" = run ] && exit 0; fail "channel is off; choose one: aouateos-autoupdate channel stable|main"; }
+    if [ "$1" = run ]; then
+        if systemctl is-active --quiet aouateos-firstboot.service 2>/dev/null; then log "first boot still running; skipping"; exit 0; fi
+        if on_battery; then log "on battery; skipping"; exit 0; fi
+    fi
+    command -v git >/dev/null 2>&1 || apt_install git || fail "git is needed"
+    wait_online || exit 0
+    WORK=$(mktemp -d /var/tmp/aouateos-autoupdate.XXXXXX); trap 'rm -rf "$WORK"' EXIT
+    local work=$WORK
+    resolve "$ch" "$work" || { record "skipped"; exit 1; }
+    if ! pending; then log "up to date ($ch, ${TARGET_COMMIT:0:12})"; exit 0; fi
+    log "updating ($ch) to ${TARGET_VERSION} ${TARGET_COMMIT:0:12}"
+    if fetch_and_apply "$work"; then
+        mkdir -p "$STATE"
+        echo "$TARGET_COMMIT" > "$STATE/last-commit"
+        [ -n "$TARGET_SERIAL" ] && echo "$TARGET_SERIAL" > "$STATE/serial"
+        record ok
+        log "update installed; restart when convenient"
+    else
+        record failed
+        log "update FAILED; a restore point was taken first (Snapshots page). Nothing else was changed by this tool."
+        exit 1
+    fi
+}
+
+cmd_check() {
+    local ch; ch=$(channel)
+    [ "$ch" != off ] || { echo "channel is off"; return 0; }
+    WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
+    resolve "$ch" "$WORK" || return 1
+    if pending; then echo "update available: $TARGET_VERSION ${TARGET_COMMIT:0:12}"; else echo "up to date ($TARGET_VERSION ${TARGET_COMMIT:0:12})"; fi
+}
+
+cmd_status() {
+    echo "channel:     $(channel)"
+    echo "installed:   $(rd last-commit | cut -c1-12)"
+    echo "last result: $(rd last-result)"
+    echo "timer:       $(systemctl is-active aouateos-autoupdate.timer 2>/dev/null || true)"
+    if [ -s "$KEY" ]; then echo "update key:  installed"; else echo "update key:  not installed (stable channel unavailable)"; fi
+}
+
+cmd_channel() {
+    [ $# -gt 0 ] || { channel; return; }
+    [ "$(id -u)" -eq 0 ] || fail "run as root"
+    case "$1" in
+        off|main) ;;
+        stable) [ -s "$KEY" ] || fail "no update key is installed yet, so stable can't be verified" ;;
+        *) fail "channel must be off, stable or main" ;;
+    esac
+    [ "$1" != main ] || echo "WARNING: main installs every commit with no signature check. Fine for a test machine."
+    mkdir -p "$(dirname "$CONF")"
+    printf '# Set with: aouateos-autoupdate channel off|stable|main\nCHANNEL=%s\n' "$1" > "$CONF"
+    echo "channel: $1"
+}
+
+case "${1:-status}" in
+    status) cmd_status ;;
+    channel) shift; cmd_channel "$@" ;;
+    check) cmd_check ;;
+    now) cmd_apply now ;;
+    run) cmd_apply run ;;
+    *) sed -n 2,13p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

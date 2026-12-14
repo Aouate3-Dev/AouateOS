@@ -1,0 +1,10 @@
+[Unit]
+Description=AouateOS automatic update (does nothing unless a channel is chosen)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aouateos-autoupdate run
+TimeoutStartSec=2h
+Nice=10

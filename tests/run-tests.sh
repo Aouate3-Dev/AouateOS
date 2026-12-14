@@ -138,6 +138,7 @@ if out=$(python3 -I tests/settings-app-test.py 2>&1); then pass "settings app (n
 if [ "$(id -u)" = 0 ]; then
     if out=$(timeout 60 tests/users-helper-test.sh 2>&1); then pass "user accounts helper"; else bad "user accounts helper: $out"; fi
     if out=$(timeout 60 tests/fingerprint-test.sh 2>&1); then pass "fingerprint tool"; else bad "fingerprint tool: $out"; fi
+    if out=$(timeout 120 tests/autoupdate-test.sh 2>&1); then pass "auto-update channels"; else bad "auto-update channels: $out"; fi
 else
     skip "user accounts helper" "needs root"
 fi
