@@ -53,6 +53,8 @@ type Server struct {
 	links      *linkStore
 	totp       *totpStore
 	pubLimiter *limiter
+	cbDir      string // tests: replaces /srv/computer-backups
+	cbAvahi    string // tests: replaces the avahi service file
 }
 
 func newServer(cfg Config) *Server {
@@ -139,6 +141,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.auth(s.handleSettings))
 	mux.HandleFunc("POST /api/settings", s.auth(s.handleSettingsSet))
 	mux.HandleFunc("POST /api/settings/firmware", s.auth(s.handleFirmware))
+	mux.HandleFunc("GET /api/cbackups", s.auth(s.handleCBackups))
+	mux.HandleFunc("POST /api/cbackups/add", s.auth(s.handleCBackupAdd))
+	mux.HandleFunc("POST /api/cbackups/remove", s.auth(s.handleCBackupRemove))
 	mux.HandleFunc("GET /api/fm", s.auth(s.handleFM))
 	mux.HandleFunc("GET /api/fm/download", s.auth(s.handleFMDownload))
 	mux.HandleFunc("POST /api/fm/op", s.auth(s.handleFMOp))

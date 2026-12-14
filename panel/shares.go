@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +15,9 @@ type share struct {
 	Comment  string `json:"comment"`
 	Users    string `json:"users"`
 	ReadOnly bool   `json:"readonly"`
+	// TimeMachine marks a share Macs can use for Time Machine; QuotaGB caps its size (0 = none).
+	TimeMachine bool `json:"timeMachine,omitempty"`
+	QuotaGB     int  `json:"quotaGB,omitempty"`
 }
 
 var (
@@ -49,6 +53,12 @@ func parseShares(text string) []share {
 			cur.Comment = v
 		case "valid users":
 			cur.Users = v
+		case "fruit:time_machine":
+			cur.TimeMachine = strings.EqualFold(v, "yes")
+		case "fruit:time_machine_max_size":
+			if n, err := strconv.Atoi(strings.TrimSuffix(strings.ToUpper(v), "G")); err == nil {
+				cur.QuotaGB = n
+			}
 		case "read only":
 			cur.ReadOnly = strings.EqualFold(v, "yes") || strings.EqualFold(v, "true")
 		case "writable", "writeable":
@@ -106,6 +116,12 @@ func renderShare(sh share) string {
 		ro = "yes"
 	}
 	fmt.Fprintf(&b, "   read only = %s\n   create mask = 0664\n   directory mask = 2775\n", ro)
+	if sh.TimeMachine {
+		b.WriteString("   fruit:time_machine = yes\n   durable handles = yes\n   kernel oplocks = no\n   kernel share modes = no\n   posix locking = no\n")
+		if sh.QuotaGB > 0 {
+			fmt.Fprintf(&b, "   fruit:time_machine_max_size = %dG\n", sh.QuotaGB)
+		}
+	}
 	return b.String()
 }
 

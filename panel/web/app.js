@@ -61,6 +61,7 @@ const ICONS = {
   firewall: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z|M9 12l2 2 4-4",
   updates: "M21 12a9 9 0 0 1-15.5 6.2|M3 12A9 9 0 0 1 18.5 5.8|M18 2v4h-4|M6 22v-4h4",
   backups: "M3 4h18v4H3z|M5 8v12h14V8|M10 12h4",
+  cbackups: "M3 5h18v11H3z|M8 20h8|M12 16v4",
   logs: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z|M14 3v6h6|M8 13h8|M8 17h8",
   power: "M12 3v9|M6.4 6.4a8 8 0 1 0 11.2 0",
   menu: "M4 6h16|M4 12h16|M4 18h16",
@@ -201,7 +202,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["fm", "File manager"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["cbackups", "Computer backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -633,6 +634,43 @@ PAGES.names = el => {
           const r = await act(() => api("/api/proxy", { action: "add", name: name.value.trim().toLowerCase(), target: target.value.trim() }), "Added"); if (r) { close(); load(); } return false; } }]);
     }
   });
+};
+
+PAGES.cbackups = el => {
+  const load = live(el, 15000, async () => {
+    const d = await api("/api/cbackups");
+    const rows = (d.backups || []).map(b => h("tr", null,
+      h("td", null, h("strong", null, b.name), h("div", { class: "muted" }, b.timeMachine ? "Mac (Time Machine)" : "Windows / Linux")),
+      h("td", null, b.user), h("td", null, bytes(b.usedBytes) + (b.quotaGB ? " of " + b.quotaGB + " GB" : "")),
+      h("td", { class: "act" },
+        h("button", { class: "sm", onclick: () => how(b) }, "How to connect"), " ",
+        h("button", { class: "sm danger", onclick: () => confirmBox("Stop backups for " + b.name + "?", "The backup folder stops being shared. The backups already in it are kept on this server.", "Stop sharing", async () => {
+          await act(() => api("/api/cbackups/remove", { name: b.name }), "Stopped"); load(); }, true) }, "Stop"))));
+    put(el, h("h1", null, "Computer backups"), h("p", { class: "sub" }, "A private backup space on this server for each Mac, Windows or Linux computer in your home or office."),
+      h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: () => addForm(d) }, "Add a computer")),
+      h("div", { class: "card tight" }, table(["Computer", "Login", "Used", ""], rows, "No computers yet. Add one to get started.")));
+    function how(b) {
+      const host = d.host || "this-server";
+      modal("Connect " + b.name, h("div", null, b.timeMachine
+        ? h("ol", null, h("li", null, "On the Mac open System Settings → General → Time Machine → Add Backup Disk."), h("li", null, `Choose “${b.share}” on ${host}.`), h("li", null, `Sign in as ${b.user} with that user's Samba password (set on the Shares page).`))
+        : h("ol", null, h("li", null, `Windows: File Explorer → right-click This PC → Map network drive → \\\\${host}\\${b.share}. Then Settings → Backup (or File History) → pick that drive.`),
+            h("li", null, `Linux: connect to smb://${host}/${b.share} and point your backup tool (Déjà Dup, Back In Time) at it.`),
+            h("li", null, `Sign in as ${b.user} with that user's Samba password.`))),
+        [{ label: "Close" }]);
+    }
+  });
+  function addForm(d) {
+    const name = h("input", { placeholder: "chris-macbook", autocomplete: "off" }),
+      kind = h("select", null, h("option", { value: "mac" }, "Mac (Time Machine)"), h("option", { value: "other" }, "Windows or Linux")),
+      user = h("select", null, (d.users || []).map(u => h("option", { value: u }, u))),
+      quota = h("input", { type: "number", min: 0, value: 0 });
+    modal("Add a computer", h("div", null, field("Computer name", name), field("Type", kind), field("Whose login backs it up", user),
+      field("Size limit in GB (0 = no limit)", quota),
+      h("p", { class: "muted", style: "font-size:.85rem" }, "The login must be a Samba user (Shares page → add one). Only that login can open this backup space.")),
+      [{ label: "Cancel" }, { label: "Add", primary: true, close: false, fn: async close => {
+        const r = await act(() => api("/api/cbackups/add", { name: name.value.trim(), kind: kind.value, user: user.value, quotaGB: Number(quota.value) || 0 }), "Added");
+        if (r) { close(); load(); } return false; } }]);
+  }
 };
 
 PAGES.fm = el => {

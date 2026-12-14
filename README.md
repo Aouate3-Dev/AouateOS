@@ -159,6 +159,14 @@ records (a wildcard or one per name) and forward ports 80 and 443 on your router
 the `web-public` firewall preset is switched on for you. The admin panel stays
 reachable only from private networks. `sudo aouateos-proxy lan` goes back to private names.
 
+### Computer backups (Time Machine and Windows/Linux PCs)
+
+**Computer backups** gives each Mac, Windows or Linux computer its own private backup space
+on the server, limited to one login. Mac ones are real Time Machine destinations (advertised
+over Bonjour, optional size limit); for Windows or Linux it is a locked-down share you point File
+History or any backup program at. Stopping a computer only stops sharing; its backups stay on the server.
+The server's own backups are separate (Backups page).
+
 ## Automatic updates
 
 `aouateos-autoupdate` keeps a machine current from GitHub. It is **off by default**.
