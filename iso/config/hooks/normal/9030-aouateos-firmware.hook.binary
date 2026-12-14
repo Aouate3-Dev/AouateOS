@@ -1,0 +1,35 @@
+#!/bin/sh
+# Put Intel Wi-Fi firmware loose in /firmware on the ISO so the installer
+# itself can use Wi-Fi (it looks for firmware there). The installed system
+# gets the full firmware packages either way; this only helps the installer
+# and never fails the build.
+set +e
+
+if [ -d binary/boot ] || [ -d binary/isolinux ]; then
+    BIN=binary; CH=chroot
+elif [ -d boot ] || [ -d isolinux ]; then
+    BIN=.; CH=../chroot
+else
+    BIN=binary; CH=chroot
+fi
+SRC=$CH/lib/firmware
+[ -d "$SRC" ] || SRC=$CH/usr/lib/firmware
+if [ ! -d "$SRC" ]; then
+    echo "firmware: no firmware directory in the chroot; skipping"
+    exit 0
+fi
+DST=$BIN/firmware
+mkdir -p "$DST"
+
+# One file per Intel family, the newest revision. The driver (and the
+# installer) accept the newest one, so the older revisions are not needed.
+names() { find "$SRC" -maxdepth 1 -name 'iwlwifi-*' -printf '%f\n' 2>/dev/null; }
+names | grep -E '^iwlwifi-.*-[0-9]+\.ucode(\.zst|\.xz)?$' \
+    | sed -E 's/-[0-9]+\.ucode(\.zst|\.xz)?$//' | sort -u \
+    | while IFS= read -r fam; do
+        newest=$(names | grep -E "^$fam-[0-9]+\.ucode(\.zst|\.xz)?\$" | sort -V | tail -n 1)
+        [ -n "$newest" ] && cp -L "$SRC/$newest" "$DST/"
+    done
+echo "firmware: $(ls "$DST" | wc -l) Wi-Fi firmware files in /firmware"
+du -sh "$DST" 2>/dev/null
+exit 0
