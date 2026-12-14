@@ -4,7 +4,7 @@ Architecture: amd64
 Maintainer: Chris Aouate <chris.aouate@outlook.com>
 Section: admin
 Priority: optional
-Depends: aouateos-base (= @VERSION@), systemd
+Depends: aouateos-base (= @VERSION@), systemd, libjs-xterm
 Recommends: aouateos-nas (= @VERSION@)
 Description: AouateOS web admin panel
  A single static HTTPS web panel (Go, standard library only) for

@@ -126,6 +126,16 @@ key-only login, file-sharing password, desktop / Steam / RDP / apps, Pi-hole
 upstream DNS and password, backups, phone alerts, firewall ports, and
 automatic reboot after updates. Log: `/var/log/aouateos-setup.log`.
 
+## Wake-on-LAN, scheduled tasks and the web terminal
+
+- **Wake-on-LAN** (panel page): lets other computers wake this machine (`aouateos-wol enable`,
+  Ethernet only) and sends wake-up packets to machines you list.
+- **Scheduled tasks** (panel page, `aouateos-schedule`): run a command hourly, daily, weekly,
+  monthly or after boot as a systemd timer. Output is in the journal and a failed run sends an alert.
+- **Terminal** (panel page): a command line in the browser. Off until you turn it on. It starts the
+  normal Linux login prompt, so a user name and password are needed on top of the panel sign-in,
+  and every opened terminal is written to the panel's audit log. At most three at once.
+
 ## Automatic updates
 
 `aouateos-autoupdate` keeps a machine current from GitHub. It is **off by default**.

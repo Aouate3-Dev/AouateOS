@@ -51,6 +51,7 @@ const ICONS = {
   ups: "M13 2L4 14h7l-1 8 9-12h-7z",
   wol: "M12 3v9|M6.4 6.4a8 8 0 1 0 11.2 0",
   schedule: "M12 7v5l3 2|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+  terminal: "M4 5h16v14H4z|M7 9l3 3-3 3|M12 15h5",
   security: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M9 12l2 2 4-4",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
@@ -199,7 +200,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -225,8 +226,10 @@ function powerMenu() {
   ]);
 }
 
+let pageCleanup = null;
 function route() {
   clearInterval(timer);
+  if (pageCleanup) { try { pageCleanup(); } catch {} pageCleanup = null; }
   page = (location.hash || "#dashboard").slice(1);
   if (!PAGES[page]) page = "dashboard";
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.id === page));
@@ -234,7 +237,8 @@ function route() {
   const navItem = NAV.find(x => x[0] === page);
   document.title = (navItem ? navItem[1] + " · " : "") + (hostName || "AouateOS");
   put(el, h("p", { class: "muted" }, "Loading…"));
-  PAGES[page](el);
+  const r = PAGES[page](el);
+  if (typeof r === "function") pageCleanup = r;
 }
 
 async function boot() {
@@ -801,6 +805,53 @@ PAGES.schedule = el => {
           await act(() => api("/api/schedule", { action: "add", name: name.value.trim(), kind: kind.value, day: kind.value === "monthly" ? dom.value : day.value, time: time.value, command: cmd.value }), "Task added"); load(); } }, "Add task")),
         h("p", { class: "muted", style: "font-size:.85rem" }, "Commands run as root, so only add commands you trust.")));
   });
+};
+
+PAGES.terminal = el => {
+  let term = null, ws = null, onResize = null;
+  const loadScript = src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  const ensureLib = async () => {
+    if (window.Terminal) return;
+    if (!document.querySelector("link[data-xterm]")) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/xterm/css/xterm.css"; l.dataset.xterm = 1; document.head.appendChild(l);
+      const l2 = document.createElement("link"); l2.rel = "stylesheet"; l2.href = "/xterm/xterm.css"; l2.dataset.xterm = 1; document.head.appendChild(l2); }
+    try { await loadScript("/xterm/lib/xterm.js"); } catch { await loadScript("/xterm/xterm.js"); }
+  };
+  const stop = () => { try { ws && ws.close(); } catch {} try { term && term.dispose(); } catch {} ws = term = null; if (onResize) { window.removeEventListener("resize", onResize); onResize = null; } };
+  const load = async () => {
+    stop();
+    const d = await api("/api/terminal");
+    const box = h("div", { class: "card", style: "padding:6px;background:#000" });
+    const status = h("span", { class: "muted" }, "");
+    const connect = async () => {
+      stop(); box.textContent = ""; status.textContent = "Connecting…";
+      try { await ensureLib(); } catch { status.textContent = "The terminal display library isn't installed (package libjs-xterm)."; return; }
+      term = new window.Terminal({ cursorBlink: true, fontSize: 14, fontFamily: "ui-monospace, Menlo, Consolas, monospace", scrollback: 5000 });
+      const holder = h("div", { style: "height:60vh;min-height:320px" }); box.appendChild(holder);
+      term.open(holder);
+      const probe = h("span", { style: "position:absolute;visibility:hidden;font:14px ui-monospace,Menlo,Consolas,monospace;white-space:pre" }, "W".repeat(50)); document.body.appendChild(probe);
+      const cw = probe.getBoundingClientRect().width / 50 || 8, ch = probe.getBoundingClientRect().height || 17; probe.remove();
+      const size = () => ({ cols: Math.max(20, Math.floor(holder.clientWidth / cw)), rows: Math.max(5, Math.floor(holder.clientHeight / ch)) });
+      ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/terminal/ws");
+      ws.binaryType = "arraybuffer";
+      const sendSize = () => { const z = size(); term.resize(z.cols, z.rows); if (ws && ws.readyState === 1) ws.send(JSON.stringify(z)); };
+      ws.onopen = () => { status.textContent = "Connected. Sign in with your Linux account."; sendSize(); term.focus(); };
+      ws.onmessage = e => term.write(new Uint8Array(e.data));
+      ws.onclose = () => { status.textContent = "Session ended."; };
+      ws.onerror = () => { status.textContent = "Couldn't connect to the terminal."; };
+      const enc = new TextEncoder();
+      term.onData(x => { if (ws && ws.readyState === 1) ws.send(enc.encode(x)); });
+      onResize = sendSize; window.addEventListener("resize", onResize);
+    };
+    put(el, h("h1", null, "Terminal"), h("p", { class: "sub" }, "A command line in your browser. It asks for a Linux user name and password, so being signed in to this panel is not enough to get a shell."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Web terminal is "), badge(d.enabled ? "on" : "off", d.enabled ? "ok" : "warn")),
+        h("button", { class: d.enabled ? "" : "primary", onclick: async () => { await act(() => api("/api/terminal", { enabled: !d.enabled }), d.enabled ? "Turned off" : "Turned on"); load(); } }, d.enabled ? "Turn off" : "Turn on")),
+        d.enabled ? null : h("p", { class: "muted", style: "font-size:.9rem" }, "It is off until you turn it on. Use it only on networks you trust, and keep two-step sign-in enabled on this panel.")),
+      d.enabled ? [h("div", { class: "gap" }), h("div", { class: "row wrap" }, h("button", { class: "primary", onclick: connect }, "Open a terminal"), status), h("div", { class: "gap" }), box] : null);
+  };
+  load();
+  return stop;
 };
 
 PAGES.settings = el => {
