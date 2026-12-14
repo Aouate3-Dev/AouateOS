@@ -26,6 +26,7 @@ android-studio|1|Android Studio (Flatpak), adb and fastboot, JDK
 makers|1|Electronics and CAD: KiCad, FreeCAD, OpenSCAD, Inkscape, GIMP, Wireshark
 fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer, Cura, Blender, MeshLab, LinuxCNC, Printrun
 repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
+windows|1|Windows apps: Wine (32 and 64 bit), Winetricks, DXVK, Bottles; .exe files open with a double-click. Steam games use Proton separately.
 kicad-3d|1|KiCad 3D models for the board viewer and renders (large download, about 1 GB)
 artcraft|1|ArtCraft creative apps (Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects, InDesign alternatives; early builds)
 fingerprint|0|Fingerprint reader driver for ThinkPad Validity sensors (T460/T470 and similar; experimental, builds from source)
@@ -265,6 +266,17 @@ EOF
         retry 3 flatpak install -y --noninteractive flathub com.google.AndroidStudio || return 1
         add_user_groups kvm plugdev render
         log "Android Studio installed (Flatpak). Start it from the menu, or: flatpak run com.google.AndroidStudio" ;;
+    windows)
+        # 32-bit support is needed for older Windows programs.
+        dpkg --add-architecture i386
+        retry 3 apt-get update -q || true
+        apt_install_available wine wine64 wine32:i386 libwine libwine:i386 fonts-wine winetricks cabextract \
+            dxvk mesa-vulkan-drivers mesa-vulkan-drivers:i386 libgl1-mesa-dri:i386 \
+            zenity
+        if flatpak_setup; then
+            retry 3 flatpak install -y --noninteractive flathub com.usebottles.bottles || log "could not install Bottles"
+        fi
+        log "Windows apps ready: double-click a .exe, run 'winecfg', or open Bottles for one tidy box per program" ;;
     makers)
         apt_install_available kicad freecad openscad inkscape gimp wireshark ;;
     fabrication)

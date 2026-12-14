@@ -277,6 +277,12 @@ the kernel command line skips the graphical session (then run
 Code: `packaging/aouateos-installer/` (settings, branding, and the job module
 `usr/lib/aouateos/calamares/modules/aouateos/main.py`).
 
+## Windows apps
+
+`sudo aouateos-tools install windows` (or pick **Windows apps** in the installer or on the web
+panel's Toolkits page) adds Wine with 32-bit support, Winetricks, DXVK and Bottles, so `.exe`
+files open with a double-click. Steam games use Proton separately (choose Steam). It needs a desktop.
+
 ## Backups
 
 `sudo aouateos-backup setup /mnt/backup` (or `user@host:/path`) sets up

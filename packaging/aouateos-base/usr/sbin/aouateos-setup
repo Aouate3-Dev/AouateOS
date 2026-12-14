@@ -249,6 +249,7 @@ step_toolkits() {
         adminutils "Admin tools (btop, Ansible, WireGuard, Tailscale, restic)" \
         vscode "Visual Studio Code (needs a desktop)" \
         android-studio "Android Studio (needs a desktop)" \
+        windows "Windows apps: Wine, Winetricks, Bottles (needs a desktop)" \
         makers "Electronics and CAD (KiCad, FreeCAD, OpenSCAD, Inkscape)" \
         fabrication "3D printing and CNC desktop (PrusaSlicer, OrcaSlicer, Cura, LinuxCNC)" \
         repair "Electronics repair bench (OpenBoardView, KiCad, PulseView, scope tools; needs a desktop)" \
