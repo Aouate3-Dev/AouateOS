@@ -143,6 +143,7 @@ if [ "$(id -u)" = 0 ]; then
     if out=$(timeout 60 python3 -I tests/installer-test.py 2>&1); then pass "graphical installer config"; else bad "graphical installer config: $out"; fi
     if out=$(timeout 60 tests/proxy-mode-test.sh 2>&1); then pass "web names public mode"; else bad "web names public mode: $out"; fi
     if out=$(timeout 60 tests/schedule-test.sh 2>&1); then pass "scheduled tasks"; else bad "scheduled tasks: $out"; fi
+    if out=$(timeout 60 tests/claude-repo-test.sh 2>&1); then pass "claude desktop repo key"; else bad "claude desktop repo key: $out"; fi
 else
     skip "user accounts helper" "needs root"
 fi

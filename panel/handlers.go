@@ -519,7 +519,7 @@ func (s *Server) handleAppAction(w http.ResponseWriter, r *http.Request, ss *ses
 var toolIDs = map[string]bool{
 	"pentest": true, "netmon": true, "hardening": true, "devtools": true, "embedded": true,
 	"adminutils": true, "vscode": true, "android-studio": true, "makers": true,
-	"fabrication": true, "repair": true, "kicad-3d": true, "artcraft": true, "fingerprint": true, "printserver": true, "windows": true, "wireless": true, "webtest": true,
+	"fabrication": true, "repair": true, "kicad-3d": true, "artcraft": true, "fingerprint": true, "printserver": true, "claude": true, "windows": true, "wireless": true, "webtest": true,
 	"recon": true, "exploit": true, "forensics": true,
 }
 

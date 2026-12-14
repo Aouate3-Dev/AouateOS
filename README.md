@@ -277,6 +277,16 @@ the kernel command line skips the graphical session (then run
 Code: `packaging/aouateos-installer/` (settings, branding, and the job module
 `usr/lib/aouateos/calamares/modules/aouateos/main.py`).
 
+## Claude Desktop
+
+`sudo aouateos-tools install claude` (or pick **Claude Desktop** in the installer or on the web
+panel's Toolkits page) adds Anthropic's apt repository, checks its signing key against the
+fingerprint Anthropic publishes, and installs the `claude-desktop` beta app (Chat, Cowork and
+Claude Code; a paid Claude plan is needed). Cowork runs in a QEMU/KVM virtual machine, so the
+login user is added to the `kvm` group: log out and back in once. Updates arrive with the normal
+system updates. Computer Use and dictation are not in the Linux beta yet. It needs a desktop and an
+amd64 or arm64 machine.
+
 ## Windows apps
 
 `sudo aouateos-tools install windows` (or pick **Windows apps** in the installer or on the web

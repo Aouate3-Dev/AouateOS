@@ -15,7 +15,7 @@ DESKTOPS = ("xfce", "kde", "cinnamon", "none")
 EXTRAS = ("steam", "sunshine", "headless", "nvidia", "desktop-apps", "rdp", "touch",
           "homeassistant", "jellyfin", "arr")
 TOOLKITS = ("pentest", "wireless", "webtest", "recon", "exploit", "forensics", "netmon",
-            "hardening", "devtools", "embedded", "adminutils", "vscode", "android-studio", "windows",
+            "hardening", "devtools", "embedded", "adminutils", "vscode", "android-studio", "claude", "windows",
             "makers", "fabrication", "repair", "kicad-3d", "printserver")
 
 # Packages that only exist for the live installer session.
