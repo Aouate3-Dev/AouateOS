@@ -130,13 +130,13 @@ automatic reboot after updates. Log: `/var/log/aouateos-setup.log`.
 
 `aouateos-autoupdate` keeps a machine current from GitHub. It is **off by default**.
 `sudo aouateos-autoupdate channel stable` installs only releases signed with the AouateOS update
-key (pointer files in [AouateOS-Updates](https://github.com/Aouate3-Dev/AouateOS-Updates));
+key (OpenSSL RSA signature) (pointer files in [AouateOS-Updates](https://github.com/Aouate3-Dev/AouateOS-Updates));
 `channel main` follows every commit with no signature check, for test machines. A nightly timer
 (about 03:40) runs the normal updater when the machine is online and on mains power, after
 taking a restore point; it never restarts the machine. Stable also refuses older releases than
 the one already installed. `aouateos-autoupdate status`, `check` and `now` show or force it.
-The stable channel needs the public update key at `/etc/aouateos/update-key.gpg`
-(see the AouateOS-Updates README for creating it).
+The stable channel needs the public update key at `/etc/aouateos/update-key.pem`
+(an RSA public key; it is included).
 
 ## Desktop Settings
 
