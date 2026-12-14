@@ -27,6 +27,7 @@ makers|1|Electronics and CAD: KiCad, FreeCAD, OpenSCAD, Inkscape, GIMP, Wireshar
 fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer, Cura, Blender, MeshLab, LinuxCNC, Printrun
 repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
 kicad-3d|1|KiCad 3D models for the board viewer and renders (large download, about 1 GB)
+artcraft|1|ArtCraft creative apps (Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects, InDesign alternatives; early builds)
 printserver|0|Machine control server: OctoPrint (3D printers), CNCjs (GRBL mills and lasers), serial-port fixes
 '
 
@@ -91,6 +92,62 @@ EOF
     # brltty claims CH340 and similar chips on Debian.
     apt-get remove -y -q brltty >/dev/null 2>&1 || true
     add_user_groups dialout plugdev
+}
+
+# ArtCraft (github.com/storytold): open-source Rust creative apps shipped as
+# Linux AppImages on each repo's latest GitHub release. The file names change
+# between releases, so look the asset up instead of hard-coding it.
+ARTCRAFT_APPS='
+photocraft|PhotoCraft|Image editor (Photoshop alternative)
+vectorcraft|VectorCraft|Vector illustration (Illustrator alternative)
+filmcraft|FilmCraft|Video editing (Premiere alternative)
+lightcraft|LightCraft|Photo library and RAW developer (Lightroom alternative)
+printcraft,pdfcraft|PrintCraft|PDF workbench (Acrobat alternative)
+effectcraft|EffectCraft|Motion graphics and effects (After Effects alternative)
+designcraft|DesignCraft|Page layout (InDesign alternative)
+'
+artcraft_asset() { # repo -> download URL of the x86-64 AppImage, or nothing
+    local json
+    json=$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' \
+        "https://api.github.com/repos/storytold/$1/releases/latest" 2>/dev/null) || return 1
+    printf '%s\n' "$json" | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 \
+        | grep -i '\.appimage$' | grep -Eiv 'aarch64|arm64|armv' \
+        | { grep -Ei 'x86_64|amd64|x64' || cat; } | head -n1
+}
+install_artcraft() {
+    local repos name blurb repo url dest ok=0 failed=()
+    # Graphics libraries the apps draw with, and what lets an AppImage start.
+    apt_install_available libfuse2t64 libvulkan1 mesa-vulkan-drivers libgl1 libegl1 libxkbcommon-x11-0 xdg-utils
+    install -d -m 0755 /opt/aouateos/artcraft
+    while IFS='|' read -r repos name blurb; do
+        [ -n "$repos" ] || continue
+        url=""
+        for repo in ${repos//,/ }; do
+            url=$(artcraft_asset "$repo") && [ -n "$url" ] && break
+        done
+        if [ -z "$url" ]; then log "$name: no Linux release found yet; skipped"; failed+=("$name"); continue; fi
+        dest=/opt/aouateos/artcraft/$repo.AppImage
+        if retry 3 curl -fsSL -o "$dest.new" "$url" && [ "$(head -c4 "$dest.new" | od -An -c | tr -d ' ')" = '177ELF' ]; then
+            chmod 0755 "$dest.new"; mv "$dest.new" "$dest"
+            cat > "/usr/share/applications/aouateos-$repo.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$name
+Comment=$blurb
+Exec=env APPIMAGE_EXTRACT_AND_RUN=1 $dest %F
+Icon=applications-graphics
+Terminal=false
+Categories=Graphics;
+EOF
+            log "$name installed ($blurb)"; ok=$((ok + 1))
+        else
+            rm -f "$dest.new"; log "$name: the download failed; skipped"; failed+=("$name")
+        fi
+    done <<< "$ARTCRAFT_APPS"
+    [ "$ok" -gt 0 ] || { log "no ArtCraft app could be installed (are the releases published for Linux?)"; return 1; }
+    [ "${#failed[@]}" -eq 0 ] || log "not installed: ${failed[*]}. Run this again later to retry."
+    log "ArtCraft apps are early builds from github.com/storytold; run this again to update them"
+    log "Open them from the Graphics section of the menu. Cloud AI features need their own account; the editing tools work without."
 }
 
 flatpak_setup() {
@@ -248,6 +305,8 @@ EOF
         apt_install_available kicad kicad-packages3d || return 1
         command -v kicad >/dev/null 2>&1 || { log "KiCad isn't installed; install the repair bundle first"; return 1; }
         log "KiCad 3D models installed" ;;
+    artcraft)
+        install_artcraft || return 1 ;;
     printserver)
         serial_fixes
         apt_install_available pipx nodejs npm python3-venv python3-dev build-essential libyaml-dev
