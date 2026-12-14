@@ -136,6 +136,13 @@ automatic reboot after updates. Log: `/var/log/aouateos-setup.log`.
   normal Linux login prompt, so a user name and password are needed on top of the panel sign-in,
   and every opened terminal is written to the panel's audit log. At most three at once.
 
+### File manager
+
+The panel's **File manager** page browses, uploads, downloads, renames and deletes
+files in your Samba shares, `/home`, `/srv`, `/mnt` and `/media`. Paths are resolved
+with symlinks followed and must stay inside the chosen location; deleting a symlink
+removes only the link, uploads never overwrite, and every change is audit-logged.
+
 ## Automatic updates
 
 `aouateos-autoupdate` keeps a machine current from GitHub. It is **off by default**.

@@ -222,6 +222,11 @@ func (s *Server) current(r *http.Request) *session {
 // auth wraps an API handler: valid session, and for anything that changes
 // state a matching CSRF token and a same-origin request.
 func (s *Server) auth(h func(w http.ResponseWriter, r *http.Request, ss *session)) http.HandlerFunc {
+	return s.authLimit(1<<20, h)
+}
+
+// authLimit is auth with a custom cap on request bodies (uploads need more than 1 MB).
+func (s *Server) authLimit(maxBody int64, h func(w http.ResponseWriter, r *http.Request, ss *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ss := s.current(r)
 		if ss == nil {
@@ -233,7 +238,7 @@ func (s *Server) auth(h func(w http.ResponseWriter, r *http.Request, ss *session
 				fail(w, http.StatusForbidden, "bad request token; reload the page")
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
 		h(w, r, ss)
 	}

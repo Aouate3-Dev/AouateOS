@@ -45,6 +45,7 @@ const ICONS = {
   tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.5-.5-2.2z",
   network: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M3 12h18|M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z",
   names: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  fm: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M12 17v-6|M9 13l3-3 3 3",
   files: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M3 10h18",
   links: "M12 3v12|M7 8l5-5 5 5|M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
   remote: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M12 8v4|M12 15h.01",
@@ -198,7 +199,7 @@ function showLogin(msg) {
 
 /* ---------- shell ---------- */
 const NAV = [
-  ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
+  ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["fm", "File manager"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
   ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
@@ -616,6 +617,60 @@ PAGES.names = el => {
           const r = await act(() => api("/api/proxy", { action: "add", name: name.value.trim().toLowerCase(), target: target.value.trim() }), "Added"); if (r) { close(); load(); } return false; } }]);
     }
   });
+};
+
+PAGES.fm = el => {
+  let root = "", path = "";
+  const q = () => `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`;
+  const join = n => (path ? path + "/" : "") + n;
+  const op = (body, ok) => act(() => api("/api/fm/op", Object.assign({ root, path }, body)), ok);
+  const load = async () => {
+    const d = await api("/api/fm" + (root ? "?" + q() : ""));
+    if (!root) {
+      put(el, h("h1", null, "File manager"), h("p", { class: "sub" }, "Browse, upload, download, rename and delete files on this server."),
+        h("div", { class: "card tight" }, table(["Location", ""], (d.roots || []).map(r => h("tr", null, h("td", null, h("strong", null, r.name)),
+          h("td", { class: "act" }, h("button", { class: "sm primary", onclick: () => { root = r.id; path = ""; load(); } }, "Open")))), "No locations available.")));
+      return;
+    }
+    const parts = path ? path.split("/") : [];
+    const crumbs = [h("a", { href: "#", onclick: e => { e.preventDefault(); root = ""; path = ""; load(); } }, "Locations"), " / ",
+      h("a", { href: "#", onclick: e => { e.preventDefault(); path = ""; load(); } }, root.replace(/^share:/, ""))];
+    parts.forEach((p, i) => crumbs.push(" / ", h("a", { href: "#", onclick: e => { e.preventDefault(); path = parts.slice(0, i + 1).join("/"); load(); } }, p)));
+    const rows = d.entries.map(f => h("tr", null,
+      h("td", null, f.dir ? h("a", { href: "#", onclick: e => { e.preventDefault(); path = join(f.name); load(); } }, "📁 " + f.name) : "📄 " + f.name + (f.link ? " (link)" : "")),
+      h("td", null, f.dir ? "" : bytes(f.size)), h("td", null, new Date(f.time * 1000).toLocaleDateString()),
+      h("td", { class: "act" },
+        f.dir ? null : h("a", { class: "btn sm", href: `/api/fm/download?root=${encodeURIComponent(root)}&path=${encodeURIComponent(join(f.name))}` }, "Download"), " ",
+        h("button", { class: "sm", onclick: () => {
+          const n = h("input", { type: "text", value: f.name });
+          modal("Rename", field("New name", n), [{ label: "Cancel" }, { label: "Rename", primary: true, close: false, fn: async close => {
+            if (await op({ action: "rename", name: f.name, to: n.value.trim() }, "Renamed")) { close(); load(); } return false; } }]);
+        } }, "Rename"), " ",
+        h("button", { class: "sm danger", onclick: () => confirmBox("Delete " + f.name + "?", f.dir ? "This deletes the folder and everything inside it. It can't be undone." : "This can't be undone.", "Delete", async () => {
+          if (await op({ action: "delete", name: f.name, recursive: f.dir }, "Deleted")) load();
+        }, true) }, "Delete"))));
+    const pick = h("input", { type: "file", multiple: true, style: "display:none", onchange: async () => {
+      const files = [...pick.files]; if (!files.length) return;
+      const fd = new FormData(); files.forEach(f => fd.append("file", f, f.name));
+      toast("Uploading " + files.length + " file(s)…");
+      try {
+        const r = await fetch("/api/fm/upload?" + q(), { method: "POST", headers: { "X-CSRF-Token": csrf }, body: fd });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || "Upload failed");
+        toast("Uploaded"); 
+      } catch (e) { toast(e.message, true); }
+      load();
+    } });
+    put(el, h("h1", null, "File manager"), h("p", { class: "sub" }, crumbs),
+      h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: () => pick.click() }, "Upload files"), pick,
+        h("button", { onclick: () => {
+          const n = h("input", { type: "text", placeholder: "Folder name" });
+          modal("New folder", field("Name", n), [{ label: "Cancel" }, { label: "Create", primary: true, close: false, fn: async close => {
+            if (await op({ action: "mkdir", name: n.value.trim() }, "Folder created")) { close(); load(); } return false; } }]);
+        } }, "New folder")),
+      h("div", { class: "card tight" }, table(["Name", "Size", "Changed", ""], rows, "This folder is empty.")));
+  };
+  load();
 };
 
 PAGES.files = el => {
