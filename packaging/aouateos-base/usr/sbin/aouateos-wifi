@@ -183,12 +183,15 @@ connect)
     fi
     id=$(write_conn "$ssid" "$pw" "$km" "") || die "couldn't save the network"
     nmcli connection reload >/dev/null 2>&1 || true
-    if timeout 45 nmcli connection up "$id" ifname "$dev" >/dev/null 2>&1; then
+    if out=$(timeout 45 nmcli connection up "$id" ifname "$dev" 2>&1); then
         rm -f /etc/issue.d/aouateos-network.issue
         echo "Connected to $ssid"
     else
+        # Say what NetworkManager actually reported, not just "wrong password".
+        why=$(journalctl -u NetworkManager -u wpa_supplicant --since "-2min" --no-pager -o cat 2>/dev/null \
+              | grep -iE "reason|secrets|handshake|auth|assoc|denied|timeout|deauth" | tail -3 | tr '\n' ' ')
         rm -f "$CONNDIR/$id.nmconnection"; nmcli connection reload >/dev/null 2>&1 || true
-        die "couldn't join $ssid. Check the password and signal strength."
+        die "couldn't join $ssid: ${out:-no answer from NetworkManager}${why:+ ($why)}"
     fi
     ;;
 forget)
