@@ -1,0 +1,104 @@
+#!/bin/bash
+# aouateos-wol — Wake-on-LAN. Lets other computers wake THIS machine with a
+# magic packet, and sends magic packets to machines you list.
+#
+#   aouateos-wol status                 key=value lines (interface, mac, wol, machines)
+#   sudo aouateos-wol enable|disable    allow/forbid waking this machine (survives reboots)
+#   sudo aouateos-wol add NAME MAC      remember a machine
+#   sudo aouateos-wol remove NAME
+#   aouateos-wol wake NAME|MAC          send a magic packet
+set -euo pipefail
+# shellcheck source=/dev/null
+[ -r /usr/lib/aouateos/lib.sh ] && . /usr/lib/aouateos/lib.sh
+
+LIST=${AOUATEOS_WOL_LIST:-/etc/aouateos/wol-machines}
+LINK=${AOUATEOS_WOL_LINK:-/etc/systemd/network/50-aouateos-wol.link}
+MAC_RE='^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'
+NAME_RE='^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$'
+die() { echo "aouateos-wol: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run with sudo"; }
+
+iface() { # first wired interface that has a hardware address
+    local d
+    if [ -n "${AOUATEOS_WOL_IFACE:-}" ]; then echo "$AOUATEOS_WOL_IFACE"; return; fi
+    for d in /sys/class/net/*; do
+        [ -e "$d/device" ] && [ ! -e "$d/wireless" ] && [ ! -e "$d/bridge" ] && [ "$(cat "$d/type" 2>/dev/null)" = 1 ] \
+            && { basename "$d"; return; }
+    done
+}
+mac_of() { cat "/sys/class/net/$1/address" 2>/dev/null; }
+wol_state() { # "g" when magic packets wake it
+    ethtool "$1" 2>/dev/null | sed -n 's/^[[:space:]]*Wake-on: //p' | head -n1
+}
+supports() { ethtool "$1" 2>/dev/null | sed -n 's/^[[:space:]]*Supports Wake-on: //p' | head -n1; }
+
+lookup() { # NAME|MAC -> mac
+    if [[ $1 =~ $MAC_RE ]]; then echo "$1"; return 0; fi
+    awk -F'|' -v n="$1" '$1==n {print $2; exit}' "$LIST" 2>/dev/null | grep . || return 1
+}
+
+send_packet() { # MAC
+    python3 - "$1" <<'PY'
+import socket, sys
+mac = bytes.fromhex(sys.argv[1].replace(":", ""))
+pkt = b"\xff" * 6 + mac * 16
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+for _ in range(3):
+    s.sendto(pkt, ("255.255.255.255", 9))
+PY
+}
+
+case "${1:-status}" in
+status)
+    i=$(iface || true)
+    echo "interface=${i:-}"
+    if [ -n "$i" ]; then
+        echo "mac=$(mac_of "$i")"
+        echo "supported=$(supports "$i" | grep -q g && echo yes || echo no)"
+        echo "enabled=$([ "$(wol_state "$i")" = g ] && echo yes || echo no)"
+    fi
+    if [ -r "$LIST" ]; then
+        while IFS='|' read -r n m; do [ -n "$n" ] && echo "machine=$n|$m"; done < "$LIST"
+    fi
+    ;;
+enable|disable)
+    need_root
+    i=$(iface || true); [ -n "$i" ] || die "no wired network interface found"
+    mac=$(mac_of "$i")
+    if [ "$1" = enable ]; then
+        supports "$i" | grep -q g || die "$i doesn't support wake on magic packet (turn on Wake on LAN in the BIOS too)"
+        ethtool -s "$i" wol g
+        mkdir -p "$(dirname "$LINK")"
+        printf '[Match]\nPermanentMACAddress=%s\n\n[Link]\nWakeOnLan=magic\n' "$mac" > "$LINK"
+        echo "Wake-on-LAN is on for $i ($mac). Also enable it in the BIOS if it doesn't wake."
+    else
+        ethtool -s "$i" wol d 2>/dev/null || true
+        rm -f "$LINK"
+        echo "Wake-on-LAN is off"
+    fi
+    ;;
+add)
+    need_root
+    [ $# -eq 3 ] || die "usage: aouateos-wol add NAME MAC"
+    [[ $2 =~ $NAME_RE ]] || die "bad name"
+    [[ $3 =~ $MAC_RE ]] || die "bad MAC address (like aa:bb:cc:dd:ee:ff)"
+    mkdir -p "$(dirname "$LIST")"; touch "$LIST"
+    awk -F'|' -v n="$2" '$1!=n' "$LIST" > "$LIST.new"
+    printf '%s|%s\n' "$2" "${3,,}" >> "$LIST.new"; mv "$LIST.new" "$LIST"
+    ;;
+remove)
+    need_root
+    [ $# -eq 2 ] || die "usage: aouateos-wol remove NAME"
+    [ -f "$LIST" ] || exit 0
+    awk -F'|' -v n="$2" '$1!=n' "$LIST" > "$LIST.new"
+    mv "$LIST.new" "$LIST"
+    ;;
+wake)
+    [ $# -eq 2 ] || die "usage: aouateos-wol wake NAME|MAC"
+    m=$(lookup "$2") || die "unknown machine: $2"
+    send_packet "$m"
+    echo "Sent a wake-up packet to $m"
+    ;;
+*) sed -n 2,12p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

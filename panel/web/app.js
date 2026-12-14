@@ -49,6 +49,7 @@ const ICONS = {
   links: "M12 3v12|M7 8l5-5 5 5|M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
   remote: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M12 8v4|M12 15h.01",
   ups: "M13 2L4 14h7l-1 8 9-12h-7z",
+  wol: "M12 3v9|M6.4 6.4a8 8 0 1 0 11.2 0",
   security: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M9 12l2 2 4-4",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
@@ -197,7 +198,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -745,6 +746,27 @@ PAGES.ups = el => {
         h("div", { class: "grid g4" }, tile("Status", onBatt ? "On battery" : /OL/.test(st) ? "On mains power" : st || "–"), tile("Battery", (r["battery.charge"] || "–") + "%"),
           tile("Runtime left", dur(r["battery.runtime"])), tile("Load", (r["ups.load"] || "–") + "%")),
         h("p", { class: "muted", style: "font-size:.9rem" }, [r["ups.mfr"], r["ups.model"]].filter(Boolean).join(" "))] : null);
+  });
+};
+
+PAGES.wol = el => {
+  const load = live(el, 15000, async () => {
+    const d = await api("/api/wol"), ms = d.machines || [];
+    const name = h("input", { placeholder: "Name, e.g. Desktop", maxlength: 32 }), mac = h("input", { placeholder: "MAC address, aa:bb:cc:dd:ee:ff", maxlength: 17 });
+    put(el, h("h1", null, "Wake-on-LAN"), h("p", { class: "sub" }, "Wake computers on your network with a magic packet, and let other computers wake this one."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      h("div", { class: "card" }, h("h2", null, "This machine"),
+        d.interface ? [h("dl", { class: "kv" }, h("dt", null, "Network port"), h("dd", null, d.interface), h("dt", null, "MAC address"), h("dd", null, d.mac),
+          h("dt", null, "Wake on magic packet"), h("dd", null, badge(d.enabled ? "on" : d.supported ? "off" : "not supported", d.enabled ? "ok" : "warn"))),
+          d.supported ? h("div", { class: "row wrap" }, h("button", { class: d.enabled ? "" : "primary", onclick: async () => { await act(() => api("/api/wol", { action: d.enabled ? "disable" : "enable" }), d.enabled ? "Turned off" : "Turned on"); load(); } }, d.enabled ? "Turn off" : "Turn on")) : null,
+          h("p", { class: "muted", style: "font-size:.85rem" }, "Also enable Wake on LAN in the BIOS if the machine doesn't wake. It works over Ethernet, not Wi-Fi.")]
+          : h("p", { class: "muted" }, "No wired network port found. Wake-on-LAN needs Ethernet.")),
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("h2", null, "Machines to wake"),
+        ms.length ? h("table", null, h("tbody", null, ms.map(m => h("tr", null, h("td", null, m.name), h("td", { class: "muted" }, m.mac),
+          h("td", { class: "act" }, h("button", { class: "sm primary", onclick: async () => { await act(() => api("/api/wol", { action: "wake", name: m.name }), "Wake-up sent to " + m.name); } }, "Wake"), " ",
+            h("button", { class: "sm danger", onclick: () => confirmBox("Remove " + m.name + "?", "It is only removed from this list.", "Remove", async () => { await act(() => api("/api/wol", { action: "remove", name: m.name }), "Removed"); load(); }, true) }, "Remove")))))) : h("p", { class: "muted" }, "No machines yet."),
+        h("div", { class: "row wrap", style: "margin-top:12px" }, name, mac, h("button", { onclick: async () => { await act(() => api("/api/wol", { action: "add", name: name.value.trim(), mac: mac.value.trim() }), "Added"); load(); } }, "Add"))));
   });
 };
 
