@@ -1,0 +1,10 @@
+#!/bin/sh
+# Settings tile: enroll a fingerprint in a terminal window.
+exec xfce4-terminal --title "Fingerprint" -x sh -c '
+    if command -v fprintd-enroll >/dev/null 2>&1; then
+        fprintd-enroll "$(id -un)"; echo; echo "Test with: fprintd-verify"
+    else
+        echo "Fingerprint support is not installed yet."
+        echo "Run:  sudo aouateos-tools install fingerprint"
+    fi
+    echo; printf "Press Enter to close. "; read -r _'

@@ -27,6 +27,7 @@ HARDWARE = [
     ("Power and battery", "battery", "xfce4-power-manager-settings", None),
     ("Bluetooth", "bluetooth", "blueman-manager", None),
     ("Touch keyboard", "input-tablet", "onboard-settings", None),
+    ("Fingerprint", "fingerprint-gui", "aouateos-fingerprint-enroll", None),
 ]
 NETWORK = [
     ("Wi-Fi and network", "network-wireless", "nm-connection-editor", None),

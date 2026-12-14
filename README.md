@@ -139,6 +139,17 @@ and services. User changes go through `aouateos-users` with an administrator pas
 it only touches ordinary accounts and refuses to remove the last administrator or the
 account you are using. KDE and Cinnamon keep their own system settings.
 
+## Fingerprint reader
+
+Validity fingerprint sensors (ThinkPad T460, T470 and similar, USB `138a:0090`/`0097`)
+are not supported by Debian's stock `fprintd`. `sudo aouateos-tools install fingerprint`
+builds the community python-validity driver and open-fprintd from source, downloads the
+sensor firmware from Lenovo and starts the driver. It is experimental. Then
+`aouateos-fingerprint enroll` (or Settings, Hardware, Fingerprint) scans a finger, and
+`sudo aouateos-fingerprint pam on` uses it for `sudo` and login with the password as
+fallback. `aouateos-fingerprint status` shows what is working; `reset --yes` factory-resets
+the sensor if the driver reports a bad sensor state.
+
 ## Browsers
 
 Desktop installs get Firefox and Google Chrome. Chrome isn't in Debian, so first boot (step `63-chrome`) downloads Google's package, which also adds Google's apt repo so Chrome updates with the system. Firefox stays the default browser. If the download fails the step retries next boot; to retry now: `sudo aouateos-firstboot`.

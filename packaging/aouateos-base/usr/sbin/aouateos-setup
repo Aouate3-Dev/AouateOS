@@ -254,6 +254,7 @@ step_toolkits() {
         repair "Electronics repair bench (OpenBoardView, KiCad, PulseView, scope tools; needs a desktop)" \
         kicad-3d "KiCad 3D models (about 1 GB download; needs a desktop)" \
         artcraft "ArtCraft creative apps: Photoshop/Illustrator/Premiere-style, early builds (needs a desktop)" \
+        fingerprint "Fingerprint reader driver (ThinkPad Validity sensors; experimental)" \
         printserver "Machine control server (OctoPrint, CNCjs for printers, mills, lasers)") || return 1
     t=$(echo "$t" | xargs)
     [ "$t" = "$(echo "${TOOLKITS:-}" | xargs)" ] || NEW[toolkits]=$t

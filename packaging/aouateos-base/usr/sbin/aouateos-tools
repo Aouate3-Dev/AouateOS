@@ -28,6 +28,7 @@ fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer
 repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
 kicad-3d|1|KiCad 3D models for the board viewer and renders (large download, about 1 GB)
 artcraft|1|ArtCraft creative apps (Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects, InDesign alternatives; early builds)
+fingerprint|0|Fingerprint reader driver for ThinkPad Validity sensors (T460/T470 and similar; experimental, builds from source)
 printserver|0|Machine control server: OctoPrint (3D printers), CNCjs (GRBL mills and lasers), serial-port fixes
 '
 
@@ -307,6 +308,9 @@ EOF
         log "KiCad 3D models installed" ;;
     artcraft)
         install_artcraft || return 1 ;;
+    fingerprint)
+        /usr/sbin/aouateos-fingerprint install || return 1
+        log "Next: aouateos-fingerprint enroll, then optionally aouateos-fingerprint pam on" ;;
     printserver)
         serial_fixes
         apt_install_available pipx nodejs npm python3-venv python3-dev build-essential libyaml-dev
