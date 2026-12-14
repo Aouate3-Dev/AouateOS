@@ -183,7 +183,17 @@ connect)
     fi
     id=$(write_conn "$ssid" "$pw" "$km" "") || die "couldn't save the network"
     nmcli connection reload >/dev/null 2>&1 || true
-    if out=$(timeout 45 nmcli connection up "$id" ifname "$dev" 2>&1); then
+    # nmcli can report a quick "secrets required" for the first try while
+    # NetworkManager carries on and joins with the saved key a moment later.
+    # So don't judge by nmcli's answer: wait for the device to really connect.
+    out=$(timeout 45 nmcli connection up "$id" ifname "$dev" 2>&1) || true
+    joined=0
+    for _ in $(seq 1 30); do
+        if [ "$(nmcli -g GENERAL.STATE device show "$dev" 2>/dev/null | cut -c1-3)" = 100 ] \
+           && [ "$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null)" = "$ssid" ]; then joined=1; break; fi
+        sleep 1
+    done
+    if [ "$joined" = 1 ]; then
         rm -f /etc/issue.d/aouateos-network.issue
         echo "Connected to $ssid"
     else
