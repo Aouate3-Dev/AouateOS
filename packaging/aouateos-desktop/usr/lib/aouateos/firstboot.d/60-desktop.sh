@@ -6,7 +6,7 @@ set -euo pipefail
 load_choices
 
 common=(xorg zenity pkexec polkitd pipewire-audio wireplumber xdg-user-dirs fonts-noto-core
-        fonts-noto-color-emoji firefox-esr network-manager)
+        fonts-noto-color-emoji firefox-esr network-manager upower)
 # NetworkManager runs the LAN bridge on desktop installs (step 61), so the
 # tray applet for each desktop shows and edits the real connection.
 case "$DESKTOP" in
@@ -16,7 +16,8 @@ case "$DESKTOP" in
     xfce)
         # mate-polkit: XFCE has no password-prompt agent of its own in Debian 13.
         pkgs=(xfce4 mate-polkit xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter
-              light-locker pavucontrol network-manager-gnome)
+              light-locker pavucontrol network-manager-gnome
+              xfce4-power-manager xfce4-power-manager-plugins)
         dm=lightdm ;;
     kde)
         # X11 session too: Steam Remote Play is most reliable on X11.
