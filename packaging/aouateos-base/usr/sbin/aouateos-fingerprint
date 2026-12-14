@@ -13,7 +13,19 @@ set -uo pipefail
 WORK=${AOUATEOS_FP_DIR:-$AOUATEOS_STATE/fingerprint}
 SUPPORTED='138a:0090 138a:0097 138a:009d 06cb:009a'
 REPOS='python-validity open-fprintd fprintd-clients'
-BASE=${AOUATEOS_FP_BASE:-https://github.com/uunicorn}
+BASE=${AOUATEOS_FP_BASE:-}
+# Never stop to ask for a login: all of these repositories are public, so a password
+# prompt means the address is wrong. Fail with a clear message instead.
+export GIT_TERMINAL_PROMPT=0
+
+# Where each piece lives. fprintd-clients is on freedesktop's GitLab, not GitHub.
+repo_args() { # name -> url and optional branch, one per line
+    if [ -n "$BASE" ]; then echo "$BASE/$1.git"; return; fi
+    case $1 in
+        fprintd-clients) echo "https://gitlab.freedesktop.org/uunicorn/fprintd.git"; echo "debian/clients-only" ;;
+        *) echo "https://github.com/uunicorn/$1.git" ;;
+    esac
+}
 
 find_reader() { # prints "vid:pid" of the first supported reader
     local id
@@ -42,7 +54,13 @@ cmd_status() {
 build_one() { # name
     local name=$1 src=$WORK/src/$1
     rm -rf "$src"
-    retry 3 git clone -q --depth 1 "$BASE/$name.git" "$src" || { log "couldn't download $name"; return 1; }
+    local url branch
+    { read -r url; read -r branch || true; } < <(repo_args "$name")
+    if [ -n "$branch" ]; then
+        retry 3 git clone -q --depth 1 --branch "$branch" "$url" "$src" || { log "couldn't download $name from $url"; return 1; }
+    else
+        retry 3 git clone -q --depth 1 "$url" "$src" || { log "couldn't download $name from $url"; return 1; }
+    fi
     log "$name: $(git -C "$src" rev-parse --short HEAD)"
     [ -d "$src/debian" ] || { log "$name has no debian/ packaging"; return 1; }
     ( cd "$src" \

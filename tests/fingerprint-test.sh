@@ -23,7 +23,7 @@ chk "status without reader" 'out=$("$T/fp" status); [[ $out == *"none supported"
 chk "install refuses without reader" '! "$T/fp" install 2>/dev/null'
 # a reader, with every tool stubbed
 printf '#!/bin/sh\n[ "$2" = 138a:0097 ]\n' > "$T/bin/lsusb"; chmod +x "$T/bin/lsusb"
-stub git 'if [ "$1" = clone ]; then mkdir -p "$6/debian"; else echo abc1234; fi'
+stub git 'if [ "$1" = clone ]; then for a; do d=$a; done; mkdir -p "$d/debian"; else echo abc1234; fi'
 stub mk-build-deps; stub dpkg-buildpackage 'touch ../x.deb'
 stub apt-get; stub validity-sensors-firmware; stub systemctl 'case "$1" in is-active) exit 0;; esac'
 stub id 'echo 0'
@@ -35,6 +35,9 @@ if [ "$(id -u)" -eq 0 ]; then
     chk "installs built debs" 'grep -q "^apt-get install" "$CALLS"'
     chk "fetches firmware" 'grep -q "^validity-sensors-firmware" "$CALLS"'
     chk "enables services" 'grep -q "enable --now python3-validity" "$CALLS"'
+    chk "python-validity comes from GitHub" 'grep -q "^git clone .* https://github.com/uunicorn/python-validity.git" "$CALLS"'
+    chk "open-fprintd comes from GitHub" 'grep -q "^git clone .* https://github.com/uunicorn/open-fprintd.git" "$CALLS"'
+    chk "fprintd-clients comes from GitLab" 'grep -q "^git clone .*--branch debian/clients-only https://gitlab.freedesktop.org/uunicorn/fprintd.git" "$CALLS"'
     chk "reset needs --yes" '! "$T/fp" reset 2>/dev/null'
 fi
 [ $fail = 0 ] && echo "fingerprint tool: ok"
