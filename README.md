@@ -150,6 +150,15 @@ last week. When a drive stays at 90% or more, or a sensor stays at 85 °C or mor
 ten minutes, the panel sends an alert through `aouateos-notify` (at most once a day per
 problem, and again only after the value has dropped well below the limit).
 
+### Free HTTPS certificates (Let's Encrypt)
+
+If you own a domain, **Web names → Use a real domain** (or `sudo aouateos-proxy public
+home.example.com you@example.com`) switches every name to a free Let's Encrypt
+certificate that all devices trust without installing anything. You create the DNS
+records (a wildcard or one per name) and forward ports 80 and 443 on your router;
+the `web-public` firewall preset is switched on for you. The admin panel stays
+reachable only from private networks. `sudo aouateos-proxy lan` goes back to private names.
+
 ## Automatic updates
 
 `aouateos-autoupdate` keeps a machine current from GitHub. It is **off by default**.

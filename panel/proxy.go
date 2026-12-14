@@ -14,6 +14,8 @@ const proxyTool = "/usr/sbin/aouateos-proxy"
 
 var (
 	proxyNameRe   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+	proxyDomainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+	proxyEmailRe  = regexp.MustCompile(`^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,}$`)
 	proxyTargetRe = regexp.MustCompile(`^(https?://)?[A-Za-z0-9.-]{1,253}:[0-9]{1,5}$`)
 )
 
@@ -35,7 +37,7 @@ func parseProxyRoutes(out string) []proxyRoute {
 }
 
 func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request, ss *session) {
-	res := map[string]any{"enabled": false, "installed": false, "domain": "", "ca": false, "routes": []proxyRoute{}}
+	res := map[string]any{"enabled": false, "installed": false, "domain": "", "mode": "lan", "email": "", "ca": false, "routes": []proxyRoute{}}
 	out, err := s.cmd(10*time.Second, proxyTool, "status")
 	if err != nil {
 		res["error"] = err.Error()
@@ -47,7 +49,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request, ss *session
 			switch k {
 			case "enabled", "installed", "ca":
 				res[k] = v == "yes"
-			case "domain":
+			case "domain", "mode", "email":
 				res[k] = v
 			}
 		}
@@ -59,7 +61,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request, ss *session
 }
 
 func (s *Server) handleProxyAction(w http.ResponseWriter, r *http.Request, ss *session) {
-	var in struct{ Action, Name, Target string }
+	var in struct{ Action, Name, Target, Domain, Email string }
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -68,6 +70,24 @@ func (s *Server) handleProxyAction(w http.ResponseWriter, r *http.Request, ss *s
 		s.audit(ss, r, "web names "+in.Action)
 		// The panel itself restarts, so this runs detached after a short delay.
 		if _, err := s.cmd(20*time.Second, proxyTool, in.Action, "--detach"); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	case "public":
+		if !proxyDomainRe.MatchString(in.Domain) || !proxyEmailRe.MatchString(in.Email) {
+			fail(w, 400, "Enter a real domain name (for example home.example.com) and your email address")
+			return
+		}
+		s.audit(ss, r, "web names public "+in.Domain)
+		if _, err := s.cmd(120*time.Second, proxyTool, "public", in.Domain, in.Email); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	case "lan":
+		s.audit(ss, r, "web names back to private")
+		if _, err := s.cmd(120*time.Second, proxyTool, "lan"); err != nil {
 			fail(w, 500, err.Error())
 			return
 		}

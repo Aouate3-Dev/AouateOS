@@ -293,6 +293,9 @@ func TestProxyAPI(t *testing.T) {
 		"path in tgt": `{"action":"add","name":"x","target":"host:80/evil"}`,
 		"remove bad":  `{"action":"remove","name":"../x"}`,
 		"unknown":     `{"action":"explode"}`,
+		"pub bad dom": `{"action":"public","domain":"x.com;rm -rf","email":"a@b.com"}`,
+		"pub no dom":  `{"action":"public","domain":"nodots","email":"a@b.com"}`,
+		"pub bad em":  `{"action":"public","domain":"home.example.com","email":"nope"}`,
 	} {
 		if w := do(h, "POST", "/api/proxy", body, hdr, c); w.Code != 400 {
 			t.Errorf("%s: want 400, got %d", name, w.Code)
@@ -306,6 +309,13 @@ func TestProxyAPI(t *testing.T) {
 	}
 	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "aouateos-proxy add plex https://nas.lan:8443") {
 		t.Errorf("expected add call, got %s", got)
+	}
+	*calls = nil
+	if w := do(h, "POST", "/api/proxy", `{"action":"public","domain":"home.example.com","email":"me@example.com"}`, hdr, c); w.Code != 200 {
+		t.Errorf("good public: %d %s", w.Code, w.Body)
+	}
+	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "aouateos-proxy public home.example.com me@example.com") {
+		t.Errorf("expected public call, got %s", got)
 	}
 	rs := parseProxyRoutes("plex|127.0.0.1:32400|https://plex.box.lan/\nbad name|x|y\n")
 	if len(rs) != 1 || rs[0].Name != "plex" {

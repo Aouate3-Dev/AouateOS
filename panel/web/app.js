@@ -605,10 +605,26 @@ PAGES.names = el => {
         h("button", { class: d.enabled ? "" : "primary", onclick: () => toggle(!d.enabled) }, d.enabled ? "Turn off" : "Turn on")),
         h("p", { class: "muted", style: "font-size:.9rem" }, "Uses Caddy with its own private certificate authority, and Pi-hole answers for every name under ", h("span", { class: "mono" }, d.domain || ""), ". Devices that use this server for DNS find the names automatically.")),
       d.enabled ? [
+        h("div", { class: "card" }, h("div", { class: "toolbar" },
+          h("div", { class: "grow" }, h("strong", null, "Certificates: "), badge(d.mode === "public" ? "Let's Encrypt (public)" : "private, this network only", d.mode === "public" ? "ok" : ""),
+            d.mode === "public" ? h("span", { class: "muted" }, "  " + d.domain) : null),
+          d.mode === "public" ? h("button", { onclick: () => confirmBox("Go back to private names?", "Names return to the private certificate authority and stop being reachable from the internet.", "Go back", async () => { await act(() => api("/api/proxy", { action: "lan" }), "Switched back"); load(); }) }, "Use private names")
+            : h("button", { onclick: publicForm }, "Use a real domain")),
+          h("p", { class: "muted", style: "font-size:.9rem" }, d.mode === "public"
+            ? "Each name needs a DNS record at your domain pointing to your home's public IP, and your router must forward ports 80 and 443 to this server. The admin panel itself stays reachable only from your own network."
+            : "Own a domain? Switch to free Let's Encrypt certificates that every device and browser trusts with no setup.")),
+        h("div", { class: "gap" }),
         h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: addForm }, "Add a name"),
           d.ca ? h("a", { class: "btn", href: "/api/proxy/ca", download: "aouateos-root-ca.crt" }, "Download the certificate") : null),
         h("div", { class: "card tight" }, table(["Address", "Goes to", ""], rows, "No names yet. Add one, for example plex → 127.0.0.1:32400.")),
         h("p", { class: "muted", style: "font-size:.9rem" }, "To get rid of browser warnings, install the certificate once on each device (Trusted Root / Authorities). Only trust it on devices you own.")] : null);
+    function publicForm() {
+      const dom = h("input", { class: "mono", placeholder: "home.example.com", autocomplete: "off" }), em = h("input", { type: "email", placeholder: "you@example.com", autocomplete: "off" });
+      modal("Use a real domain", h("div", null, field("Domain you own (names become plex.<domain>)", dom), field("Your email (Let's Encrypt sends expiry warnings here)", em),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "Before names work from outside: create DNS records (a wildcard *.<domain> or one per name) pointing to your public IP, and forward ports 80 and 443 on your router to this server. Anything you add as a name becomes reachable from the internet, so make sure the program behind it has its own login.")),
+        [{ label: "Cancel" }, { label: "Switch", primary: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/proxy", { action: "public", domain: dom.value.trim().toLowerCase(), email: em.value.trim() }), "Switched to public names"); if (r) { close(); load(); } return false; } }]);
+    }
     function addForm() {
       const name = h("input", { placeholder: "plex", autocomplete: "off" }), target = h("input", { class: "mono", placeholder: "127.0.0.1:32400" });
       modal("Add a name", h("div", null, field("Name", name), field("Where it points (address:port, or https://address:port)", target),

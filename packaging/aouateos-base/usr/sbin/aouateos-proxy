@@ -7,14 +7,20 @@
 #   aouateos-proxy remove NAME
 #   aouateos-proxy enable [--detach]       install Caddy, move the panel behind it, add DNS
 #   aouateos-proxy disable [--detach]      put the panel back on 80/443
+#   aouateos-proxy public DOMAIN EMAIL     use a real domain with free Let's Encrypt certificates
+#   aouateos-proxy lan [DOMAIN]            back to private-CA names (default)
 #   aouateos-proxy check-args NAME TARGET  validation only (used by tests)
+#   aouateos-proxy caddyfile | route-text NAME TARGET   print generated config (tests)
 #
-# Caddy owns ports 80 and 443 and issues certificates from its own private
-# CA ("tls internal"). The panel moves to 127.0.0.1:9443 behind it.
+# Caddy owns ports 80 and 443. In the default "lan" mode certificates come from
+# its own private CA ("tls internal"). In "public" mode each name NAME.DOMAIN
+# gets a real Let's Encrypt certificate (needs a public DNS record for the name and
+# router forwarding of ports 80 and 443); the admin panel stays LAN-only.
+# The panel moves to 127.0.0.1:9443 behind Caddy.
 set -euo pipefail
 
-CONF=/etc/aouateos/proxy.conf
-ROUTES=/etc/caddy/aouateos.d
+CONF=${AOUATEOS_PROXY_CONF:-/etc/aouateos/proxy.conf}
+ROUTES=${AOUATEOS_PROXY_ROUTES:-/etc/caddy/aouateos.d}
 CADDYFILE=/etc/caddy/Caddyfile
 DROPIN_DIR=/etc/systemd/system/aouateos-panel.service.d
 DROPIN=$DROPIN_DIR/proxy.conf
@@ -22,6 +28,7 @@ PANEL_PORT=9443
 CA_ROOT=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
 # shellcheck source=/dev/null
 [ -r /usr/lib/aouateos/lib.sh ] && . /usr/lib/aouateos/lib.sh
+type log >/dev/null 2>&1 || log() { echo "aouateos-proxy: $*"; }
 
 die() { echo "aouateos-proxy: $*" >&2; exit 1; }
 
@@ -37,6 +44,20 @@ valid_target() {
     [[ "$host" != .* && "$host" != *..* && "$host" != -* ]] || die "bad host"
 }
 
+valid_domain() { [[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "that doesn't look like a domain name (for example home.example.com)"; }
+valid_email() { [[ "$1" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,}$ ]] || die "that doesn't look like an email address"; }
+
+conf_get() { [ -r "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | head -n1 || true; }
+mode() { local m; m=$(conf_get MODE); [ "$m" = public ] && echo public || echo lan; }
+conf_set() { # KEY VALUE ; replaces or appends, keeps the other keys
+    local tmp; tmp=$(mktemp)
+    install -d -m 0755 "$(dirname "$CONF")"
+    { [ -r "$CONF" ] && grep -v "^$1=" "$CONF" || true; printf '%s=%s\n' "$1" "$2"; } > "$tmp"
+    cat "$tmp" > "$CONF"; rm -f "$tmp"
+}
+# Where the admin panel is reachable: a private name, never a public one.
+panel_host() { if [ "$(mode)" = public ]; then echo "panel.$(hostname -s).lan"; else echo "panel.$(domain)"; fi; }
+
 domain() {
     local d=""
     [ -r "$CONF" ] && d=$(sed -n 's/^DOMAIN=//p' "$CONF" | head -n1)
@@ -47,49 +68,77 @@ domain() {
 enabled() { [ -e "$DROPIN" ] && systemctl is-active -q caddy 2>/dev/null; }
 
 caddyfile_text() {
-    local d=$1
+    local d=$1 ph email="" guard=""
+    ph=$(panel_host)
+    if [ "$(mode)" = public ]; then
+        email=$(conf_get EMAIL)
+        guard=1
+    fi
     cat <<CF
 # Managed by aouateos-proxy. Add sites with: aouateos-proxy add NAME TARGET
 {
 	auto_https disable_redirects
-	default_sni panel.$d
-}
+	default_sni $ph
+$( [ -z "$email" ] || printf '\temail %s\n' "$email" )}
 
-# Anything on plain HTTP goes to HTTPS.
+# Anything on plain HTTP goes to HTTPS (certificate challenges are answered first).
 http:// {
 	redir https://{host}{uri} permanent
 }
 
 # The admin panel, by name and by IP address.
-panel.$d, :443 {
+$ph, :443 {
 	tls internal
+CF
+    if [ -n "$guard" ]; then
+        cat <<CF
+	# Public mode: the admin panel is only for local networks.
+	@lan remote_ip private_ranges
+	handle @lan {
+		reverse_proxy https://127.0.0.1:$PANEL_PORT {
+			transport http {
+				tls_insecure_skip_verify
+			}
+		}
+	}
+	handle {
+		respond "Not available from the internet" 403
+	}
+CF
+    else
+        cat <<CF
 	reverse_proxy https://127.0.0.1:$PANEL_PORT {
 		transport http {
 			tls_insecure_skip_verify
 		}
 	}
+CF
+    fi
+    cat <<CF
 }
 
 import $ROUTES/*.caddy
 CF
 }
 
-write_route() {
+route_text() {
     local name=$1 target=$2 d scheme=http rest=$2
     d=$(domain)
     case $target in https://*) scheme=https; rest=${target#https://} ;; http://*) rest=${target#http://} ;; esac
+    echo "$name.$d {"
+    [ "$(mode)" = public ] || echo "	tls internal"
+    if [ "$scheme" = https ]; then
+        printf '\treverse_proxy https://%s {\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}\n' "$rest"
+    else
+        printf '\treverse_proxy %s\n' "$rest"
+    fi
+    echo "}"
+}
+
+write_route() {
     install -d -m 0755 "$ROUTES"
-    {
-        echo "$name.$d {"
-        echo "	tls internal"
-        if [ "$scheme" = https ]; then
-            printf '\treverse_proxy https://%s {\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}\n' "$rest"
-        else
-            printf '\treverse_proxy %s\n' "$rest"
-        fi
-        echo "}"
-    } > "$ROUTES/$name.caddy.tmp"
-    mv "$ROUTES/$name.caddy.tmp" "$ROUTES/$name.caddy"
+    route_text "$1" "$2" > "$ROUTES/$1.caddy.tmp"
+    mv "$ROUTES/$1.caddy.tmp" "$ROUTES/$1.caddy"
 }
 
 reload_caddy() {
@@ -110,11 +159,54 @@ set_dns() {
     systemctl restart pihole.service 2>/dev/null || true
 }
 
+# Rewrite the Caddyfile and every route for the new mode, then reload.
+switch_mode() {
+    local m=$1 d=$2 e=$3 f n t
+    local oldmode olddom olde
+    oldmode=$(conf_get MODE); olddom=$(conf_get DOMAIN); olde=$(conf_get EMAIL)
+    conf_set MODE "$m"
+    if [ "$m" = public ]; then conf_set DOMAIN "$d"; conf_set EMAIL "$e"
+    elif [ -n "$d" ]; then conf_set DOMAIN "$d"; fi
+    if ! enabled; then
+        log "Saved. Turn web names on to use it."
+        return 0
+    fi
+    install -d -m 0755 /etc/aouateos "$ROUTES"
+    caddyfile_text "$(domain)" > "$CADDYFILE"
+    for f in "$ROUTES"/*.caddy; do
+        [ -e "$f" ] || continue
+        n=$(basename "$f" .caddy)
+        t=$(awk '/reverse_proxy/ {print $2; exit}' "$f")
+        grep -q tls_insecure_skip_verify "$f" && t="https://${t#https://}"
+        write_route "$n" "$t"
+    done
+    if ! reload_caddy; then
+        # Put everything back the way it was.
+        conf_set MODE "${oldmode:-lan}"; conf_set DOMAIN "$olddom"; conf_set EMAIL "$olde"
+        caddyfile_text "$(domain)" > "$CADDYFILE"
+        for f in "$ROUTES"/*.caddy; do
+            [ -e "$f" ] || continue
+            n=$(basename "$f" .caddy); t=$(awk '/reverse_proxy/ {print $2; exit}' "$f")
+            grep -q tls_insecure_skip_verify "$f" && t="https://${t#https://}"
+            write_route "$n" "$t"
+        done
+        reload_caddy || true
+        die "Caddy rejected the new settings; nothing was changed"
+    fi
+    if [ "$m" = public ]; then
+        aouateos-firewall enable web-public >/dev/null 2>&1 || true
+        log "Public names on: NAME.$(domain) with Let's Encrypt. Point each name's DNS at your public IP and forward ports 80 and 443."
+    else
+        aouateos-firewall disable web-public >/dev/null 2>&1 || true
+    fi
+    set_dns "$(domain)"
+}
+
 do_enable() {
     local d
     d=$(domain)
     install -d -m 0755 /etc/aouateos "$ROUTES"
-    [ -s "$CONF" ] || printf 'DOMAIN=%s\n' "$d" > "$CONF"
+    [ -n "$(conf_get DOMAIN)" ] || conf_set DOMAIN "$d"
     if ! command -v caddy >/dev/null 2>&1; then
         DEBIAN_FRONTEND=noninteractive apt-get install -y caddy >/dev/null || die "couldn't install caddy"
     fi
@@ -144,6 +236,7 @@ UNIT
 
 do_disable_now() {
     systemctl disable --now caddy >/dev/null 2>&1 || true
+    aouateos-firewall disable web-public >/dev/null 2>&1 || true
     rm -f "$DROPIN"
     systemctl daemon-reload
     systemctl restart aouateos-panel.service
@@ -162,6 +255,8 @@ status)
     echo "enabled=$(enabled && echo yes || echo no)"
     echo "installed=$(command -v caddy >/dev/null 2>&1 && echo yes || echo no)"
     echo "domain=$d"
+    echo "mode=$(mode)"
+    echo "email=$(conf_get EMAIL)"
     echo "ca=$([ -r "$CA_ROOT" ] && echo yes || echo no)"
     ;;
 list)
@@ -173,6 +268,22 @@ list)
         grep -q tls_insecure_skip_verify "$f" && t="https://${t#https://}"
         printf '%s|%s|https://%s.%s/\n' "$n" "$t" "$n" "$d"
     done
+    ;;
+caddyfile) caddyfile_text "$(domain)" ;;
+route-text)
+    [ $# -eq 2 ] || die "usage: route-text NAME TARGET"
+    valid_name "$1"; valid_target "$2"
+    route_text "$1" "$2"
+    ;;
+public)
+    [ $# -eq 2 ] || die "usage: public DOMAIN EMAIL"
+    valid_domain "$1"; valid_email "$2"
+    switch_mode public "$1" "$2"
+    ;;
+lan)
+    [ $# -le 1 ] || die "usage: lan [DOMAIN]"
+    [ -z "${1:-}" ] || valid_domain "$1"
+    switch_mode lan "${1:-}" ""
     ;;
 check-args)
     [ $# -eq 2 ] || die "usage: check-args NAME TARGET"

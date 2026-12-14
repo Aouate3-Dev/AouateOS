@@ -1,0 +1,2 @@
+# Web names open to the internet (Let's Encrypt public mode: HTTP 80 and HTTPS 443 from anywhere).
+add rule inet aouateos presets tcp dport { 80, 443 } accept comment "preset:web-public"
