@@ -228,6 +228,7 @@ func main() {
 
 	s := newServer(cfg)
 	s.metrics.loadLong(historyFile(cfg.State))
+	go s.alertLoop()
 	s.metrics.histFile = historyFile(cfg.State)
 	go s.metrics.loop()
 	if cfg.Public != "" {

@@ -143,6 +143,13 @@ files in your Samba shares, `/home`, `/srv`, `/mnt` and `/media`. Paths are reso
 with symlinks followed and must stay inside the chosen location; deleting a symlink
 removes only the link, uploads never overwrite, and every change is audit-logged.
 
+### Disk and temperature history and alerts
+
+The panel's **History** page also charts the fullest drive and the hottest sensor for the
+last week. When a drive stays at 90% or more, or a sensor stays at 85 °C or more for about
+ten minutes, the panel sends an alert through `aouateos-notify` (at most once a day per
+problem, and again only after the value has dropped well below the limit).
+
 ## Automatic updates
 
 `aouateos-autoupdate` keeps a machine current from GitHub. It is **off by default**.

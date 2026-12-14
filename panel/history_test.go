@@ -29,10 +29,10 @@ func TestHistoryAccumulateSaveLoad(t *testing.T) {
 	m := newMetrics()
 	c, mem, rx, tx := 10.0, 40.0, 500.0, 50.0
 	t0 := time.Unix(1_800_000_000, 0)
-	m.addLong(t0, &c, &mem, &rx, &tx)
+	m.addLong(t0, &c, &mem, &rx, &tx, 0, 0)
 	c2 := 30.0
-	m.addLong(t0.Add(3*time.Second), &c2, &mem, &rx, &tx)
-	m.addLong(t0.Add(70*time.Second), &c, &mem, &rx, &tx) // next minute flushes the first
+	m.addLong(t0.Add(3*time.Second), &c2, &mem, &rx, &tx, 0, 0)
+	m.addLong(t0.Add(70*time.Second), &c, &mem, &rx, &tx, 0, 0) // next minute flushes the first
 	if len(m.long) != 1 || m.long[0].CPU != 20 || m.long[0].Mem != 40 {
 		t.Fatalf("flush wrong: %+v", m.long)
 	}

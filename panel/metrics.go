@@ -32,6 +32,7 @@ type metrics struct {
 	long              []histPoint
 	acc               minuteAcc
 	histFile          string
+	n                 int
 }
 
 func newMetrics() *metrics { return &metrics{} }
@@ -167,7 +168,12 @@ func (m *metrics) sample() {
 			rxV, txV = &r, &t
 		}
 	}
-	m.addLong(now, cpuV, memV, rxV, txV)
+	var disk, temp float64
+	if m.n%10 == 0 { // every ~30 s; reading mounts and sensors every 3 s isn't worth it
+		disk, temp = worstDisk(), hottest()
+	}
+	m.n++
+	m.addLong(now, cpuV, memV, rxV, txV, disk, temp)
 	m.prevIdle, m.prevTot, m.prevRx, m.prevTx, m.prevAt = idle, tot, rx, tx, now
 }
 
@@ -302,4 +308,26 @@ func orEmpty[T any](v []T) []T {
 		return []T{}
 	}
 	return v
+}
+
+// worstDisk is the fullest real filesystem, in percent.
+func worstDisk() float64 {
+	w := 0.0
+	for _, d := range diskUsage() {
+		if d.Pct > w {
+			w = d.Pct
+		}
+	}
+	return w
+}
+
+// hottest is the highest temperature reported by any sensor, in °C.
+func hottest() float64 {
+	w := 0.0
+	for _, t := range temperatures() {
+		if t.C > w && t.C < 150 {
+			w = t.C
+		}
+	}
+	return round1(w)
 }

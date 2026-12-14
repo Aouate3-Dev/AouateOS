@@ -1289,7 +1289,13 @@ PAGES.history = el => {
     put(body,
       h("div", { class: "card" }, h("h2", null, "CPU and memory"), key([["#3b82f6", "CPU", stats(cpu)], ["#a78bfa", "Memory", stats(mem)]]), lineChart([{ values: mem, color: "#a78bfa" }, { values: cpu, color: "#3b82f6" }], v => v.toFixed(0) + "%", 100), axis),
       h("div", { class: "gap" }),
-      h("div", { class: "card" }, h("h2", null, "Network"), key([["#22c55e", "In", `avg ${rate(rx.reduce((a, b) => a + b, 0) / rx.length)}`], ["#f59e0b", "Out", `avg ${rate(tx.reduce((a, b) => a + b, 0) / tx.length)}`]]), lineChart([{ values: rx, color: "#22c55e" }, { values: tx, color: "#f59e0b" }], rate), axis.cloneNode(true)));
+      h("div", { class: "card" }, h("h2", null, "Network"), key([["#22c55e", "In", `avg ${rate(rx.reduce((a, b) => a + b, 0) / rx.length)}`], ["#f59e0b", "Out", `avg ${rate(tx.reduce((a, b) => a + b, 0) / tx.length)}`]]), lineChart([{ values: rx, color: "#22c55e" }, { values: tx, color: "#f59e0b" }], rate), axis.cloneNode(true)),
+      P.some(p => p.disk > 0) ? [h("div", { class: "gap" }), h("div", { class: "card" }, h("h2", null, "Disk space"),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "The fullest drive. You get an alert at 90%."),
+        key([["#ef4444", "Fullest drive", `now ${P[P.length - 1].disk.toFixed(0)}%`]]), lineChart([{ values: P.map(p => p.disk), color: "#ef4444" }], v => v.toFixed(0) + "%", 100), axis.cloneNode(true))] : null,
+      P.some(p => p.temp > 0) ? [h("div", { class: "gap" }), h("div", { class: "card" }, h("h2", null, "Temperature"),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "The hottest sensor. You get an alert if it stays above 85 °C."),
+        key([["#f97316", "Hottest sensor", `now ${P[P.length - 1].temp.toFixed(0)} °C · peak ${Math.max(...P.map(p => p.temp)).toFixed(0)} °C`]]), lineChart([{ values: P.map(p => p.temp), color: "#f97316" }], v => v.toFixed(0) + " °C", 100), axis.cloneNode(true))] : null);
   };
   put(el, h("h1", null, "History"), h("p", { class: "sub" }, "Averages, one point a minute, kept for 7 days."), tabs, h("div", { class: "gap" }), body);
   live(el, 60000, load);
