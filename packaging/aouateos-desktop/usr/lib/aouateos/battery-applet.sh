@@ -1,10 +1,30 @@
 #!/bin/bash
-# XFCE: put the battery (power manager) plugin on the panel, once, on machines
-# that have a battery. XFCE no longer shows the battery in the tray; it is a
-# panel plugin, and a panel created before the package was installed lacks it.
+# XFCE power setup, once per user, at login:
+#  1. defaults that suit a machine that is also a server (lid and idle never
+#     suspend it; a nearly empty battery shuts it down cleanly). These are set
+#     here rather than shipped as a file because xfce4-power-manager owns its
+#     own settings file and two packages can't ship the same path.
+#  2. on machines with a battery, put the battery (power manager) plugin on
+#     the panel. XFCE no longer shows the battery in the tray; a panel created
+#     before the package was installed lacks the plugin.
 set -u
-ls /sys/class/power_supply/BAT* >/dev/null 2>&1 || exit 0
 command -v xfconf-query >/dev/null 2>&1 || exit 0
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/aouateos"
+
+defaults_marker=${XDG_CONFIG_HOME:-$HOME/.config}/aouateos/power-defaults.done
+if [ ! -e "$defaults_marker" ] && command -v xfce4-power-manager >/dev/null 2>&1; then
+    P="xfconf-query -c xfce4-power-manager -n -t uint -p /xfce4-power-manager"
+    ok=1
+    $P/lid-action-on-ac -s 0 || ok=0
+    $P/lid-action-on-battery -s 0 || ok=0
+    $P/inactivity-on-ac -s 14 || ok=0
+    $P/inactivity-on-battery -s 14 || ok=0
+    $P/critical-power-level -s 7 || ok=0
+    $P/critical-power-action -s 3 || ok=0
+    [ "$ok" = 1 ] && touch "$defaults_marker"
+fi
+
+ls /sys/class/power_supply/BAT* >/dev/null 2>&1 || exit 0
 X="xfconf-query -c xfce4-panel"
 marker=${XDG_CONFIG_HOME:-$HOME/.config}/aouateos/battery-applet.done
 [ -e "$marker" ] && exit 0

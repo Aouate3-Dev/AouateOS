@@ -97,6 +97,19 @@ if [ -x /usr/sbin/aouateos-snapshot ]; then
         || echo "couldn't (continuing)"
 fi
 
+# Repair first: an earlier build shipped a settings file that xfce4-power-manager
+# also owns, which leaves dpkg unable to finish. Install the corrected package
+# straight away (dpkg ignores apt's dependency state), then let apt finish.
+say "Checking the package system"
+pmxml=/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml
+if dpkg -S "$pmxml" 2>/dev/null | grep -q '^aouateos-desktop:'; then
+    for d in "${debs[@]}"; do
+        case $d in */aouateos-desktop_*) dpkg --force-confold -i "$d" >/dev/null 2>&1 || true ;; esac
+    done
+fi
+dpkg --configure -a >/dev/null 2>&1 || true
+apt-get install -y -q -f -o Dpkg::Options::=--force-confold >/dev/null 2>&1 || true
+
 say "Installing"
 apt-get update -q >/dev/null 2>&1 || true
 apt-get install -y -q --reinstall \
