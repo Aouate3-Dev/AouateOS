@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS battery indicator
+Comment=Adds the battery plugin to the XFCE panel on laptops
+Exec=/usr/lib/aouateos/battery-applet.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-Delay=4
+NoDisplay=true
