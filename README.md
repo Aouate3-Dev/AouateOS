@@ -384,6 +384,12 @@ files come back. A machine that still has the old one-line `/etc/apt/sources.lis
 Adding a new third-party repository is deliberately not here: a repository can replace any package, so
 only the toolkits you install add them.
 
+## IP address on screen
+
+`aouateos-ipoverlay` (or Settings > "IP address on screen") shows the computer's IP address
+in the top right corner, just below the top bar. Off by default; the choice is remembered per user.
+It is a small see-through label that stays on top and lets mouse clicks through.
+
 ## Dark mode
 
 XFCE is dark by default on the first login. `aouateos-theme` (or **Settings, Personal, Dark or light mode**)

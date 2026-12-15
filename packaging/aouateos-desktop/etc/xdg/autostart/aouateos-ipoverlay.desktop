@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS IP address overlay
+Comment=Shows the IP address in the top right corner when it is turned on
+Exec=/usr/bin/aouateos-ipoverlay autostart
+X-GNOME-Autostart-Delay=3
+NoDisplay=true

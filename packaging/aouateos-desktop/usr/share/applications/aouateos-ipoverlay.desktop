@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=IP address on screen
+Comment=Turn the IP address overlay in the top right corner on or off
+Exec=/usr/bin/aouateos-ipoverlay toggle
+Icon=network-wired
+Terminal=false
+Categories=Settings;
+Keywords=ip;address;overlay;network;

@@ -138,6 +138,7 @@ if out=$(python3 -I tests/settings-app-test.py 2>&1); then pass "settings app (n
 if out=$(timeout 60 tests/sources-test.sh 2>&1); then pass "software sources"; else bad "software sources: $out"; fi
 if out=$(timeout 60 tests/theme-test.sh 2>&1); then pass "dark mode switch"; else bad "dark mode switch: $out"; fi
 if out=$(timeout 60 tests/start-icon-test.sh 2>&1); then pass "start menu icon"; else bad "start menu icon: $out"; fi
+if out=$(timeout 60 tests/ipoverlay-test.sh 2>&1); then pass "ip overlay"; else bad "ip overlay: $out"; fi
 if [ "$(id -u)" = 0 ]; then
     if out=$(timeout 60 tests/users-helper-test.sh 2>&1); then pass "user accounts helper"; else bad "user accounts helper: $out"; fi
     if out=$(timeout 60 tests/fingerprint-test.sh 2>&1); then pass "fingerprint tool"; else bad "fingerprint tool: $out"; fi
