@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS dark mode
+Comment=Applies the saved dark or light mode (dark on the first login)
+Exec=/usr/bin/aouateos-theme apply
+X-GNOME-Autostart-Delay=1
+NoDisplay=true

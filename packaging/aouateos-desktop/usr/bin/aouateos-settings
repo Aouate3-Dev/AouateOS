@@ -35,6 +35,7 @@ NETWORK = [
     ("Remote access", "preferences-system-network-sharing", None, "remote"),
 ]
 PERSONAL = [
+    ("Dark or light mode", "weather-clear-night", "aouateos-theme", None),
     ("Appearance", "preferences-desktop-theme", "xfce4-appearance-settings", None),
     ("Desktop and wallpaper", "preferences-desktop-wallpaper", "xfdesktop-settings", None),
     ("Windows", "preferences-system-windows", "xfwm4-settings", None),

@@ -35,6 +35,9 @@ wait_online
 retry 3 apt-get update -q
 apt_install --no-install-recommends "${common[@]}" "${pkgs[@]}"
 
+# Dark theme parts: window borders and menus go dark with these (aouateos-theme).
+apt_install_available greybird-gtk-theme gnome-themes-extra gsettings-desktop-schemas
+
 if has_extra desktop-apps; then
     # Everyday desktop use: browser (Firefox is in the base set), FTP/SFTP
     # client, SSH/RDP/VNC clients, media player, office, disks, archives.

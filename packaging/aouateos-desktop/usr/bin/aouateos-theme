@@ -1,0 +1,82 @@
+#!/bin/bash
+# aouateos-theme — dark or light desktop for the current user.
+#
+#   aouateos-theme            switch between dark and light
+#   aouateos-theme dark       dark windows, menus and apps (GTK, Firefox, most others)
+#   aouateos-theme light
+#   aouateos-theme status     prints dark or light
+#   aouateos-theme apply      sets the saved choice (dark the first time); runs at login
+#
+# Needs no extra packages: GTK's own Adwaita has a dark variant. When the
+# Greybird or Adwaita-dark themes are installed they are used too, so window
+# borders and the panel go dark as well.
+set -u
+CFG=${XDG_CONFIG_HOME:-$HOME/.config}
+CHOICE=$CFG/aouateos/theme
+THEMES=${AOUATEOS_THEMES:-/usr/share/themes}
+
+installed() { [ -d "$THEMES/$1" ]; }
+pick() { # first installed theme out of the arguments, else Adwaita
+    local t
+    for t in "$@"; do if installed "$t"; then echo "$t"; return; fi; done
+    echo Adwaita
+}
+
+# Set key=value in the [Settings] section of a GTK settings.ini, keeping other lines.
+ini_set() { # file key value
+    python3 - "$1" "$2" "$3" <<'PY'
+import configparser, os, sys
+path, key, value = sys.argv[1:4]
+cp = configparser.RawConfigParser()
+cp.optionxform = str
+if os.path.exists(path):
+    cp.read(path)
+if not cp.has_section("Settings"):
+    cp.add_section("Settings")
+cp.set("Settings", key, value)
+os.makedirs(os.path.dirname(path), exist_ok=True)
+with open(path, "w") as f:
+    cp.write(f, space_around_delimiters=False)
+PY
+}
+
+xf() { # channel property type value
+    command -v xfconf-query >/dev/null 2>&1 || return 0
+    xfconf-query -c "$1" -p "$2" -n -t "$3" -s "$4" >/dev/null 2>&1 || true
+}
+
+apply_mode() { # dark|light
+    local mode=$1 gtk wm dark prefer scheme
+    if [ "$mode" = dark ]; then
+        gtk=$(pick Greybird-dark Adwaita-dark Adwaita); prefer=1; scheme='prefer-dark'
+        wm=$(pick Greybird-dark Default)
+    else
+        gtk=$(pick Greybird Adwaita); prefer=0; scheme=default
+        wm=$(pick Greybird Default)
+    fi
+    dark=$prefer
+    ini_set "$CFG/gtk-3.0/settings.ini" gtk-theme-name "$gtk"
+    ini_set "$CFG/gtk-3.0/settings.ini" gtk-application-prefer-dark-theme "$dark"
+    ini_set "$CFG/gtk-4.0/settings.ini" gtk-application-prefer-dark-theme "$dark"
+    xf xsettings /Net/ThemeName string "$gtk"
+    xf xfwm4 /general/theme string "$wm"
+    if command -v gsettings >/dev/null 2>&1; then
+        gsettings set org.gnome.desktop.interface color-scheme "$scheme" >/dev/null 2>&1 || true
+        gsettings set org.gnome.desktop.interface gtk-theme "$gtk" >/dev/null 2>&1 || true
+    fi
+    mkdir -p "$(dirname "$CHOICE")"
+    echo "$mode" > "$CHOICE"
+}
+
+current() { local c=dark; [ -r "$CHOICE" ] && c=$(cat "$CHOICE"); [ "$c" = light ] && echo light || echo dark; }
+
+case "${1:-toggle}" in
+    dark|light) apply_mode "$1"; echo "$1" ;;
+    status) current ;;
+    apply)
+        # Only the very first login picks the default; after that the user's own
+        # choice (here or in Appearance) is left alone.
+        [ -e "$CHOICE" ] || apply_mode dark ;;
+    toggle) if [ "$(current)" = dark ]; then apply_mode light; echo light; else apply_mode dark; echo dark; fi ;;
+    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
