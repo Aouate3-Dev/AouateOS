@@ -569,6 +569,8 @@ performance-tuned kernel from the third-party XanMod apt repository (the matchin
 downloaded, checked to be XanMod's and its fingerprint printed). XanMod kernels aren't
 signed for Secure Boot, so the tool refuses to switch while Secure Boot is on. To go back:
 `sudo aouateos-kernel set standard` (and `sudo apt remove 'linux-xanmod-*'` to free the space).
+The OBS virtual camera driver (v4l2loopback 0.15) doesn't compile on Linux 7.x, so it is skipped for
+those kernels (`/etc/dkms/v4l2loopback.conf`); the virtual camera works on the Debian kernels.
 
 Every install gets compressed swap in RAM (zram, zstd, half of RAM) with `vm.swappiness=100`
 and `vm.page-cluster=0`, which keeps small-memory laptops responsive and spares the SSD.
