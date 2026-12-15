@@ -11,6 +11,9 @@ if [ "$1" = "configure" ]; then
         install -m 0644 "/usr/lib/aouateos/branding/$f" "/etc/$f"
     done
 
+    # Theme icon "aouateos" (start-menu button).
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+
     # Boot splash theme (plymouth owns plymouthd.conf, so use its own tool).
     command -v plymouth-set-default-theme >/dev/null 2>&1 && plymouth-set-default-theme aouateos || true
 

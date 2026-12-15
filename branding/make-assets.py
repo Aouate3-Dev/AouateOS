@@ -204,6 +204,13 @@ open(os.path.join(brand, "logo.svg"), "w").write(SVG + "\n")
 save(mark(256).convert("RGBA"), brand, "logo-256.png")
 save(mark(64).convert("RGBA"), os.path.join(BR, "usr/share/pixmaps"), "aouateos.png")
 
+# Theme icon named "aouateos": the panel's start-menu button uses it.
+hi = os.path.join(BR, "usr/share/icons/hicolor")
+os.makedirs(os.path.join(hi, "scalable/apps"), exist_ok=True)
+open(os.path.join(hi, "scalable/apps/aouateos.svg"), "w").write(SVG + "\n")
+for px in (16, 22, 24, 32, 48, 64, 128, 256):
+    save(mark(px), hi, f"{px}x{px}/apps/aouateos.png")
+
 # --- installer ISO ------------------------------------------------------------
 save(scene(640, 480, 0.11, 0.07), ISO, "isolinux/splash.png")
 save(scene(1920, 1080, 0.085, 0.10), ISO, "boot/grub/aouateos-bg.png")
