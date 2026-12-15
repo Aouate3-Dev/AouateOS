@@ -1,2 +1,7 @@
 # qBittorrent behind the VPN: web UI (LAN).
 add rule inet aouateos lan_services tcp dport 8091 accept comment "preset:vpn-torrent"
+# The container's port is published by podman (DNAT), so it never reaches the
+# input chain above. Drop forwarded connections to it from non-LAN sources.
+add chain inet aouateos vpn_torrent_guard { type filter hook forward priority filter - 1; policy accept; }
+add rule inet aouateos vpn_torrent_guard ct status dnat tcp dport 8091 ip saddr != @lan_v4 drop comment "preset:vpn-torrent"
+add rule inet aouateos vpn_torrent_guard ct status dnat tcp dport 8091 ip6 saddr != @lan_v6 drop comment "preset:vpn-torrent"

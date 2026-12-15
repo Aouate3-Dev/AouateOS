@@ -124,6 +124,12 @@ if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 
         || echo "couldn't install the desktop extras (battery icon, Settings app, Bluetooth); try again later"
 fi
 
+# Extras that newer versions recommend (dark theme packages and so on).
+if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 2>&1; then
+    apt-get install -y -q --no-install-recommends greybird-gtk-theme gnome-themes-extra gsettings-desktop-schemas \
+        || echo "couldn't install the dark theme packages; try again later"
+fi
+
 # Login screen with a tile per account (LightDM desktops).
 if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s lightdm >/dev/null 2>&1; then
     say "Login screen"

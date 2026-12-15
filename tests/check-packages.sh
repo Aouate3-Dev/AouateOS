@@ -26,7 +26,7 @@ apt-get update -qq
 names=$(python3 - <<'PY'
 import glob, re
 
-skip = {"plexmediaserver", "code", "tailscale", "cloudflared", "nvidia-container-toolkit"}   # from third-party repos, not Debian
+skip = {"plexmediaserver", "code", "tailscale", "cloudflared", "nvidia-container-toolkit", "claude-desktop"}   # from third-party repos, not Debian
 ours = re.compile(r"^aouateos(-|$)")
 found = set()
 
