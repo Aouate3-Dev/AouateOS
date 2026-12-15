@@ -38,7 +38,7 @@ gtk.main = gtk.main_quit = lambda *a: None
 glib = types.ModuleType("GLib")
 glib.markup_escape_text = lambda s: s
 repo = types.ModuleType("gi.repository")
-repo.Gtk, repo.GLib = gtk, glib
+repo.Gtk, repo.GLib, repo.Gdk = gtk, glib, Any()
 gi = types.ModuleType("gi")
 gi.require_version = lambda *a: None
 gi.repository = repo
@@ -85,7 +85,7 @@ check("helper goes through pkexec", ok and calls[0][0][:2] == ["pkexec", "/usr/s
 check("password goes on stdin, not the command line", "newpassword" not in " ".join(calls[0][0]) and calls[0][1] == "newpassword\n")
 cancel = lambda argv, **k: subprocess.CompletedProcess(argv, 126, "", "")
 check("cancelled prompt is reported", m.run_helper(["list"], runner=cancel)[0] is False)
-check("about has rows", len(m.about_info()) == 5)
+check("about has rows", len(m.about_info()) == 8 and m.about_info()[0][0] == "Version")
 
 # Build the window with stand-ins: catches NameError/TypeError in the layout code.
 m.SettingsWindow.selected_user = lambda self: None   # nothing selected, as on a fresh window

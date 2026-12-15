@@ -13,7 +13,7 @@ import sys
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 HELPER = "/usr/sbin/aouateos-users"
 PANEL = "https://127.0.0.1"
@@ -144,13 +144,25 @@ def about_info():
         if line.startswith("model name"):
             cpu = line.split(":", 1)[1].strip()
             break
-    return [
-        ("System", read_text("/usr/share/aouateos/version", "AouateOS")),
+    # "AouateOS 0.1.0 (build 431ed92 2026-12-14)" -> version and build separately.
+    ver = read_text("/usr/share/aouateos/version", "AouateOS")
+    build = ""
+    if "(build " in ver:
+        ver, _, build = ver.partition("(build ")
+        ver, build = ver.strip(), build.rstrip(")").strip()
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").replace("X-", "").replace(":", " / ")
+    debian = read_text("/etc/debian_version")
+    rows = [
+        ("Version", ver),
+        ("Build", build or "?"),
+        ("Based on", "Debian " + debian if debian else "Debian"),
+        ("Desktop", desktop or "?"),
         ("Computer name", read_text("/etc/hostname", "?")),
         ("Processor", cpu or "?"),
         ("Memory", mem or "?"),
         ("Kernel", os.uname().release),
     ]
+    return rows
 
 
 def timedate(*args):
@@ -446,13 +458,41 @@ class SettingsWindow(Gtk.Window):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
             getattr(page, "set_margin_" + m)(24)
-        page.pack_start(self.heading("About this computer"), False, False, 0)
+        page.pack_start(self.heading("About AouateOS"), False, False, 0)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        try:
+            from gi.repository import GdkPixbuf
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_size("/usr/share/aouateos/branding/logo-256.png", 96, 96)
+            head.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
+        except Exception:  # missing logo or GdkPixbuf: show the text only
+            pass
+        title = Gtk.Label(xalign=0)
+        title.set_markup("<span size='xx-large' weight='bold'>AouateOS</span>\n"
+                         "<span alpha='70%'>Develop  ·  Design  ·  Secure  ·  Exploit</span>")
+        head.pack_start(title, False, False, 0)
+        page.pack_start(head, False, False, 6)
+
         grid = Gtk.Grid(row_spacing=8, column_spacing=16)
         for i, (k, v) in enumerate(about_info()):
             grid.attach(Gtk.Label(label=k, xalign=1), 0, i, 1, 1)
             grid.attach(Gtk.Label(label=v, xalign=0, selectable=True), 1, i, 1, 1)
         page.pack_start(grid, False, False, 0)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for label, fn in (("Copy details", self.copy_about), ("Project page", self.open_project)):
+            btn = Gtk.Button(label=label)
+            btn.connect("clicked", fn)
+            row.pack_start(btn, False, False, 0)
+        page.pack_start(row, False, False, 6)
         return page
+
+    def copy_about(self, _btn):
+        text = "AouateOS\n" + "\n".join("%s: %s" % kv for kv in about_info())
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+
+    def open_project(self, _btn):
+        launch(["xdg-open", "https://github.com/Aouate3-Dev/AouateOS"])
 
 
 def main():

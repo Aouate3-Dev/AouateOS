@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    # XFCE's menu lists xfce4-about.desktop as "About Xfce". A file with the same
+    # name in /usr/local/share/applications wins over the system one, so XFCE's
+    # own package stays untouched and the entry reads "About AouateOS".
+    mkdir -p /usr/local/share/applications
+    install -m 0644 /usr/lib/aouateos/xfce-about.desktop /usr/local/share/applications/xfce4-about.desktop
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/local/share/applications || true
+fi
+exit 0

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=About AouateOS
+Comment=Version, build and details of this computer
+Exec=/usr/bin/aouateos-settings about
+Icon=aouateos
+Terminal=false
+Categories=System;
+Keywords=about;version;build;aouateos;system;
+NotShowIn=XFCE;

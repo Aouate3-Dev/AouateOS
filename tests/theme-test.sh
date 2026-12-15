@@ -20,6 +20,12 @@ chk "other settings kept" 'grep -q "^gtk-font-name=Sans 10" "$ini"'
 chk "gtk4 dark preference" 'grep -q "prefer-dark-theme=1" "$T/home/.config/gtk-4.0/settings.ini"'
 chk "xfce theme set" 'grep -q "xsettings -p /Net/ThemeName" "$T/xfconf"'
 chk "color scheme set" 'grep -q "color-scheme prefer-dark" "$T/gsettings"'
+XDG_CURRENT_DESKTOP=X-Cinnamon "$S" dark >/dev/null
+chk "cinnamon theme set" 'grep -q "org.cinnamon.desktop.interface gtk-theme" "$T/gsettings"'
+printf '#!/bin/sh\necho "$*" >> "%s/plasma"\n' "$T" > "$T/bin/plasma-apply-colorscheme"; chmod +x "$T/bin/plasma-apply-colorscheme"
+XDG_CURRENT_DESKTOP=KDE "$S" light >/dev/null
+chk "kde colour scheme set" 'grep -q "BreezeLight" "$T/plasma"'
+"$S" dark >/dev/null
 mkdir "$T/themes/Greybird-dark" "$T/themes/Greybird"
 "$S" dark >/dev/null
 chk "uses Greybird-dark when installed" 'grep -q "^gtk-theme-name=Greybird-dark" "$ini" && grep -q "/general/theme.*Greybird-dark" "$T/xfconf"'

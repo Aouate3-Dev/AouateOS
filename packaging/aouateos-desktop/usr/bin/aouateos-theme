@@ -64,6 +64,17 @@ apply_mode() { # dark|light
         gsettings set org.gnome.desktop.interface color-scheme "$scheme" >/dev/null 2>&1 || true
         gsettings set org.gnome.desktop.interface gtk-theme "$gtk" >/dev/null 2>&1 || true
     fi
+    case "${XDG_CURRENT_DESKTOP:-}" in
+    *Cinnamon*)
+        if command -v gsettings >/dev/null 2>&1; then
+            gsettings set org.cinnamon.desktop.interface gtk-theme "$gtk" >/dev/null 2>&1 || true
+            gsettings set org.cinnamon.desktop.wm.preferences theme "$wm" >/dev/null 2>&1 || true
+        fi ;;
+    *KDE*)
+        if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+            if [ "$mode" = dark ]; then plasma-apply-colorscheme BreezeDark; else plasma-apply-colorscheme BreezeLight; fi >/dev/null 2>&1 || true
+        fi ;;
+    esac
     mkdir -p "$(dirname "$CHOICE")"
     echo "$mode" > "$CHOICE"
 }

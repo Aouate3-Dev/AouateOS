@@ -3,6 +3,5 @@ Type=Application
 Name=AouateOS start menu icon
 Comment=Puts the AouateOS logo on the start-menu button (first login only)
 Exec=/usr/lib/aouateos/start-icon.sh
-OnlyShowIn=XFCE;
 X-GNOME-Autostart-Delay=2
 NoDisplay=true
