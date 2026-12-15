@@ -1,0 +1,2 @@
+# Run the automatic power profile (aouateos-hw autoprofile) when the charger changes.
+SUBSYSTEM=="power_supply", ACTION=="change", ATTR{type}=="Mains", TAG+="systemd", ENV{SYSTEMD_WANTS}+="aouateos-power.service"

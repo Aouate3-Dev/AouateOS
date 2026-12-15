@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS laptop screen settings
+Comment=Sets battery-friendly screen timeouts on the first login of a laptop
+Exec=/usr/lib/aouateos/power-defaults.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-Delay=6
+NoDisplay=true

@@ -38,6 +38,17 @@ func TestSettingsAPI(t *testing.T) {
 	if got := snap(calls); !strings.Contains(got, "aouateos-hw set sleep off") {
 		t.Errorf("expected call, got %q", got)
 	}
+	for _, body := range []string{`{"key":"laptop","value":"on"}`, `{"key":"chargelimit","value":"80"}`, `{"key":"wifisave","value":"on"}`, `{"key":"autoprofile","value":"off"}`} {
+		if w := do(h, "POST", "/api/settings", body, hdr, c); w.Code != 200 {
+			t.Errorf("%s: %d", body, w.Code)
+		}
+	}
+	if w := do(h, "POST", "/api/settings", `{"key":"chargelimit","value":"20"}`, hdr, c); w.Code != 400 {
+		t.Errorf("charge limit 20 should be rejected: %d", w.Code)
+	}
+	if got := snap(calls); !strings.Contains(got, "aouateos-hw set chargelimit 80") || !strings.Contains(got, "aouateos-hw set laptop on") {
+		t.Errorf("expected new settings calls, got %q", got)
+	}
 	if w := do(h, "POST", "/api/settings/firmware", `{"action":"rm"}`, hdr, c); w.Code != 400 {
 		t.Errorf("bad firmware action: %d", w.Code)
 	}

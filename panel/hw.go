@@ -10,12 +10,16 @@ const hwTool = "/usr/sbin/aouateos-hw"
 
 // hwValues lists what each setting accepts; the tool checks again.
 var hwValues = map[string][]string{
-	"sleep":     {"on", "off"},
-	"lid":       {"ignore", "suspend"},
-	"powerkey":  {"poweroff", "ignore"},
-	"profile":   {"power-saver", "balanced", "performance"},
-	"bluetooth": {"on", "off"},
-	"printing":  {"on", "off"},
+	"sleep":       {"on", "off"},
+	"lid":         {"ignore", "suspend"},
+	"powerkey":    {"poweroff", "ignore"},
+	"profile":     {"power-saver", "balanced", "performance"},
+	"bluetooth":   {"on", "off"},
+	"printing":    {"on", "off"},
+	"laptop":      {"on", "off"},
+	"autoprofile": {"on", "off"},
+	"wifisave":    {"on", "off"},
+	"chargelimit": {"off", "60", "70", "80", "90"},
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request, ss *session) {
