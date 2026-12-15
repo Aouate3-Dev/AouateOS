@@ -26,6 +26,7 @@ android-studio|1|Android Studio (Flatpak), adb and fastboot, JDK
 makers|1|Electronics and CAD: KiCad, FreeCAD, OpenSCAD, Inkscape, GIMP, Wireshark
 fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer, Cura, Blender, MeshLab, LinuxCNC, Printrun
 repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
+emulation|1|Retro and console emulators: RetroArch with many cores, Dolphin, PCSX2, DuckStation, PPSSPP, RPCS3, melonDS, mGBA, Cemu, ScummVM, DOSBox and the ES-DE game browser (you supply your own games and BIOS files)
 gaming|1|Gaming and streaming: Steam, Proton-GE, Lutris, Heroic, GameMode, MangoHud, Gamescope, Sunshine game streaming, OBS virtual camera, gamepad rules, game tuning, Steam Big Picture session
 trillian|1|Trillian: multi-network instant messenger (official .deb from trillian.im; Debian 13, 64-bit PC only)
 discord|1|Discord: voice, video and text chat (official .deb from discord.com; 64-bit PC only)
@@ -84,6 +85,31 @@ install_deb_url() { # name url
 
 install_discord() { install_deb_url discord "${AOUATEOS_DISCORD_URL:-https://discord.com/api/download?platform=linux&format=deb}"; }
 install_trillian() { install_deb_url trillian "${AOUATEOS_TRILLIAN_URL:-https://trillian.im/get/linux/6.6/?deb=64}"; }
+
+emulation_notes() {
+    mkdir -p /usr/share/doc/aouateos
+    cat > /usr/share/doc/aouateos/EMULATION.txt <<'EON'
+Emulation on AouateOS
+=====================
+Installed: RetroArch with many libretro cores (NES, SNES, Genesis, Master System, Game Boy / Color / Advance,
+PC Engine, PlayStation, Saturn, N64, DS, PSP, Dreamcast, arcade, Atari and more), plus stand-alone Dolphin
+(GameCube/Wii), PCSX2 (PS2), DuckStation (PS1), RPCS3 (PS3), PPSSPP (PSP), melonDS (DS), mGBA, Cemu (Wii U),
+ScummVM and DOSBox. ES-DE is a single browser for all of them: it finds your games by folder and starts
+the right emulator.
+
+Games and BIOS files: AouateOS does not include any. Use games you own and dump them from your own
+consoles. Several systems (PlayStation, Saturn, Dreamcast, PS2, Sega CD, Lynx and others) will not start
+without the console's BIOS file, which you must also dump from your own console.
+
+Where things go
+  ES-DE games:     ~/ES-DE/ROMs/<system>/      (ES-DE creates the folders on first start)
+  RetroArch BIOS:  ~/.config/retroarch/system/
+  RetroArch cores: Online Updater > Core Downloader adds more
+  PS2 / PS3:       these need a fast computer; PS3 (RPCS3) also needs firmware from Sony's site
+Controllers: most USB and Bluetooth pads work out of the box. AntiMicroX maps pad buttons to keys.
+Check what else this machine is ready for with: aouateos-gamecheck
+EON
+}
 
 add_claude_repo() {
     # Anthropic's apt repository for Claude Desktop. The key is checked against the
@@ -387,6 +413,32 @@ EOF
         [ "$(dpkg --print-architecture)" = amd64 ] || { log "Discord is only built for 64-bit PCs (amd64)"; return 1; }
         install_discord || return 1
         log "Discord installed. Open it from the menu and sign in. To update it later: sudo aouateos-tools install discord" ;;
+    emulation)
+        dpkg --add-architecture i386
+        retry 3 apt-get update -q || true
+        # From Debian: RetroArch and as many libretro cores as this Debian release carries
+        # (missing ones are skipped), plus a few stand-alone emulators and PC game engines.
+        apt_install_available retroarch retroarch-assets libretro-core-info \
+            libretro-snes9x libretro-nestopia libretro-genesisplusgx libretro-picodrive libretro-gambatte \
+            libretro-mgba libretro-beetle-pce libretro-beetle-pce-fast libretro-beetle-psx libretro-beetle-saturn \
+            libretro-beetle-vb libretro-beetle-wswan libretro-beetle-ngp libretro-beetle-pcfx libretro-beetle-supergrafx \
+            libretro-bsnes-mercury-accuracy libretro-bsnes-mercury-balanced libretro-bsnes-mercury-performance \
+            libretro-desmume libretro-mupen64plus-next libretro-mame libretro-fbneo libretro-stella libretro-prosystem \
+            libretro-handy libretro-fceumm libretro-pokemini libretro-sameboy libretro-dosbox-pure libretro-ppsspp \
+            libretro-flycast libretro-melonds libretro-yabause libretro-vice libretro-fuse libretro-81 \
+            mednafen mgba-qt desmume fceux snes9x dolphin-emu ppsspp scummvm dosbox-x dosbox-staging \
+            game-devices-udev steam-devices antimicrox
+        # Newer or better stand-alone emulators come from Flathub.
+        if flatpak_setup; then
+            local app
+            for app in org.es_de.frontend net.pcsx2.PCSX2 org.duckstation.DuckStation net.rpcs3.RPCS3 \
+                       org.DolphinEmu.dolphin-emu org.ppsspp.PPSSPP net.kuribo64.melonDS info.cemu.Cemu io.mgba.mGBA; do
+                retry 3 flatpak install -y --noninteractive flathub "$app" || log "could not install $app from Flathub"
+            done
+        fi
+        add_user_groups input
+        emulation_notes
+        log "Emulators ready: open RetroArch, or ES-DE for one library of all your games. Read /usr/share/doc/aouateos/EMULATION.txt for where games and BIOS files go." ;;
     gaming)
         dpkg --add-architecture i386
         retry 3 apt-get update -q || true
