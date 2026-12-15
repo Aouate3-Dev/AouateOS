@@ -418,7 +418,7 @@ PAGES.vms = el => {
       return h("tr", null, h("td", null, h("strong", null, v.name)), h("td", null, badge(v.state, stateKind(v.state))),
         h("td", null, v.cpus || "–"), h("td", null, v.memory || "–"),
         h("td", null, h("label", { class: "chk", style: "margin:0" }, h("input", { type: "checkbox", checked: !!v.autostart, onchange: call(v.name, v.autostart ? "noautostart" : "autostart") }), "Start at boot")),
-        h("td", { class: "act" }, on ? [
+        h("td", { class: "act" }, h("button", { class: "sm", onclick: () => manageVM(v, on) }, "Manage"), " ", on ? [
           h("button", { class: "sm primary", onclick: () => openConsole(v.name) }, "Console"), " ",
           h("button", { class: "sm", onclick: call(v.name, "shutdown", "Shutdown sent") }, "Shut down"), " ",
           h("button", { class: "sm", onclick: call(v.name, "reboot", "Reboot sent") }, "Restart"), " ",
@@ -449,6 +449,92 @@ PAGES.vms = el => {
           const r = await act(() => api("/api/vms/create", { name: name.value.trim(), os: os.value, cpus: Number(cpus.value), memoryMB: Math.round(Number(mem.value) * 1024), diskGB: Number(disk.value), iso: disc.value, network: net.value, start: start.checked }));
           if (r) { close(); if (r.warning) toast(r.warning, true); else toast(start.checked ? "VM created and starting" : "VM created"); load(); if (start.checked && !r.warning) setTimeout(() => openConsole(name.value.trim()), 2500); }
           return false; } }], true);
+    }
+
+    /* Manage: graphs, CPU/memory/disk, snapshots, clone, USB and PCI devices */
+    function manageVM(v, running) {
+      const name = v.name, body = h("div", { style: "min-height:260px" });
+      const tabs = h("div", { class: "toolbar", style: "margin-bottom:10px;flex-wrap:wrap" });
+      let timer = null, current = "graphs";
+      const m = modal(`Manage ${name}`, h("div", null, tabs, body), [{ label: "Close", fn: () => { clearInterval(timer); } }], true);
+      m.veil.addEventListener("mousedown", e => { if (e.target === m.veil) clearInterval(timer); });
+      const TABS = [["graphs", "Live graphs"], ["resources", "CPU, memory, disk"], ["snapshots", "Snapshots"], ["clone", "Clone"], ["usb", "USB devices"], ["pci", "PCI devices"]];
+      const show = id => { clearInterval(timer); current = id; tabs.replaceChildren(...TABS.map(([k, label]) => h("button", { class: "sm" + (k === id ? " primary" : ""), onclick: () => show(k) }, label))); VIEWS[id](); };
+      const note = t => h("p", { class: "muted", style: "font-size:.85rem" }, t);
+      const VIEWS = {
+        async graphs() {
+          const draw = async () => {
+            if (!m.veil.isConnected) { clearInterval(timer); return; }
+            let d; try { d = await api("/api/vms/stats"); } catch { return; }
+            const sr = (d.vms || {})[name];
+            if (current !== "graphs") return;
+            if (!sr || !(sr.cpu || []).length) { put(body, note(running ? "Collecting data… the first points appear after about 20 seconds." : "Start the VM to see its graphs. They cover the last hour, sampled every 10 seconds.")); return; }
+            const last = a => a.length ? a[a.length - 1] : 0;
+            put(body, h("div", { class: "grid g2" },
+              h("div", { class: "card" }, h("div", { class: "muted" }, "CPU"), h("strong", null, last(sr.cpu).toFixed(0) + " %"), spark(sr.cpu, "var(--accent, #4aa3ff)")),
+              h("div", { class: "card" }, h("div", { class: "muted" }, "Memory in use"), h("strong", null, Math.round(last(sr.mem)) + " MB of " + Math.round(sr.memMax) + " MB"), spark(sr.mem, "var(--ok, #3ecf8e)"))),
+              note("Last hour. CPU is a share of this VM's own virtual CPUs. Memory shows what the guest reports as used when its balloon driver is running."));
+          };
+          await draw(); timer = setInterval(draw, 5000);
+        },
+        async resources() {
+          const cpus = h("input", { type: "number", min: 1, max: 128, value: v.cpus || 2 }), mem = h("input", { type: "number", min: 0.25, step: 0.25, value: (parseInt(v.memory, 10) / 1048576) || 4 }),
+            grow = h("input", { type: "number", min: 1, placeholder: "new total, GB" });
+          put(body, h("div", { class: "grid g2" }, field("Virtual CPUs", cpus), field("Memory (GB)", mem)),
+            h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: async () => {
+              const r = await act(() => api("/api/vms/edit", { name, cpus: Number(cpus.value), memoryMB: Math.round(Number(mem.value) * 1024) }), "Saved");
+              if (r && r.restart) toast(running ? "Saved. Shut the VM down and start it again to use the new size." : "Saved. It applies the next time the VM starts.");
+              load(); } }, "Save CPU and memory")),
+            note("Changes apply the next time the VM starts."),
+            h("hr"), field("Grow the virtual disk", grow),
+            h("div", { class: "toolbar" }, h("button", { onclick: async () => {
+              const r = await act(() => api("/api/vms/disk", { name, sizeGB: Number(grow.value) }), "Disk grown"); if (r) toast("Disk grown. Now extend the partition inside the guest.");
+            } }, "Grow disk")),
+            note("A disk can only grow, never shrink, and the VM must be shut down. Afterwards use the guest's own disk tools (for example Disk Management on Windows, or growpart and resize2fs on Linux) to use the new space. Create a snapshot first if the data matters."));
+        },
+        async snapshots() {
+          const d = await act(() => api("/api/vms/snapshots?name=" + encodeURIComponent(name))); if (!d) return;
+          const sn = h("input", { placeholder: "before-upgrade", autocomplete: "off" });
+          const op = (snapshot, action, ok) => async () => { const r = await act(() => api("/api/vms/snapshots", { name, action, snapshot }), ok); if (r) VIEWS.snapshots(); };
+          const rows = d.snapshots.map(x => h("tr", null, h("td", { class: "mono" }, x, x === d.current ? [" ", badge("current", "ok")] : null),
+            h("td", { class: "act" },
+              h("button", { class: "sm", onclick: () => confirmBox(`Go back to ${x}?`, "The VM returns to exactly how it was then. Anything done since is lost.", "Go back", op(x, "revert", "Reverted"), true) }, "Revert"), " ",
+              h("button", { class: "sm danger", onclick: () => confirmBox(`Delete snapshot ${x}?`, "You can't go back to it afterwards.", "Delete", op(x, "delete", "Deleted"), true) }, "Delete"))));
+          put(body, h("div", { class: "card tight" }, table(["Snapshot", ""], rows, "No snapshots yet.")), h("div", { class: "gap" }),
+            h("div", { class: "row wrap" }, h("div", { class: "grow" }, field("New snapshot name", sn)), h("button", { class: "primary", onclick: async () => {
+              if (!sn.value.trim()) return; await op(sn.value.trim(), "create", "Snapshot taken")(); } }, "Take snapshot")),
+            note("A snapshot of a running VM also keeps its memory, so it resumes exactly where it was. Snapshots live inside the VM's disk file."));
+        },
+        async clone() {
+          const nn = h("input", { placeholder: name + "-copy", autocomplete: "off" });
+          put(body, field("Name for the copy", nn), h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: async () => {
+            if (!nn.value.trim()) return;
+            const r = await act(() => api("/api/vms/clone", { name, newName: nn.value.trim() }));
+            if (r && r.job) { m.close(); clearInterval(timer); jobModal(r.job, `Cloning ${name}`, ok => { if (ok) { toast("Clone finished"); load(); } }); } } }, "Clone")),
+            note("Makes a full, independent copy with its own disk and a new network address. The VM must be shut down first." + (running ? " This one is running." : "")));
+        },
+        async usb() {
+          const d = await act(() => api("/api/vms/usb?name=" + encodeURIComponent(name))); if (!d) return;
+          const op = (id, action) => async () => { const r = await act(() => api("/api/vms/usb", { name, action, id }), action === "attach" ? "Attached" : "Detached"); if (r) VIEWS.usb(); };
+          const att = new Set(d.attached);
+          const rows = d.devices.map(x => h("tr", null, h("td", { class: "mono" }, x.id), h("td", null, x.name || "(unnamed)"),
+            h("td", { class: "act" }, att.has(x.id) ? h("button", { class: "sm", onclick: op(x.id, "detach") }, "Remove from VM") : h("button", { class: "sm primary", onclick: op(x.id, "attach") }, "Give to VM"))));
+          put(body, h("div", { class: "card tight" }, table(["ID", "Device", ""], rows, "No USB devices found on this server.")),
+            note("Hand a USB stick, dongle, webcam or controller to the VM. While it's attached the server itself can't use it. Devices are matched by vendor and product ID, so two identical devices both go to the VM."));
+        },
+        async pci() {
+          const d = await act(() => api("/api/vms/pci?name=" + encodeURIComponent(name))); if (!d) return;
+          const op = (addr, action) => async () => { const r = await act(() => api("/api/vms/pci", { name, action, addr }), action === "attach" ? "Attached" : "Removed"); if (r) VIEWS.pci(); };
+          const att = new Set(d.attached);
+          const rows = d.devices.map(x => h("tr", null, h("td", { class: "mono" }, x.addr), h("td", null, x.name || x.class || "(unknown)", x.class ? h("div", { class: "muted", style: "font-size:.8rem" }, x.class) : null), h("td", null, "group " + x.group),
+            h("td", { class: "act" }, x.boot ? badge("in use by the host", "warn") : att.has(x.addr) ? h("button", { class: "sm", onclick: op(x.addr, "detach") }, "Remove from VM")
+              : h("button", { class: "sm primary", onclick: () => confirmBox(`Give ${x.name || x.addr} to ${name}?`, "The server stops using this device while the VM is running. Only do this for hardware you don't need on the host.", "Give to VM", op(x.addr, "attach")) }, "Give to VM"))));
+          put(body, d.iommu ? null : h("div", { class: "banner" }, "The IOMMU is off, so PCI passthrough can't work yet. Turn on VT-d (Intel) or AMD-Vi in the BIOS, and add intel_iommu=on or amd_iommu=on to the kernel line."),
+            h("div", { class: "card tight" }, table(["Address", "Device", "IOMMU", ""], rows, "No devices that can be passed through.")),
+            note("Use it to give a whole graphics card, network card or disk controller to a VM. Devices in the same IOMMU group have to go together. The VM must be shut down first."));
+        },
+      };
+      show("graphs");
     }
     function deleteForm(name) {
       const disk = h("input", { type: "checkbox", checked: true });
@@ -487,6 +573,7 @@ PAGES.containers = el => {
       return h("tr", null, h("td", null, h("strong", null, name)), h("td", { class: "mono" }, c.Image || ""),
         h("td", null, badge(c.State || "?", on ? "ok" : c.State === "exited" ? "warn" : "")), h("td", { class: "muted" }, c.Status || ""), h("td", { class: "mono" }, ports),
         h("td", { class: "act" }, h("button", { class: "sm", onclick: () => logsModal(name) }, "Logs"), " ",
+          on ? [h("button", { class: "sm", title: "A command line inside this container (needs the web terminal turned on)", onclick: () => termModal(`Shell: ${name}`, "/api/terminal/ws?container=" + encodeURIComponent(name), "This is a root shell inside the container. Everything you do is written to the audit log.") }, "Shell"), " "] : null,
           on ? [h("button", { class: "sm", onclick: call(name, "restart", "Restarted") }, "Restart"), " ", h("button", { class: "sm danger", onclick: () => confirmBox(`Stop ${name}?`, "The container stops until you start it again.", "Stop", call(name, "stop", "Stopped"), true) }, "Stop")]
             : h("button", { class: "sm primary", onclick: call(name, "start", "Started") }, "Start")));
     });
@@ -917,15 +1004,43 @@ PAGES.schedule = el => {
   });
 };
 
+const loadScript = src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+const ensureLib = async () => {
+  if (window.Terminal) return;
+  if (!document.querySelector("link[data-xterm]")) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/xterm/css/xterm.css"; l.dataset.xterm = 1; document.head.appendChild(l);
+    const l2 = document.createElement("link"); l2.rel = "stylesheet"; l2.href = "/xterm/xterm.css"; l2.dataset.xterm = 1; document.head.appendChild(l2); }
+  try { await loadScript("/xterm/lib/xterm.js"); } catch { await loadScript("/xterm/xterm.js"); }
+};
+
+/* a terminal in a pop-up window, connected to a websocket path (container shells) */
+async function termModal(title, wsPath, note) {
+  try { await ensureLib(); } catch { toast("The terminal display library isn't installed (package libjs-xterm).", true); return; }
+  const holder = h("div", { style: "height:60vh;min-height:320px;background:#000;padding:6px" });
+  const status = h("span", { class: "muted" }, "Connecting…");
+  let ws = null, term = null, onResize = null;
+  const closeAll = () => { try { ws && ws.close(); } catch {} try { term && term.dispose(); } catch {} if (onResize) window.removeEventListener("resize", onResize); };
+  const m = modal(title, h("div", null, note ? h("p", { class: "muted", style: "font-size:.85rem" }, note) : null, holder, h("div", { style: "margin-top:6px" }, status)),
+    [{ label: "Close", fn: () => { closeAll(); } }], true);
+  const veilClose = m.close; m.veil.addEventListener("mousedown", e => { if (e.target === m.veil) closeAll(); });
+  term = new window.Terminal({ cursorBlink: true, fontSize: 14, fontFamily: "ui-monospace, Menlo, Consolas, monospace", scrollback: 5000 });
+  term.open(holder);
+  const probe = h("span", { style: "position:absolute;visibility:hidden;font:14px ui-monospace,Menlo,Consolas,monospace;white-space:pre" }, "W".repeat(50)); document.body.appendChild(probe);
+  const cw = probe.getBoundingClientRect().width / 50 || 8, ch = probe.getBoundingClientRect().height || 17; probe.remove();
+  const size = () => ({ cols: Math.max(20, Math.floor(holder.clientWidth / cw)), rows: Math.max(5, Math.floor(holder.clientHeight / ch)) });
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + wsPath);
+  ws.binaryType = "arraybuffer";
+  const sendSize = () => { const z = size(); term.resize(z.cols, z.rows); if (ws && ws.readyState === 1) ws.send(JSON.stringify(z)); };
+  ws.onopen = () => { status.textContent = "Connected."; sendSize(); term.focus(); };
+  ws.onmessage = e => term.write(new Uint8Array(e.data));
+  ws.onclose = () => { status.textContent = "Session ended."; };
+  ws.onerror = () => { status.textContent = "Couldn't connect. Is the web terminal turned on (Terminal page)?"; };
+  const enc = new TextEncoder();
+  term.onData(x => { if (ws && ws.readyState === 1) ws.send(enc.encode(x)); });
+  onResize = sendSize; window.addEventListener("resize", onResize);
+}
+
 PAGES.terminal = el => {
   let term = null, ws = null, onResize = null;
-  const loadScript = src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
-  const ensureLib = async () => {
-    if (window.Terminal) return;
-    if (!document.querySelector("link[data-xterm]")) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/xterm/css/xterm.css"; l.dataset.xterm = 1; document.head.appendChild(l);
-      const l2 = document.createElement("link"); l2.rel = "stylesheet"; l2.href = "/xterm/xterm.css"; l2.dataset.xterm = 1; document.head.appendChild(l2); }
-    try { await loadScript("/xterm/lib/xterm.js"); } catch { await loadScript("/xterm/xterm.js"); }
-  };
   const stop = () => { try { ws && ws.close(); } catch {} try { term && term.dispose(); } catch {} ws = term = null; if (onResize) { window.removeEventListener("resize", onResize); onResize = null; } };
   const load = async () => {
     stop();

@@ -46,6 +46,7 @@ type Server struct {
 	limiter    *limiter
 	jobs       *jobStore
 	metrics    *metrics
+	vmstats    vmStats
 	web        fs.FS
 	version    string
 	vncPort    func(vm string) (int, error)
@@ -112,6 +113,16 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/vms", s.auth(s.handleVMAction))
 	mux.HandleFunc("POST /api/vms/create", s.auth(s.handleVMCreate))
 	mux.HandleFunc("POST /api/vms/delete", s.auth(s.handleVMDelete))
+	mux.HandleFunc("GET /api/vms/snapshots", s.auth(s.handleVMSnapshots))
+	mux.HandleFunc("POST /api/vms/snapshots", s.auth(s.handleVMSnapshotAction))
+	mux.HandleFunc("POST /api/vms/clone", s.auth(s.handleVMClone))
+	mux.HandleFunc("POST /api/vms/edit", s.auth(s.handleVMEdit))
+	mux.HandleFunc("POST /api/vms/disk", s.auth(s.handleVMDiskGrow))
+	mux.HandleFunc("GET /api/vms/usb", s.auth(s.handleVMUSB))
+	mux.HandleFunc("POST /api/vms/usb", s.auth(s.handleVMUSBAction))
+	mux.HandleFunc("GET /api/vms/pci", s.auth(s.handleVMPCI))
+	mux.HandleFunc("POST /api/vms/pci", s.auth(s.handleVMPCIAction))
+	mux.HandleFunc("GET /api/vms/stats", s.auth(s.handleVMStats))
 	mux.HandleFunc("GET /api/vms/isos", s.auth(s.handleISOs))
 	mux.HandleFunc("POST /api/vms/isos", s.auth(s.handleISOAction))
 	mux.HandleFunc("GET /api/vms/console/{name}", s.auth(s.handleVMConsole))
@@ -238,6 +249,7 @@ func main() {
 	go s.alertLoop()
 	s.metrics.histFile = historyFile(cfg.State)
 	go s.metrics.loop()
+	go s.vmStatLoop()
 	if cfg.Public != "" {
 		go func() {
 			ps := &http.Server{Addr: cfg.Public, Handler: s.publicRoutes(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}

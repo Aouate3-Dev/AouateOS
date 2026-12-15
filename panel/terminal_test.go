@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -181,5 +183,61 @@ func TestTerminalWS(t *testing.T) {
 	}
 	if termActive.Load() != 0 {
 		t.Errorf("terminal slot not released: %d", termActive.Load())
+	}
+}
+
+func TestContainerShellCommand(t *testing.T) {
+	c := containerShellCommand("pihole")
+	if c[0] != "podman" || c[1] != "exec" || c[2] != "-it" {
+		t.Fatalf("unexpected command %v", c)
+	}
+	found := false
+	for _, a := range c {
+		if a == "pihole" {
+			found = true
+		}
+		if strings.ContainsAny(a, ";|&") && a != c[len(c)-1] {
+			t.Errorf("shell metacharacter in %q", a)
+		}
+	}
+	if !found {
+		t.Error("container name missing")
+	}
+}
+
+func TestContainerTerminalChecks(t *testing.T) {
+	s, _ := testServer(t)
+	termFlagPath = filepath.Join(t.TempDir(), "enabled")
+	if err := os.WriteFile(termFlagPath, []byte("on\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	s.run = func(_ context.Context, _, name string, args ...string) (string, error) {
+		asked = append(asked, name+" "+strings.Join(args, " "))
+		if len(args) > 2 && args[2] == "ghost" {
+			return "", errors.New("no such container")
+		}
+		return "", nil
+	}
+	h := s.routes()
+	c, _ := login(t, h)
+	try := func(q string) int {
+		req := httptest.NewRequest("GET", "/api/terminal/ws?container="+q, nil)
+		req.Host = "panel.test"
+		req.Header.Set("Origin", "http://panel.test")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+		req.Header.Set("Sec-WebSocket-Version", "13")
+		req.AddCookie(c)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := try("a%2Fb"); code != 400 {
+		t.Errorf("bad name should be 400, got %d", code)
+	}
+	if code := try("ghost"); code != 404 {
+		t.Errorf("missing container should be 404, got %d", code)
 	}
 }

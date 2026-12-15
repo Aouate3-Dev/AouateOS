@@ -32,6 +32,13 @@ var (
 	termActive   atomic.Int32
 )
 
+// containerShellCommand opens a shell inside a running container: bash when the
+// image has it, plain sh otherwise.
+func containerShellCommand(name string) []string {
+	return []string{"podman", "exec", "-it", "-e", "TERM=xterm-256color", name,
+		"sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"}
+}
+
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 func wsAccept(key string) string {
@@ -183,6 +190,20 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request, ss *se
 		fail(w, 403, "the web terminal is turned off")
 		return
 	}
+	// ?container=NAME opens a shell inside that container instead of the host login.
+	// It needs the same switch as the host terminal and is written to the audit log.
+	argv, what := termCommand, "web terminal"
+	if c := r.URL.Query().Get("container"); c != "" {
+		if !nameRe.MatchString(c) {
+			fail(w, 400, "bad container name")
+			return
+		}
+		if _, err := s.cmd(10*time.Second, "podman", "container", "exists", c); err != nil {
+			fail(w, 404, "there is no container with that name")
+			return
+		}
+		argv, what = containerShellCommand(c), "container shell "+c
+	}
 	if termActive.Add(1) > termMax {
 		termActive.Add(-1)
 		fail(w, 429, "too many open terminals")
@@ -195,7 +216,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request, ss *se
 		return
 	}
 	defer master.Close()
-	cmd := exec.Command(termCommand[0], termCommand[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.Env = []string{"TERM=xterm-256color", "LANG=C.UTF-8", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
@@ -219,7 +240,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request, ss *se
 		return
 	}
 	defer conn.Close()
-	s.audit(ss, r, "web terminal opened")
+	s.audit(ss, r, what+" opened")
 	_ = conn.SetDeadline(time.Time{})
 	fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", wsAccept(r.Header.Get("Sec-WebSocket-Key")))
 

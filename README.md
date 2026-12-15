@@ -540,6 +540,23 @@ tab. The console is a WebSocket tunnel that only signed-in panel users can use;
 the VNC port itself listens on localhost only. VMs are ordinary libvirt
 domains, so `virsh` and virt-manager still work on them.
 
+**Manage** on each VM opens the Proxmox-style tools:
+
+- **Live graphs**: CPU and memory for the last hour (sampled every 10 seconds).
+- **CPU, memory, disk**: change vCPUs and RAM (takes effect at the next start) and grow
+  the virtual disk (grow only, VM shut down; extend the partition inside the guest afterwards).
+- **Snapshots**: take, revert and delete (`virsh snapshot-*`; they live inside the qcow2 disk).
+- **Clone**: full copy with `virt-clone`, VM shut down, runs as a background job.
+- **USB devices**: give a USB device to the VM or take it back (matched by vendor:product ID).
+- **PCI devices**: pass a PCI card (GPU, NIC, controller) through. Needs VT-d / AMD-Vi in the
+  BIOS and `intel_iommu=on` / `amd_iommu=on`; the card the host is using for its screen is
+  never offered; the VM must be shut down.
+
+**Containers** has **Logs** and **Shell** (a root shell inside the container, using
+`podman exec`). Shell needs the web terminal switched on (Terminal page) and is audit-logged.
+
+Not included: live migration between servers, since AouateOS is a single machine.
+
 ## Web names (HTTPS)
 
 **Web names** in the panel (or `sudo aouateos-proxy enable`) installs Caddy and
