@@ -27,6 +27,7 @@ makers|1|Electronics and CAD: KiCad, FreeCAD, OpenSCAD, Inkscape, GIMP, Wireshar
 fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer, Cura, Blender, MeshLab, LinuxCNC, Printrun
 repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
 claude|1|Claude Desktop (beta): Chat, Cowork and Claude Code in one app, from the Anthropic apt repository (needs a paid Claude plan)
+brenduhnet|0|BrenduhNet firmware: ESP-IDF (ESP32-S3, ESP32-P4, ESP32-C6), LVGL simulator libraries, python-can, debug probe access, NXP S32K3 download checklist
 windows|1|Windows apps: Wine (32 and 64 bit), Winetricks, DXVK, Bottles; .exe files open with a double-click. Steam games use Proton separately.
 kicad-3d|1|KiCad 3D models for the board viewer and renders (large download, about 1 GB)
 artcraft|1|ArtCraft creative apps (Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects, InDesign alternatives; early builds)
@@ -80,6 +81,85 @@ add_claude_repo() {
     mv "$key.new" "$key"
     echo "deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main" \
         > "${AOUATEOS_APT_LISTS:-/etc/apt/sources.list.d}/claude-desktop.list"
+}
+
+install_esp_idf() {
+    # ESP-IDF lives in /opt/esp-idf with its tools in /opt/espressif, owned by the
+    # login user so git and idf.py work without sudo. Override the version with
+    # AOUATEOS_IDF_BRANCH (default: the release/v5.5 branch).
+    local branch=${AOUATEOS_IDF_BRANCH:-release/v5.5} owner idf=/opt/esp-idf tools=/opt/espressif
+    owner=${SUDO_USER:-$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)}
+    if [ ! -f "$idf/export.sh" ]; then
+        rm -rf "$idf"
+        retry 3 git clone -q --depth 1 --branch "$branch" --recursive --shallow-submodules \
+            https://github.com/espressif/esp-idf.git "$idf" || { log "could not download ESP-IDF"; return 1; }
+    fi
+    install -d "$tools"
+    if [ -n "$owner" ]; then chown -R "$owner:" "$idf" "$tools"; fi
+    # Targets for the boards we use: Heltec V4 (ESP32-S3), CrowPanel (ESP32-P4 + ESP32-C6).
+    if [ -n "$owner" ]; then
+        sudo -u "$owner" env IDF_TOOLS_PATH="$tools" "$idf/install.sh" esp32s3,esp32p4,esp32c6 \
+            || { log "ESP-IDF tool install failed (re-run: aouateos-tools install brenduhnet)"; return 1; }
+    else
+        IDF_TOOLS_PATH="$tools" "$idf/install.sh" esp32s3,esp32p4,esp32c6 || return 1
+    fi
+    cat > /usr/local/bin/aouateos-idf <<'IDFEOF'
+#!/bin/bash
+# aouateos-idf          a shell with the ESP-IDF environment (idf.py, esptool, ...)
+# aouateos-idf CMD ...  run one command inside that environment
+export IDF_TOOLS_PATH=/opt/espressif
+if [ $# -gt 0 ]; then
+    # shellcheck disable=SC1091
+    . /opt/esp-idf/export.sh >/dev/null || exit 1
+    exec "$@"
+fi
+rc=$(mktemp); trap 'rm -f "$rc"' EXIT
+printf '[ -f ~/.bashrc ] && . ~/.bashrc\n. /opt/esp-idf/export.sh\n' > "$rc"
+bash --rcfile "$rc" -i
+IDFEOF
+    chmod 0755 /usr/local/bin/aouateos-idf
+}
+
+probe_rules() { # debug probes and programmers: let the plugdev group use them
+    cat > /etc/udev/rules.d/96-aouateos-probes.rules <<'RULESEOF'
+# SEGGER J-Link, P&E Micro, Arm DAPLink / CMSIS-DAP, NXP MCU-Link and OpenSDA, Espressif USB-JTAG
+SUBSYSTEM=="usb", ATTR{idVendor}=="1366", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="15a2", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0d28", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1fc9", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="303a", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0d28", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1fc9", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+RULESEOF
+    udevadm control --reload-rules 2>/dev/null || true
+    add_user_groups plugdev dialout
+}
+
+brenduhnet_notes() {
+    install -d /usr/share/doc/aouateos
+    cat > /usr/share/doc/aouateos/BRENDUHNET-NXP.txt <<'NXPEOF'
+NXP S32K3 (S32K344) software: what to download yourself
+=======================================================
+NXP's tools are behind a free NXP account and licence, so AouateOS cannot
+install them for you. Sign in at nxp.com first.
+
+1. S32 Design Studio for S32 Platform (Windows and Linux installers; an
+   activation code arrives by email):
+   https://www.nxp.com/S32DS-S32PLATFORM
+2. S32K3 Standard Software (Real-Time Drivers, the RTD update site that
+   plugs into S32 Design Studio, FreeMASTER): from the S32K3 page
+   https://nxp.com/S32K3
+   NXP lists RTD 4.0.0 as compatible with the S32K344.
+3. Your carrier firmware uses CMake and arm-none-eabi-gcc (installed by this
+   toolkit). The RTD sources can be copied out of the S32 Design Studio
+   install folder (software/PlatformSDK_S32K3/RTD) into your repo when you
+   want to build without the IDE.
+4. Debug probes that S32 Design Studio lists: S32 Debug Probe, P&E Multilink,
+   Cyclone or OpenSDA (with P&E GDB Server), and SEGGER J-Link. Check that
+   the probe you buy is on that list; the OpenOCD in Debian may not support
+   S32K3 chips.
+NXPEOF
+    log "NXP S32K3 download checklist: /usr/share/doc/aouateos/BRENDUHNET-NXP.txt"
 }
 
 add_tailscale_repo() {
@@ -293,6 +373,19 @@ EOF
         add_user_groups kvm
         log "Claude Desktop installed. Open Claude from the menu and sign in. Log out and back in once so Cowork can use virtualization (kvm group)."
         log "It updates with the system: sudo apt update && sudo apt upgrade (or aouateos-autoupdate)" ;;
+    brenduhnet)
+        # What the CarPotato / HomePotato firmware work needs beyond the Embedded
+        # toolkit (PlatformIO, ARM GCC, CMake, can-utils, OpenOCD): ESP-IDF for the
+        # ESP32-P4 display boards, SDL2 for LVGL's desktop simulator, python-can,
+        # and permission to use common debug probes.
+        install_one embedded || return 1
+        apt_install_available git wget flex bison gperf python3 python3-pip python3-venv cmake ninja-build \
+            ccache libffi-dev libssl-dev dfu-util libusb-1.0-0 libsdl2-dev python3-can can-utils \
+            gdb-multiarch minicom picocom
+        install_esp_idf || return 1
+        probe_rules
+        brenduhnet_notes
+        log "BrenduhNet toolkit ready. ESP-IDF: run 'aouateos-idf' for a shell with idf.py, or 'aouateos-idf idf.py build'." ;;
     windows)
         # 32-bit support is needed for older Windows programs.
         dpkg --add-architecture i386

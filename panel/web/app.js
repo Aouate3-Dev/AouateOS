@@ -546,7 +546,7 @@ PAGES.apps = el => {
 const TOOL_NAMES = {
   pentest: "Penetration testing", netmon: "Network monitoring", hardening: "Security hardening", devtools: "Programming tools",
   embedded: "Embedded and firmware", adminutils: "Admin tools", vscode: "Visual Studio Code", "android-studio": "Android Studio",
-  claude: "Claude Desktop (Chat, Cowork, Claude Code)", windows: "Windows apps (Wine, Bottles)", makers: "Electronics and CAD", wireless: "Wi-Fi and Bluetooth auditing", webtest: "Web application testing", recon: "Recon and OSINT", exploit: "Exploitation (Metasploit and more)", forensics: "Forensics and reverse engineering", fabrication: "3D printing and CNC (desktop)", repair: "Electronics repair bench", "kicad-3d": "KiCad 3D models (about 1 GB)", artcraft: "ArtCraft creative apps (early builds)", fingerprint: "Fingerprint reader (ThinkPad Validity, experimental)", printserver: "Machine control server",
+  claude: "Claude Desktop (Chat, Cowork, Claude Code)", brenduhnet: "BrenduhNet firmware (ESP-IDF, LVGL, CAN)", windows: "Windows apps (Wine, Bottles)", makers: "Electronics and CAD", wireless: "Wi-Fi and Bluetooth auditing", webtest: "Web application testing", recon: "Recon and OSINT", exploit: "Exploitation (Metasploit and more)", forensics: "Forensics and reverse engineering", fabrication: "3D printing and CNC (desktop)", repair: "Electronics repair bench", "kicad-3d": "KiCad 3D models (about 1 GB)", artcraft: "ArtCraft creative apps (early builds)", fingerprint: "Fingerprint reader (ThinkPad Validity, experimental)", printserver: "Machine control server",
 };
 
 PAGES.tools = el => {
@@ -978,6 +978,9 @@ PAGES.settings = el => {
       h("div", { class: "grid g2" },
         choice("Sleep", "Allow the machine to suspend. Leave off for a server; turn on for a laptop you carry around.", "sleep", [["off", "Never sleep"], ["on", "Allow sleep"]]),
         choice("Closing the lid", v.sleep === "on" ? "What happens when the lid closes." : "Turn sleep on first to be able to suspend when the lid closes.", "lid", [["ignore", "Keep running"], ["suspend", "Suspend"]], v.sleep !== "on"),
+        v.laptop === "yes" ? choice("Laptop mode", "One switch for battery life: allow sleep, suspend when the lid closes, power saver on battery, and Wi-Fi power saving. Turn it off to run as a server.", "laptop", [["off", "Off (server)"], ["on", "On (laptop)"]]) : null,
+        v.laptop === "yes" && v.chargelimit && v.chargelimit !== "unsupported" ? choice("Battery charge limit", "Stopping the charge below 100% makes the battery last more years. Pick 100% before a long trip.", "chargelimit", [["80", "80%"], ["90", "90%"], ["70", "70%"], ["off", "100%"]]) : null,
+        v.laptop === "yes" ? choice("Wi-Fi power saving", "Lets the Wi-Fi chip sleep between packets. Saves battery; it can add a little delay.", "wifisave", [["on", "On"], ["off", "Off"]]) : null,
         choice("Power button", "A short press of the power button.", "powerkey", [["poweroff", "Shut down"], ["ignore", "Do nothing"]]),
         v.profile && v.profile !== "unavailable" ? choice("Power profile", "Performance uses more power and runs hotter; power saver is for battery.", "profile", [["power-saver", "Power saver"], ["balanced", "Balanced"], ["performance", "Performance"]]) : unavailable("Power profile"),
         v.bluetooth !== "absent" ? choice("Bluetooth", "Headsets, controllers and keyboards.", "bluetooth", [["on", "On"], ["off", "Off"]]) : unavailable("Bluetooth"),

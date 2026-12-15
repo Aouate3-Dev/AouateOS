@@ -250,6 +250,7 @@ step_toolkits() {
         vscode "Visual Studio Code (needs a desktop)" \
         android-studio "Android Studio (needs a desktop)" \
         claude "Claude Desktop: Chat, Cowork and Claude Code (needs a desktop and a paid plan)" \
+        brenduhnet "BrenduhNet firmware: ESP-IDF, LVGL simulator, python-can, debug probes" \
         windows "Windows apps: Wine, Winetricks, Bottles (needs a desktop)" \
         makers "Electronics and CAD (KiCad, FreeCAD, OpenSCAD, Inkscape)" \
         fabrication "3D printing and CNC desktop (PrusaSlicer, OrcaSlicer, Cura, LinuxCNC)" \

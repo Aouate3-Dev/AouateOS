@@ -363,6 +363,33 @@ suspend, change the power button, pick a power profile, switch Bluetooth and
 printing on or off, and check for firmware updates (fwupd). It also shows
 whether this is a laptop (with battery level) and whether Secure Boot is on.
 
+**Laptop battery life.** On a laptop, turn on **Laptop mode** (`sudo aouateos-hw set laptop on`): it
+allows sleep, suspends when the lid closes, switches to the power-saver profile on battery (and back to
+your profile on the charger, through a udev rule), and turns on Wi-Fi power saving. Each part can also be
+set on its own (`autoprofile`, `wifisave`). **Battery charge limit** (`sudo aouateos-hw set chargelimit 80`,
+or `off`) stops charging below 100% on batteries whose kernel driver supports it; the Settings page only
+shows it when the battery does. On the first login of an XFCE laptop the screen is set to dim and turn off
+sooner on battery (changes you make later in Power Manager are kept). `laptop off` returns to the server
+defaults.
+
+## Dark mode
+
+XFCE is dark by default on the first login. `aouateos-theme` (or **Settings, Personal, Dark or light mode**)
+switches between dark and light for the current user: GTK 3 and 4 apps, Firefox and the window borders
+(when the Greybird or Adwaita-dark themes are installed, which the desktop install does). The choice is kept
+across logins, and the LightDM login screen uses a dark theme too. Qt apps follow the GTK theme only if a
+platform theme is installed for them.
+
+## BrenduhNet firmware
+
+`sudo aouateos-tools install brenduhnet` adds to the Embedded toolkit (PlatformIO, ARM GCC, CMake, OpenOCD,
+can-utils): ESP-IDF (release/v5.5 by default, `AOUATEOS_IDF_BRANCH` to change) in `/opt/esp-idf` with tools for
+ESP32-S3, ESP32-P4 and ESP32-C6; run `aouateos-idf` for a shell with `idf.py`, or `aouateos-idf idf.py build`.
+It also installs the SDL2 development libraries for LVGL's desktop simulator, python-can, gdb-multiarch and
+udev rules so debug probes (J-Link, P&E, CMSIS-DAP, MCU-Link, Espressif USB-JTAG) work without root.
+NXP's S32 Design Studio and S32K3 drivers need an NXP account, so they are not installed; the toolkit writes a
+checklist with the download links to `/usr/share/doc/aouateos/BRENDUHNET-NXP.txt`.
+
 Secure Boot and the NVIDIA driver don't mix: with Secure Boot on, the driver
 module would not load, so the installer skips it and says so in the first-boot
 log. Turn Secure Boot off in the firmware settings to use it.
@@ -565,7 +592,7 @@ toward the same lockout as wrong passwords.
 `aouateos-tools list` shows the software bundles; `sudo aouateos-tools install <name>`
 installs one. They can also be picked in the installer, in `aouateos-setup`, or on the
 panel's Toolkits page: `pentest`, `wireless`, `webtest`, `recon`, `exploit`, `forensics`, `netmon`, `hardening`, `devtools`, `embedded`,
-`adminutils`, `vscode`, `android-studio`, `makers`, `fabrication` (3D printing, laser,
+`adminutils`, `vscode`, `android-studio`, `claude`, `brenduhnet`, `makers`, `fabrication` (3D printing, laser,
 CNC desktop software), `repair` (electronics repair bench: OpenBoardView boardview viewer, KiCad,
 LibrePCB, Gerbv, ngspice, PulseView/sigrok logic analyzers, USBTMC/VISA oscilloscope tools, flashrom,
 programmers; board files come from you), `kicad-3d` (KiCad's 3D model library, about 1 GB, so it is a separate choice), `artcraft` (the open-source ArtCraft apps from github.com/storytold: PhotoCraft, VectorCraft, FilmCraft, LightCraft, PrintCraft, EffectCraft and DesignCraft, alternatives to Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects and InDesign; installed as AppImages from their latest GitHub releases and still early builds) and `printserver` (OctoPrint and CNCjs). The hacking and
