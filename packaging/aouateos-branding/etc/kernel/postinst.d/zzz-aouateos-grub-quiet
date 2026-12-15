@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs after zz-update-grub: keep the boot menu free of the text box.
+[ -x /usr/lib/aouateos/grub-quiet.sh ] && /usr/lib/aouateos/grub-quiet.sh || true
+exit 0

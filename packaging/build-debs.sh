@@ -38,7 +38,7 @@ for dir in "$ROOT"/packaging/*/; do
                "$stage"/usr/lib/"$DISTRO_ID"/*.sh \
                "$stage"/usr/lib/"$DISTRO_ID"/*-notify \
                "$stage"/usr/lib/"$DISTRO_ID"/health-watch \
-               "$stage"/etc/smartmontools/run.d/* \
+               "$stage"/etc/smartmontools/run.d/* "$stage"/etc/kernel/postinst.d/* "$stage"/etc/kernel/postrm.d/* \
                "$stage"/usr/lib/"$DISTRO_ID"/setup-autostart \
                "$stage"/usr/lib/"$DISTRO_ID"/branding/set-wallpaper \
                "$stage"/usr/lib/"$DISTRO_ID"/steam-autostart \

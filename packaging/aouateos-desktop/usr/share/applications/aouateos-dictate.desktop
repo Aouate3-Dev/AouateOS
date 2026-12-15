@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Voice typing
+Comment=Talk instead of type: press Super+H, speak, press Super+H again
+Exec=aouateos-dictate toggle
+Icon=audio-input-microphone
+Categories=Utility;Accessibility;
+Keywords=dictation;voice;speech;microphone;

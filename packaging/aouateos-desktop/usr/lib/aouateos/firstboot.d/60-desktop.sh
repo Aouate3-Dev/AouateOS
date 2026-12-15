@@ -44,7 +44,8 @@ if has_extra desktop-apps; then
     apt_install_available backintime-qt vlc libreoffice-calc libreoffice-writer \
         libreoffice-gtk3 gparted gnome-disk-utility file-roller filezilla remmina \
         remmina-plugin-rdp remmina-plugin-vnc putty evince \
-        openvpn network-manager-openvpn flatpak obs-studio
+        openvpn network-manager-openvpn flatpak obs-studio \
+        cheese guvcview v4l-utils xdotool libnotify-bin alsa-utils pulseaudio-utils
     # VPN profiles (OpenVPN) are imported in the network applet's settings
     # (Cinnamon/XFCE: network-manager-openvpn-gnome, KDE: plasma-nm).
     case "$DESKTOP" in

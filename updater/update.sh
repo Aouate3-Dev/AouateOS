@@ -133,6 +133,12 @@ if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 
     apt-get install -y -q obs-studio >/dev/null 2>&1 || echo "couldn't install OBS Studio; try again later"
 fi
 
+# Webcam viewer and the helpers voice typing needs, for desktops installed before they were added.
+if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 2>&1; then
+    apt-get install -y -q cheese guvcview v4l-utils xdotool libnotify-bin alsa-utils pulseaudio-utils >/dev/null 2>&1 \
+        || echo "couldn't install the webcam viewer; try again later"
+fi
+
 # Extras that newer versions recommend (dark theme packages and so on).
 if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 2>&1; then
     apt-get install -y -q --no-install-recommends greybird-gtk-theme gnome-themes-extra gsettings-desktop-schemas \

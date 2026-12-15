@@ -28,6 +28,7 @@ fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer
 repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
 emulation|1|Retro and console emulators: RetroArch with many cores, Dolphin, PCSX2, DuckStation, PPSSPP, RPCS3, melonDS, mGBA, Cemu, ScummVM, DOSBox and the ES-DE game browser (you supply your own games and BIOS files)
 gaming|1|Gaming and streaming: Steam, Proton-GE, Lutris, Heroic, GameMode, MangoHud, Gamescope, Sunshine game streaming, OBS virtual camera, gamepad rules, game tuning, Steam Big Picture session
+dictation|1|Voice typing: press Super+H, talk, press again and it types what you said (runs on this computer with Whisper; downloads about 200 MB once)
 trillian|1|Trillian: multi-network instant messenger (official .deb from trillian.im; Debian 13, 64-bit PC only)
 discord|1|Discord: voice, video and text chat (official .deb from discord.com; 64-bit PC only)
 claude|1|Claude Desktop (beta): Chat, Cowork and Claude Code in one app, from the Anthropic apt repository (needs a paid Claude plan)
@@ -487,6 +488,17 @@ EOR
         log "Steam Big Picture on its own: pick 'Steam Big Picture (Gamescope)' on the login screen."
         log "Sunshine: run 'flatpak run --command=additional-install.sh dev.lizardbyte.app.Sunshine' once, start Sunshine, then open https://localhost:47990 to set a password and pair Moonlight."
         log "Per game: 'gamemoderun mangohud %command%' in Steam's launch options turns on GameMode and the FPS overlay." ;;
+    dictation)
+        apt_install python3-venv python3-pip xdotool xclip libnotify-bin alsa-utils pulseaudio-utils || return 1
+        apt_install_available wtype wl-clipboard
+        mkdir -p /opt/aouateos /var/lib/aouateos/dictate-models
+        [ -x /opt/aouateos/dictate/bin/python ] || python3 -m venv /opt/aouateos/dictate || { log "couldn't create the Python environment"; return 1; }
+        retry 3 /opt/aouateos/dictate/bin/pip install --no-cache-dir --upgrade faster-whisper || { log "couldn't install faster-whisper"; return 1; }
+        AOUATEOS_DICT_MODELS=/var/lib/aouateos/dictate-models \
+            /opt/aouateos/dictate/bin/python /usr/lib/aouateos/dictate-transcribe.py --download --model base.en \
+            || log "the speech model didn't download; it will be fetched the first time you need it if the network is up"
+        chmod -R a+rX /opt/aouateos/dictate /var/lib/aouateos/dictate-models
+        log "Voice typing is ready: click where you want text, press Super+H, talk, press Super+H again. Change model/language in ~/.config/aouateos/dictate.conf (model=small.en is more accurate, slower)." ;;
     trillian)
         [ "$(dpkg --print-architecture)" = amd64 ] || { log "Trillian is only built for 64-bit PCs (amd64)"; return 1; }
         install_trillian || return 1

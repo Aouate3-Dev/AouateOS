@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS keyboard shortcuts
+Comment=Windows-style window snapping and voice typing shortcuts (first login only)
+Exec=/usr/lib/aouateos/window-keys.sh
+X-GNOME-Autostart-Delay=3
+NoDisplay=true

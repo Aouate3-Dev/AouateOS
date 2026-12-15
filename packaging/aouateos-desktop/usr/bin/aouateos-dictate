@@ -1,0 +1,85 @@
+#!/bin/bash
+# aouateos-dictate: voice typing, like Win+H on Windows. Press Super+H, talk, press Super+H
+# again: what you said is typed where the cursor is. It runs on this computer (no cloud).
+#   aouateos-dictate toggle | start | stop | cancel | status
+# Install the speech engine once with: sudo aouateos-tools install dictation
+# Settings (optional) in ~/.config/aouateos/dictate.conf:  model=base.en   language=en
+set -u
+RT=${XDG_RUNTIME_DIR:-/tmp}/aouateos-dictate-$(id -u)
+mkdir -p "$RT" && chmod 700 "$RT"
+PIDF=$RT/rec.pid WAV=$RT/rec.wav
+PY=${AOUATEOS_DICT_PY:-/opt/aouateos/dictate/bin/python}
+TR=${AOUATEOS_DICT_TRANSCRIBE:-/usr/lib/aouateos/dictate-transcribe.py}
+CONF=${AOUATEOS_DICT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/aouateos/dictate.conf}
+MAXSEC=${AOUATEOS_DICT_MAX:-180}
+
+conf() { [ -r "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | tail -n1 | grep -E '^[A-Za-z0-9._/-]{1,60}$' || true; }
+say() {
+    echo "$1${2:+: $2}" >&2
+    command -v notify-send >/dev/null 2>&1 && notify-send -a "Voice typing" -t 3500 -i audio-input-microphone "$1" "${2:-}" >/dev/null 2>&1
+    return 0
+}
+recording() { [ -s "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+
+recorder() {
+    if [ -n "${AOUATEOS_DICT_REC:-}" ]; then echo "$AOUATEOS_DICT_REC"
+    elif command -v pw-record >/dev/null 2>&1; then echo "pw-record --rate 16000 --channels 1"
+    elif command -v parecord >/dev/null 2>&1; then echo "parecord --rate=16000 --channels=1 --format=s16le --file-format=wav"
+    elif command -v arecord >/dev/null 2>&1; then echo "arecord -q -t wav -f S16_LE -r 16000 -c 1"
+    fi
+}
+
+start() {
+    recording && return 0
+    if [ ! -x "$PY" ] && [ -z "${AOUATEOS_DICT_REC:-}" ]; then
+        say "Voice typing isn't installed yet" "Run: sudo aouateos-tools install dictation"; return 1
+    fi
+    local rec; rec=$(recorder)
+    [ -n "$rec" ] || { say "No microphone recorder found" "Install alsa-utils"; return 1; }
+    rm -f "$WAV"
+    # shellcheck disable=SC2086
+    timeout "$MAXSEC" $rec "$WAV" >/dev/null 2>&1 &
+    echo $! >"$PIDF"
+    say "Listening…" "Press Super+H again to type what you said"
+}
+
+type_text() {
+    local text=$1
+    if [ -n "${AOUATEOS_DICT_TYPER:-}" ]; then printf '%s' "$text" | $AOUATEOS_DICT_TYPER
+    elif [ "${XDG_SESSION_TYPE:-}" = wayland ] && command -v wtype >/dev/null 2>&1; then wtype -- "$text"
+    elif [ -n "${DISPLAY:-}" ] && command -v xdotool >/dev/null 2>&1; then xdotool type --clearmodifiers --delay 8 -- "$text"
+    elif command -v wl-copy >/dev/null 2>&1 && [ -n "${WAYLAND_DISPLAY:-}" ]; then printf '%s' "$text" | wl-copy; say "Copied" "Press Ctrl+V to paste"
+    elif command -v xclip >/dev/null 2>&1; then printf '%s' "$text" | xclip -selection clipboard; say "Copied" "Press Ctrl+V to paste"
+    else say "Couldn't type it" "$text"; fi
+}
+
+stop() {
+    recording || { say "Not listening"; return 0; }
+    local pid; pid=$(cat "$PIDF"); rm -f "$PIDF"
+    kill -INT "$pid" 2>/dev/null
+    for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    [ -s "$WAV" ] || { say "Heard nothing" "Check that a microphone is connected and not muted"; return 1; }
+    say "Typing…"
+    local model lang text
+    model=$(conf model); lang=$(conf language)
+    text=$("$PY" "$TR" "$WAV" --model "${model:-base.en}" ${lang:+--language "$lang"} 2>/dev/null)
+    rm -f "$WAV"
+    text=$(printf '%s' "$text" | tr '\n' ' ' | sed 's/^ *//; s/ *$//')
+    [ -n "$text" ] || { say "Didn't catch that" "Try again, a little closer to the microphone"; return 1; }
+    type_text "$text "
+}
+
+cancel() {
+    recording && kill -INT "$(cat "$PIDF")" 2>/dev/null
+    rm -f "$PIDF" "$WAV"
+    say "Cancelled"
+}
+
+case "${1:-toggle}" in
+toggle) if recording; then stop; else start; fi ;;
+start) start ;;
+stop) stop ;;
+cancel) cancel ;;
+status) if recording; then echo listening; else echo idle; fi ;;
+*) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

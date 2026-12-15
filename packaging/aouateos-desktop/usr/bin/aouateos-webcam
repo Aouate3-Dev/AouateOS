@@ -1,0 +1,17 @@
+#!/bin/bash
+# aouateos-webcam: open the webcam viewer, or list the cameras this computer sees.
+#   aouateos-webcam            open the viewer (Cheese, or guvcview with full controls)
+#   aouateos-webcam controls   open guvcview (brightness, focus, resolution, recording)
+#   aouateos-webcam list       list cameras and their devices
+set -u
+case "${1:-view}" in
+list)
+    if command -v v4l2-ctl >/dev/null 2>&1; then v4l2-ctl --list-devices
+    else ls /dev/video* 2>/dev/null || echo "No camera found"; fi ;;
+controls) exec guvcview ;;
+view)
+    if command -v cheese >/dev/null 2>&1; then exec cheese
+    elif command -v guvcview >/dev/null 2>&1; then exec guvcview
+    else echo "No webcam viewer installed. Run: sudo apt install cheese guvcview" >&2; exit 1; fi ;;
+*) echo "usage: aouateos-webcam [view|controls|list]" >&2; exit 2 ;;
+esac

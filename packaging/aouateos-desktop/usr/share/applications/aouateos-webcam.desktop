@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Webcam
+Comment=See and record from your camera
+Exec=aouateos-webcam
+Icon=camera-web
+Categories=AudioVideo;Video;
+Keywords=camera;webcam;video;

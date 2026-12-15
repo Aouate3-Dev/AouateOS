@@ -251,6 +251,7 @@ step_toolkits() {
         android-studio "Android Studio (needs a desktop)" \
         emulation "Retro and console emulators: RetroArch, Dolphin, PCSX2, DuckStation, PPSSPP, ES-DE (needs a desktop)" \
         gaming "Gaming and streaming: Steam, Proton, Lutris, Heroic, Sunshine, GameMode, MangoHud (needs a desktop)" \
+        dictation "Voice typing: press Super+H and talk (needs a desktop)" \
         trillian "Trillian: multi-network instant messenger (needs a desktop)" \
         discord "Discord: voice, video and text chat (needs a desktop)" \
         claude "Claude Desktop: Chat, Cowork and Claude Code (needs a desktop and a paid plan)" \
