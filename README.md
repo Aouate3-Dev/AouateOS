@@ -75,6 +75,9 @@ Security is on by default, not left as an option:
 | Samba | SMB2+ only, no NetBIOS, no anonymous or guest access, NTLMv2 only, encryption when the client supports it |
 | Updates | Debian security updates install automatically every day |
 | Secrets | Pi-hole admin password generated per install and stored root-only (mode 600) |
+| Web panel | Signing in only lets you look. Changing anything, opening the terminal, a VM console or the file manager asks for your password again (and your 2FA code if it is on). It stays unlocked for ten minutes of activity, never more than an hour, and the Locked/Unlocked button in the top bar locks it again. Every unlock is in the log (`journalctl -u aouateos-panel \| grep elevat`). The service also runs with a restricted syscall/socket/clock/hostname/kernel-log sandbox. `-no-elevation` turns the re-ask off (not recommended) |
+| Disk encryption | The graphical installer shows an "Encrypt system" box on the disk page; the text installer offers "Guided - use entire disk and set up encrypted LVM". Turn it on for laptops |
+| Kernel choice | The installer asks for the Debian kernel (signed, default) or XanMod. XanMod is unsigned, so it is refused while Secure Boot is on; change it any time on the Kernel page |
 | Audit | `sudo aouateos-check`: firewall, fail2ban, SSH, AppArmor, pending updates, reboot needed, listening ports, SMART, RAID |
 
 Run `sudo aouateos-check` after first boot and whenever something feels off.

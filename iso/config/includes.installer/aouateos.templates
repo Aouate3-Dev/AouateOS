@@ -51,6 +51,17 @@ Description: Create a "gamer" account that logs in automatically for Steam?
  Anyone with physical access to the screen gets that gamer session, but
  not admin rights or your files.
 
+Template: aouateos/kernel
+Type: select
+Choices: standard, xanmod
+Default: standard
+Description: Which kernel?
+ standard is the Debian kernel: signed for Secure Boot and the safest
+ choice. xanmod is a performance kernel tuned for desktop and gaming
+ responsiveness, downloaded on first boot. It is not signed, so it
+ will not install while Secure Boot is on. You can switch any time on
+ the Kernel page of the web panel or with: sudo aouateos-kernel set
+
 Template: aouateos/notify
 Type: boolean
 Default: true

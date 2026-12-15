@@ -58,6 +58,11 @@ case " $extras " in
         ;;
 esac
 
+db_input critical aouateos/kernel || true
+db_go || true
+db_get aouateos/kernel; kernel="$RET"
+[ "$kernel" = xanmod ] || kernel=standard
+
 db_input critical aouateos/notify || true
 db_go || true
 db_get aouateos/notify; notify="$RET"
@@ -145,5 +150,6 @@ EXTRAS="$extras"
 GAMER_AUTOLOGIN=$autologin
 NOTIFY=$notify
 TOOLKITS="$toolkits"
+KERNEL=$kernel
 CONF
 exit 0

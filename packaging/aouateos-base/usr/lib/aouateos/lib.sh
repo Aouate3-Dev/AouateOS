@@ -76,6 +76,7 @@ load_choices() {
     GAMER_AUTOLOGIN=false
     NOTIFY=false
     TOOLKITS=""
+    KERNEL=standard
     if [ -r "$CHOICES" ]; then
         # shellcheck source=/dev/null
         . "$CHOICES"

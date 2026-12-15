@@ -206,7 +206,7 @@ Set $( [ $exists = yes ] && echo "a new" || echo "a") file-sharing password now?
 }
 
 step_desktop() {
-    local d e al
+    local d e al k
     d=$(ui_radio "Desktop (needed for Steam streaming). You can run headless and add one later." \
         "${NEW[desktop]:-$DESKTOP}" \
         xfce "XFCE (recommended, lightest for streaming)" kde "KDE Plasma" cinnamon "Cinnamon" none "None (headless server)") || return 1
@@ -227,8 +227,11 @@ step_desktop() {
         ui_yesno "Create a 'gamer' account (no admin rights) that logs in automatically and opens Steam Big Picture, so you can stream right after boot?" \
             "$([ "$GAMER_AUTOLOGIN" = true ] && echo yes || echo no)" && al=true
     fi
-    if [ "$d" != "$DESKTOP" ] || [ "$e" != "$(echo "$EXTRAS" | xargs)" ] || [ "$al" != "$GAMER_AUTOLOGIN" ]; then
-        NEW[desktop]=$d; NEW[extras]=$e; NEW[autologin]=$al
+    k=$(ui_radio "Kernel. XanMod is tuned for desktop and gaming but unsigned: it will not install with Secure Boot on." \
+        "${NEW[kernel]:-${KERNEL:-standard}}" \
+        standard "Debian kernel (signed, safest)" xanmod "XanMod performance kernel") || return 1
+    if [ "$d" != "$DESKTOP" ] || [ "$e" != "$(echo "$EXTRAS" | xargs)" ] || [ "$al" != "$GAMER_AUTOLOGIN" ] || [ "$k" != "${KERNEL:-standard}" ]; then
+        NEW[desktop]=$d; NEW[extras]=$e; NEW[autologin]=$al; NEW[kernel]=$k
     fi
     return 0
 }
@@ -464,11 +467,15 @@ EXTRAS="${NEW[extras]:-$EXTRAS}"
 GAMER_AUTOLOGIN=${NEW[autologin]:-$GAMER_AUTOLOGIN}
 NOTIFY=$([ -r /etc/aouateos/notify.conf ] && echo true || echo false)
 TOOLKITS="${NEW[toolkits]:-${TOOLKITS:-}}"
+KERNEL=${NEW[kernel]:-${KERNEL:-standard}}
 EOF
         rm -f /var/lib/aouateos/firstboot/{60-desktop,61-netmanager,62-rdp,64-touch,65-nvidia,66-gpu,70-steam,71-streaming,75-toolkits,80-apps}.done \
               /var/lib/aouateos/firstboot/complete
         say "Installing (this can take a while; the server may reboot at the end)..."
         /usr/sbin/aouateos-firstboot || rc=1
+        if [ -n "${NEW[kernel]:-}" ] && [ "${NEW[kernel]}" != "${KERNEL:-standard}" ]; then
+            /usr/sbin/aouateos-kernel set "${NEW[kernel]}" || { rc=1; say "  kernel change needs attention (see above)"; }
+        fi
     fi
     # Network goes last: it can change the address you're connected to.
     if [ -n "${NEW[net]:-}" ]; then

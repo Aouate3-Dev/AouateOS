@@ -35,6 +35,7 @@ type Config struct {
 	ISODir       string // install discs for new VMs
 	ImageDir     string // VM disks
 	Public       string // public share-link listener
+	NoElevation  bool   // old behaviour: a signed-in session can change things without re-entering the password
 }
 
 type Server struct {
@@ -56,19 +57,21 @@ type Server struct {
 	pubLimiter *limiter
 	cbDir      string // tests: replaces /srv/computer-backups
 	cbAvahi    string // tests: replaces the avahi service file
+	elevation  bool   // changes need the password again (see elevate.go)
 }
 
 func newServer(cfg Config) *Server {
 	sub, _ := fs.Sub(webFS, "web")
 	s := &Server{
-		cfg:     cfg,
-		run:     execRun,
-		checkPW: unixCheckPassword,
-		sess:    newSessions(8 * time.Hour),
-		limiter: newLimiter(5, 5*time.Minute),
-		jobs:    newJobStore(),
-		metrics: newMetrics(),
-		web:     sub,
+		cfg:       cfg,
+		run:       execRun,
+		checkPW:   unixCheckPassword,
+		sess:      newSessions(8 * time.Hour),
+		elevation: !cfg.NoElevation,
+		limiter:   newLimiter(5, 5*time.Minute),
+		jobs:      newJobStore(),
+		metrics:   newMetrics(),
+		web:       sub,
 	}
 	s.admin = s.isAdmin
 	s.links = newLinkStore(linksFile)
@@ -95,6 +98,8 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.auth(s.handleLogout))
+	mux.HandleFunc("POST /api/elevate", s.auth(s.handleElevate))
+	mux.HandleFunc("POST /api/elevate/drop", s.auth(s.handleElevateDrop))
 	mux.HandleFunc("GET /api/session", s.handleSession)
 
 	mux.HandleFunc("GET /api/overview", s.auth(s.handleOverview))
@@ -237,6 +242,7 @@ func main() {
 	flag.StringVar(&cfg.HTTPRedirect, "http", ":80", "HTTP address that redirects to HTTPS (empty to disable)")
 	flag.StringVar(&cfg.State, "state", "/var/lib/aouateos/panel", "directory for the TLS certificate")
 	flag.StringVar(&cfg.Public, "public", "127.0.0.1:8088", "localhost address for the public share-link server (empty to disable)")
+	flag.BoolVar(&cfg.NoElevation, "no-elevation", false, "let a signed-in session change things without asking for the password again (not recommended)")
 	flag.BoolVar(&trustProxy, "trust-proxy", false, "believe X-Forwarded-For from a proxy on this machine")
 	flag.Parse()
 

@@ -39,13 +39,14 @@ def pick(value, allowed):
     return out
 
 
-def choices_text(desktop, extras, toolkits, notify, gamer):
+def choices_text(desktop, extras, toolkits, notify, gamer, kernel="standard"):
     """The text of /etc/aouateos/install-choices.conf."""
     autologin = "true" if gamer and "steam" in extras and desktop != "none" else "false"
     return (
         "# Chosen in the installer. Change with: sudo aouateos-setup\n"
-        "DESKTOP=%s\nEXTRAS=\"%s\"\nGAMER_AUTOLOGIN=%s\nNOTIFY=%s\nTOOLKITS=\"%s\"\n"
-        % (desktop, " ".join(extras), autologin, "true" if notify else "false", " ".join(toolkits))
+        "DESKTOP=%s\nEXTRAS=\"%s\"\nGAMER_AUTOLOGIN=%s\nNOTIFY=%s\nTOOLKITS=\"%s\"\nKERNEL=%s\n"
+        % (desktop, " ".join(extras), autologin, "true" if notify else "false", " ".join(toolkits),
+           "xanmod" if kernel == "xanmod" else "standard")
     )
 
 
@@ -139,9 +140,10 @@ def run():
     desktop = (pick(gs.value("packagechooser_desktop"), DESKTOPS) or ["xfce"])[0]
     extras = pick(gs.value("packagechooser_extras"), EXTRAS)
     toolkits = pick(gs.value("packagechooser_toolkits"), TOOLKITS)
-    options = pick(gs.value("packagechooser_options"), ("notify", "gamer-autologin"))
+    options = pick(gs.value("packagechooser_options"), ("notify", "gamer-autologin", "xanmod"))
     write(root, "/etc/aouateos/install-choices.conf",
-          choices_text(desktop, extras, toolkits, "notify" in options, "gamer-autologin" in options))
+          choices_text(desktop, extras, toolkits, "notify" in options, "gamer-autologin" in options,
+                       "xanmod" if "xanmod" in options else "standard"))
 
     nics = wired_nics()
     write(root, "/etc/network/interfaces", interfaces_text(nics))

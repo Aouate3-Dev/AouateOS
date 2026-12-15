@@ -68,7 +68,19 @@ type session struct {
 	CSRF    string
 	Created time.Time
 	Last    time.Time
+	// A signed-in session can look but not change anything until the user proves
+	// who they are again (password, plus the 2FA code when it is on). Elevation
+	// lapses after elevTTL without use and never lasts longer than elevMax.
+	ElevatedAt    time.Time
+	ElevatedUntil time.Time
 }
+
+const (
+	elevTTL = 10 * time.Minute
+	elevMax = time.Hour
+)
+
+func (ss *session) elevated(now time.Time) bool { return now.Before(ss.ElevatedUntil) }
 
 type sessions struct {
 	mu   sync.Mutex
@@ -240,6 +252,10 @@ func (s *Server) authLimit(maxBody int64, h func(w http.ResponseWriter, r *http.
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
+		if s.needsElevation(r) && !s.useElevation(ss) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "confirm your password to make changes", "elevate": true})
+			return
+		}
 		h(w, r, ss)
 	}
 }
@@ -311,7 +327,13 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host, _ := os.Hostname()
-	writeJSON(w, 200, map[string]any{"user": ss.User, "csrf": ss.CSRF, "host": host, "version": s.version})
+	s.sess.mu.Lock()
+	until := ss.ElevatedUntil.Unix()
+	if !ss.elevated(time.Now()) {
+		until = 0
+	}
+	s.sess.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"user": ss.User, "csrf": ss.CSRF, "host": host, "version": s.version, "elevation": s.elevation, "elevatedUntil": until})
 }
 
 // ---- TLS certificate ----

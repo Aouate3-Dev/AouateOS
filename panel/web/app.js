@@ -4,6 +4,7 @@
 
 const $app = document.getElementById("app");
 let csrf = "", me = "", hostName = "", timer = null, page = "";
+let elevOn = false, elevUntil = 0; /* seconds since epoch; 0 = not elevated */
 
 /* ---------- helpers ---------- */
 function h(tag, attrs, ...kids) {
@@ -89,10 +90,66 @@ async function api(path, body) {
   const r = await fetch(path, opt);
   let data = {};
   try { data = await r.json(); } catch (e) { /* empty body */ }
-  if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("Signed out"); }
+  if (r.status === 401 && path !== "/api/login" && path !== "/api/elevate") { showLogin(); throw new Error("Signed out"); }
+  if (r.status === 403 && data.elevate && !api.retrying) {
+    /* signed in but not elevated: ask for the password, then repeat the request once */
+    if (await askElevate()) { api.retrying = true; try { return await api(path, body); } finally { api.retrying = false; } }
+    throw new Error("Cancelled: password not confirmed");
+  }
   if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
   return data;
 }
+
+/* Elevation: changing things needs the password again for a short while. */
+const elevated = () => !elevOn || elevUntil * 1000 > Date.now();
+let elevAsk = null;
+function askElevate() {
+  if (elevAsk) return elevAsk;
+  elevAsk = new Promise(resolve => {
+    const pw = h("input", { type: "password", autocomplete: "current-password", placeholder: "Your password" });
+    const code = h("input", { inputmode: "numeric", autocomplete: "one-time-code", placeholder: "6-digit code", style: "display:none;margin-top:8px" });
+    const err = h("p", { class: "muted", style: "color:var(--bad,#c33);min-height:1.2em" });
+    let done = false;
+    const finish = v => { if (!done) { done = true; elevAsk = null; resolve(v); } };
+    const go = async () => {
+      err.textContent = "";
+      try {
+        const r = await api("/api/elevate", { password: pw.value, code: code.value });
+        if (r.need2fa) { code.style.display = ""; code.focus(); err.textContent = "Enter your authenticator code."; return false; }
+        elevUntil = r.until; updateElevBadge(); finish(true); return true;
+      } catch (e) { err.textContent = e.message; pw.select(); return false; }
+    };
+    pw.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); go().then(ok => { if (ok) m.close(); }); } });
+    code.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); go().then(ok => { if (ok) m.close(); }); } });
+    const m = modal("Confirm it's you", h("div", null,
+      h("p", { class: "muted" }, "Enter your password to make changes. This stays unlocked for ten minutes of activity, and you can lock it again any time."), pw, code, err),
+      [{ label: "Cancel", fn: () => { finish(false); } },
+       { label: "Unlock", primary: true, close: false, fn: async c => { if (await go()) c(); return false; } }]);
+    m.veil.addEventListener("remove", () => finish(false));
+    new MutationObserver((_, o) => { if (!document.body.contains(m.veil)) { o.disconnect(); finish(false); } }).observe(document.body, { childList: true });
+  });
+  return elevAsk;
+}
+/* for WebSockets and pop-ups, which can't be retried: make sure we're unlocked first */
+async function ensureElevated() {
+  if (elevated()) return true;
+  return askElevate();
+}
+function updateElevBadge() {
+  const b = document.getElementById("elevbadge"); if (!b) return;
+  if (!elevOn) { b.style.display = "none"; return; }
+  b.style.display = "";
+  const left = elevUntil * 1000 - Date.now();
+  if (left > 0) {
+    b.className = "sm badge warn"; b.title = "Click to lock again";
+    b.textContent = "Unlocked " + Math.max(1, Math.ceil(left / 60000)) + "m";
+  } else { b.className = "sm badge"; b.title = "Click to unlock for changes"; b.textContent = "Locked"; }
+}
+async function elevClick() {
+  if (elevated()) { await act(() => api("/api/elevate/drop", {})); elevUntil = 0; updateElevBadge(); toast("Locked"); }
+  else await askElevate();
+}
+setInterval(updateElevBadge, 15000);
 
 function toast(msg, bad) {
   let box = document.querySelector(".toasts");
@@ -215,6 +272,7 @@ function shell() {
       h("div", { class: "row" }, h("button", { class: "menu-btn sm", "aria-label": "Menu", onclick: () => side.classList.toggle("open") }, icon(ICONS.menu)),
         h("strong", null, hostName)),
       h("div", { class: "who" }, h("span", null, me),
+        h("button", { class: "sm", id: "elevbadge", style: "display:none", onclick: elevClick }, "Locked"),
         h("button", { class: "sm", onclick: powerMenu }, "Power"),
         h("button", { class: "sm", onclick: async () => { await act(() => api("/api/logout", {})); showLogin(); } }, "Sign out"))),
     h("div", { class: "content", id: "content" }));
@@ -247,8 +305,8 @@ function route() {
 async function boot() {
   const s = await api("/api/session");
   if (!s.user) return showLogin();
-  csrf = s.csrf; me = s.user; hostName = s.host;
-  shell(); route();
+  csrf = s.csrf; me = s.user; hostName = s.host; elevOn = !!s.elevation; elevUntil = s.elevatedUntil || 0;
+  shell(); updateElevBadge(); route();
 }
 window.addEventListener("hashchange", () => { if (csrf) route(); });
 
@@ -412,7 +470,7 @@ PAGES.vms = el => {
   const load = live(el, 5000, async () => {
     const d = await api("/api/vms");
     const call = (name, action, ok) => async () => { await act(() => api("/api/vms", { name, action }), ok); load(); };
-    const openConsole = name => window.open(`/novnc/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=api/vms/console/${encodeURIComponent(name)}`, "_blank", "noopener");
+    const openConsole = async name => { if (!elevated() && !(await ensureElevated())) return; window.open(`/novnc/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=api/vms/console/${encodeURIComponent(name)}`, "_blank", "noopener"); };
     const rows = d.vms.map(v => {
       const on = /running/.test(v.state);
       return h("tr", null, h("td", null, h("strong", null, v.name)), h("td", null, badge(v.state, stateKind(v.state))),
@@ -1027,6 +1085,7 @@ async function termModal(title, wsPath, note) {
   const probe = h("span", { style: "position:absolute;visibility:hidden;font:14px ui-monospace,Menlo,Consolas,monospace;white-space:pre" }, "W".repeat(50)); document.body.appendChild(probe);
   const cw = probe.getBoundingClientRect().width / 50 || 8, ch = probe.getBoundingClientRect().height || 17; probe.remove();
   const size = () => ({ cols: Math.max(20, Math.floor(holder.clientWidth / cw)), rows: Math.max(5, Math.floor(holder.clientHeight / ch)) });
+  if (!(await ensureElevated())) { status.textContent = "Unlock with your password to open this."; return; }
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + wsPath);
   ws.binaryType = "arraybuffer";
   const sendSize = () => { const z = size(); term.resize(z.cols, z.rows); if (ws && ws.readyState === 1) ws.send(JSON.stringify(z)); };
@@ -1056,6 +1115,7 @@ PAGES.terminal = el => {
       const probe = h("span", { style: "position:absolute;visibility:hidden;font:14px ui-monospace,Menlo,Consolas,monospace;white-space:pre" }, "W".repeat(50)); document.body.appendChild(probe);
       const cw = probe.getBoundingClientRect().width / 50 || 8, ch = probe.getBoundingClientRect().height || 17; probe.remove();
       const size = () => ({ cols: Math.max(20, Math.floor(holder.clientWidth / cw)), rows: Math.max(5, Math.floor(holder.clientHeight / ch)) });
+      if (!(await ensureElevated())) { status.textContent = "Unlock with your password to open the terminal."; return; }
       ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/terminal/ws");
       ws.binaryType = "arraybuffer";
       const sendSize = () => { const z = size(); term.resize(z.cols, z.rows); if (ws && ws.readyState === 1) ws.send(JSON.stringify(z)); };

@@ -43,6 +43,7 @@ func testServer(t *testing.T) (*Server, *[]string) {
 	}
 	s.checkPW = func(u, p string) bool { return u == "chris" && p == "correct horse" }
 	s.admin = func(u string) bool { return u == "chris" }
+	s.elevation = false // most tests exercise the handlers; elevate_test.go covers the gate
 	return s, calls
 }
 

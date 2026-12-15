@@ -38,6 +38,9 @@ check("DESKTOP=xfce\n" in t and 'EXTRAS="steam rdp"' in t and "GAMER_AUTOLOGIN=t
 check("GAMER_AUTOLOGIN=false" in job.choices_text("none", ["steam"], [], True, True), "no gamer login without a desktop")
 check("GAMER_AUTOLOGIN=false" in job.choices_text("xfce", ["rdp"], [], True, True), "no gamer login without Steam")
 check("NOTIFY=false" in job.choices_text("xfce", [], [], False, False), "notify off")
+check("KERNEL=standard\n" in job.choices_text("xfce", [], [], False, False), "standard kernel by default")
+check("KERNEL=xanmod\n" in job.choices_text("xfce", [], [], False, False, "xanmod"), "XanMod kernel choice")
+check("KERNEL=standard\n" in job.choices_text("xfce", [], [], False, False, "evil"), "unknown kernel falls back to standard")
 for ssid, psk, ok in [("Home", "password1", True), ("Open", "", True), ("x" * 33, "password1", False), ("", "password1", False),
                       ("Home", "short", False), ("Home", "g" * 64, False), ("Home", "a1" * 32, True),
                       ("Ho\nme", "password1", False), ("Home", "pass\nword1", False)]:
@@ -125,7 +128,7 @@ if yaml:
     for i in st.get("instances", []):
         check(os.path.exists(os.path.join(mods, i["config"])), "missing config " + i["config"])
     # Every chooser item must be an id the job module understands, and the defaults must exist.
-    for name, allowed in [("desktop", job.DESKTOPS), ("extras", job.EXTRAS), ("toolkits", job.TOOLKITS), ("options", ("notify", "gamer-autologin"))]:
+    for name, allowed in [("desktop", job.DESKTOPS), ("extras", job.EXTRAS), ("toolkits", job.TOOLKITS), ("options", ("notify", "gamer-autologin", "xanmod"))]:
         d = docs.get(os.path.join(mods, "packagechooser_%s.conf" % name), {})
         ids = [i["id"] for i in d.get("items", [])]
         check(sorted(ids) == sorted(allowed), "packagechooser_%s items %r != job ids %r" % (name, ids, allowed))
