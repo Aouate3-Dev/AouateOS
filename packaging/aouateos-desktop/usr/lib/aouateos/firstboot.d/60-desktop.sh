@@ -44,7 +44,7 @@ if has_extra desktop-apps; then
     apt_install_available backintime-qt vlc libreoffice-calc libreoffice-writer \
         libreoffice-gtk3 gparted gnome-disk-utility file-roller filezilla remmina \
         remmina-plugin-rdp remmina-plugin-vnc putty evince \
-        openvpn network-manager-openvpn flatpak
+        openvpn network-manager-openvpn flatpak obs-studio
     # VPN profiles (OpenVPN) are imported in the network applet's settings
     # (Cinnamon/XFCE: network-manager-openvpn-gnome, KDE: plasma-nm).
     case "$DESKTOP" in
@@ -59,6 +59,13 @@ if has_extra desktop-apps; then
         for app in com.spotify.Client com.bitwarden.desktop; do
             flatpak install --system -y --noninteractive flathub "$app" \
                 || log "couldn't install $app from Flathub; run: flatpak install flathub $app"
+        done
+    fi
+    # Discord and Trillian are not in Debian either: aouateos-tools downloads the
+    # publishers' own .deb files (64-bit PCs only; a failure never blocks first boot).
+    if [ "$(dpkg --print-architecture)" = amd64 ]; then
+        for app in discord trillian; do
+            aouateos-tools install "$app" || log "couldn't install $app; run: sudo aouateos-tools install $app"
         done
     fi
 fi

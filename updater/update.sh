@@ -124,6 +124,15 @@ if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 
         || echo "couldn't install the desktop extras (battery icon, Settings app, Bluetooth); try again later"
 fi
 
+# Login greeting (fortune said by a cow) for machines installed before it existed.
+apt-get install -y -q --no-install-recommends fortune-mod fortunes-min cowsay >/dev/null 2>&1 \
+    || echo "couldn't install fortune/cowsay; try again later"
+
+# OBS Studio on desktops installed before it was part of the set.
+if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 2>&1; then
+    apt-get install -y -q obs-studio >/dev/null 2>&1 || echo "couldn't install OBS Studio; try again later"
+fi
+
 # Extras that newer versions recommend (dark theme packages and so on).
 if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 2>&1; then
     apt-get install -y -q --no-install-recommends greybird-gtk-theme gnome-themes-extra gsettings-desktop-schemas \

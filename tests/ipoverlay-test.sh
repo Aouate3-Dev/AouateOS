@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # aouateos-ipoverlay: on/off bookkeeping and the address parsing (no window is opened).
+# shellcheck disable=SC2034  # read inside eval-ed check strings
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 S=$ROOT/packaging/aouateos-desktop/usr/bin/aouateos-ipoverlay

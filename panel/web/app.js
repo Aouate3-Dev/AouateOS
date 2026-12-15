@@ -547,7 +547,7 @@ PAGES.apps = el => {
 const TOOL_NAMES = {
   pentest: "Penetration testing", netmon: "Network monitoring", hardening: "Security hardening", devtools: "Programming tools",
   embedded: "Embedded and firmware", adminutils: "Admin tools", vscode: "Visual Studio Code", "android-studio": "Android Studio",
-  claude: "Claude Desktop (Chat, Cowork, Claude Code)", brenduhnet: "BrenduhNet firmware (ESP-IDF, LVGL, CAN)", windows: "Windows apps (Wine, Bottles)", makers: "Electronics and CAD", wireless: "Wi-Fi and Bluetooth auditing", webtest: "Web application testing", recon: "Recon and OSINT", exploit: "Exploitation (Metasploit and more)", forensics: "Forensics and reverse engineering", fabrication: "3D printing and CNC (desktop)", repair: "Electronics repair bench", "kicad-3d": "KiCad 3D models (about 1 GB)", artcraft: "ArtCraft creative apps (early builds)", fingerprint: "Fingerprint reader (ThinkPad Validity, experimental)", printserver: "Machine control server",
+  trillian: "Trillian (messenger)", discord: "Discord (chat)", claude: "Claude Desktop (Chat, Cowork, Claude Code)", brenduhnet: "BrenduhNet firmware (ESP-IDF, LVGL, CAN)", windows: "Windows apps (Wine, Bottles)", makers: "Electronics and CAD", wireless: "Wi-Fi and Bluetooth auditing", webtest: "Web application testing", recon: "Recon and OSINT", exploit: "Exploitation (Metasploit and more)", forensics: "Forensics and reverse engineering", fabrication: "3D printing and CNC (desktop)", repair: "Electronics repair bench", "kicad-3d": "KiCad 3D models (about 1 GB)", artcraft: "ArtCraft creative apps (early builds)", fingerprint: "Fingerprint reader (ThinkPad Validity, experimental)", printserver: "Machine control server",
 };
 
 PAGES.tools = el => {

@@ -8,6 +8,7 @@ kv = dict(l.split("=", 1) for l in rel.splitlines() if "=" in l)
 assert kv["ID"] == "aouateos" and kv["ID_LIKE"] == "debian" and kv["VERSION_CODENAME"] == "trixie", kv
 files = ["usr/share/plymouth/themes/aouateos/logo.png", "usr/share/plymouth/themes/aouateos/bar-fill.png",
          "usr/share/plymouth/themes/aouateos/bar-track.png", "usr/share/plymouth/themes/aouateos/aouateos.script",
+         "usr/share/plymouth/themes/aouateos/circuit.png", "usr/share/plymouth/themes/aouateos/pulse.png",
          "usr/share/backgrounds/aouateos/default.png", "usr/share/backgrounds/aouateos/login.png",
          "boot/grub/themes/aouateos/background.png", "boot/grub/themes/aouateos/select_c.png",
          "boot/grub/themes/aouateos/select_w.png", "boot/grub/themes/aouateos/select_e.png"]
@@ -27,4 +28,7 @@ for f in ["usr/share/sddm/themes/breeze/theme.conf.user", "etc/lightdm/slick-gre
 assert os.access(f"{base}/usr/lib/aouateos/branding/set-wallpaper", os.X_OK)
 ap = open(f"{base}/etc/xdg/autostart/aouateos-wallpaper.desktop").read()
 assert "OnlyShowIn=KDE;X-Cinnamon;" in ap and "set-wallpaper" in ap
+script = open(f"{base}/usr/share/plymouth/themes/aouateos/aouateos.script").read()
+assert "Plymouth.SetRefreshFunction" in script and 'Image("circuit.png")' in script and "NPATH = " in script
+assert script.count("{") == script.count("}") and script.count("(") == script.count(")"), "unbalanced script"
 print("ok")
