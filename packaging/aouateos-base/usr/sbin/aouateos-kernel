@@ -107,7 +107,11 @@ set)
     if [ "$want" != auto ] && ! installed "$want" && [ -z "${AOUATEOS_KERNEL_NOUPDATE:-}" ]; then
         echo "Installing $(pkg_of "$want") ..."
         export DEBIAN_FRONTEND=noninteractive
-        if [ "$want" = xanmod ]; then add_xanmod_repo || exit 1; fi
+        if [ "$want" = xanmod ]; then
+            add_xanmod_repo || exit 1
+            # XanMod is built with LLVM, so add-on drivers (DKMS) need the same compiler to rebuild for it.
+            apt-get install -y -q dkms libdw-dev clang lld llvm || { echo "couldn't install the compiler tools XanMod needs for add-on drivers" >&2; exit 1; }
+        fi
         apt-get install -y -q "$(pkg_of "$want")" || { echo "couldn't install $(pkg_of "$want")" >&2; exit 1; }
     fi
     mkdir -p "$(dirname "$CHOICE")"; echo "$want" >"$CHOICE"
