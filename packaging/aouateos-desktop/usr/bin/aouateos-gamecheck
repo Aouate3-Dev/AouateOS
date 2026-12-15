@@ -1,0 +1,51 @@
+#!/bin/bash
+# aouateos-gamecheck: is this computer ready for games and streaming?
+# Prints ok / WARN lines with what to do. Changes nothing.
+ok() { printf '  ok    %s\n' "$*"; }
+warn() { printf '  WARN  %s\n' "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+echo "Gaming check"
+gpu=$(lspci 2>/dev/null | grep -iE 'vga|3d' | head -n2 | sed 's/^[^ ]* //')
+[ -n "$gpu" ] && ok "graphics: ${gpu//$'\n'/; }" || warn "no graphics card found by lspci"
+
+if dpkg --print-foreign-architectures 2>/dev/null | grep -qx i386; then ok "32-bit support (needed by Steam and many games)"
+else warn "32-bit support is off: sudo dpkg --add-architecture i386 && sudo apt update"; fi
+
+if dpkg -s steam-installer >/dev/null 2>&1; then ok "Steam installer present"
+else warn "Steam not installed: sudo aouateos-tools install gaming"; fi
+
+if have vulkaninfo; then
+    dev=$(vulkaninfo --summary 2>/dev/null | sed -n 's/^ *deviceName *= *//p' | head -n1)
+    [ -n "$dev" ] && ok "Vulkan works: $dev" || warn "Vulkan found no GPU (drivers missing?)"
+else warn "vulkaninfo missing: sudo apt install vulkan-tools"; fi
+
+if lspci 2>/dev/null | grep -qi nvidia; then
+    if lsmod 2>/dev/null | grep -q '^nvidia '; then ok "NVIDIA proprietary driver loaded"
+    else warn "NVIDIA card without its driver: run nvidia-detect, then install what it recommends"; fi
+fi
+
+mm=$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)
+[ "$mm" -ge 1048576 ] && ok "vm.max_map_count = $mm" || warn "vm.max_map_count is $mm; some Proton games crash (sudo aouateos-tools install gaming raises it)"
+
+for t in gamemoded mangohud gamescope; do
+    have "$t" && ok "$t installed" || warn "$t missing"
+done
+
+if swapon --show 2>/dev/null | grep -q zram; then ok "zram swap active"; else warn "no zram swap (optional; helps on low-RAM machines)"; fi
+
+if [ -w /dev/uinput ] || [ -e /etc/udev/rules.d/60-sunshine-input.rules ]; then ok "virtual input allowed (Sunshine)"
+else warn "Sunshine needs /dev/uinput access: sudo aouateos-tools install gaming"; fi
+
+if [ -e /dev/video10 ] || lsmod 2>/dev/null | grep -q v4l2loopback; then ok "OBS virtual camera available"
+else warn "OBS virtual camera module not loaded (installs with the toolkit; may need a reboot)"; fi
+
+if have mokutil; then
+    sb=$(mokutil --sb-state 2>/dev/null | head -n1)
+    ok "Secure Boot: ${sb:-unknown}"
+fi
+case "$(uname -r)" in *-rt-*) warn "real-time kernel ($(uname -r)): fine for audio and control work, but the normal kernel is the better choice for games" ;; *) ok "kernel $(uname -r)" ;; esac
+echo
+echo "Anti-cheat: games that use kernel-level anti-cheat (for example Valorant, some Call of Duty and Fortnite builds) do not run on Linux."
+echo "Easy Anti-Cheat and BattlEye titles work only when the developer enabled Linux support; check areweanticheatyet.com."
+exit 0

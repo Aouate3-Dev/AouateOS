@@ -249,6 +249,7 @@ step_toolkits() {
         adminutils "Admin tools (btop, Ansible, WireGuard, Tailscale, restic)" \
         vscode "Visual Studio Code (needs a desktop)" \
         android-studio "Android Studio (needs a desktop)" \
+        gaming "Gaming and streaming: Steam, Proton, Lutris, Heroic, Sunshine, GameMode, MangoHud (needs a desktop)" \
         trillian "Trillian: multi-network instant messenger (needs a desktop)" \
         discord "Discord: voice, video and text chat (needs a desktop)" \
         claude "Claude Desktop: Chat, Cowork and Claude Code (needs a desktop and a paid plan)" \

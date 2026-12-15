@@ -26,6 +26,7 @@ android-studio|1|Android Studio (Flatpak), adb and fastboot, JDK
 makers|1|Electronics and CAD: KiCad, FreeCAD, OpenSCAD, Inkscape, GIMP, Wireshark
 fabrication|1|3D printing, laser and CNC on the desktop: PrusaSlicer, OrcaSlicer, Cura, Blender, MeshLab, LinuxCNC, Printrun
 repair|1|Electronics repair bench: OpenBoardView, KiCad, LibrePCB, Gerbv, ngspice, PulseView/sigrok (logic analyzers), oscilloscope (USBTMC/VISA) tools, flashrom
+gaming|1|Gaming and streaming: Steam, Proton-GE, Lutris, Heroic, GameMode, MangoHud, Gamescope, Sunshine game streaming, OBS virtual camera, gamepad rules, game tuning, Steam Big Picture session
 trillian|1|Trillian: multi-network instant messenger (official .deb from trillian.im; Debian 13, 64-bit PC only)
 discord|1|Discord: voice, video and text chat (official .deb from discord.com; 64-bit PC only)
 claude|1|Claude Desktop (beta): Chat, Cowork and Claude Code in one app, from the Anthropic apt repository (needs a paid Claude plan)
@@ -386,6 +387,54 @@ EOF
         [ "$(dpkg --print-architecture)" = amd64 ] || { log "Discord is only built for 64-bit PCs (amd64)"; return 1; }
         install_discord || return 1
         log "Discord installed. Open it from the menu and sign in. To update it later: sudo aouateos-tools install discord" ;;
+    gaming)
+        dpkg --add-architecture i386
+        retry 3 apt-get update -q || true
+        # Steam, controllers, graphics stack (32-bit parts too: many games are 32-bit).
+        apt_install_available steam-installer steam-devices game-devices-udev gamemode mangohud gamescope lutris \
+            protontricks vulkan-tools mesa-vulkan-drivers mesa-vulkan-drivers:i386 libgl1-mesa-dri:i386 \
+            libvulkan1:i386 mesa-va-drivers vainfo obs-studio obs-vkcapture zram-tools jstest-gtk
+        if lspci 2>/dev/null | grep -qiE 'vga|3d' && lspci 2>/dev/null | grep -qi nvidia; then
+            apt_install_available nvidia-detect
+            log "NVIDIA graphics found. Run nvidia-detect to see which driver Debian recommends, then install it (reboot afterwards)."
+        fi
+        # Launchers and streaming from Flathub: Heroic (Epic, GOG, Amazon), ProtonUp-Qt (Proton-GE),
+        # Sunshine (stream games to Moonlight), Moonlight (play from another PC).
+        if flatpak_setup; then
+            local app
+            for app in com.heroicgameslauncher.hgl net.davidotek.pupgui2 dev.lizardbyte.app.Sunshine com.moonlight_stream.Moonlight; do
+                retry 3 flatpak install -y --noninteractive flathub "$app" || log "could not install $app"
+            done
+            flatpak override --system --talk-name=org.freedesktop.Flatpak dev.lizardbyte.app.Sunshine 2>/dev/null || true
+        fi
+        # Sunshine creates a virtual gamepad, keyboard and mouse through /dev/uinput.
+        cat > /etc/udev/rules.d/60-sunshine-input.rules <<'EOR'
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
+EOR
+        # OBS virtual camera.
+        apt_install_available v4l2loopback-dkms "linux-headers-$(uname -r)" linux-headers-amd64
+        echo "v4l2loopback" > /etc/modules-load.d/aouateos-v4l2loopback.conf
+        echo 'options v4l2loopback devices=1 video_nr=10 card_label="OBS Virtual Camera" exclusive_caps=1' \
+            > /etc/modprobe.d/aouateos-v4l2loopback.conf
+        # Games with many memory mappings (Proton titles) crash under Linux's old default limit;
+        # SteamOS raises it, so do the same.
+        echo "vm.max_map_count = 2147483642" > /etc/sysctl.d/99-aouateos-gaming.conf
+        sysctl --system >/dev/null 2>&1 || true
+        # Compressed swap in RAM, like SteamOS and Bazzite.
+        if [ -f /etc/default/zramswap ] && ! grep -q aouateos /etc/default/zramswap; then
+            printf '# aouateos\nALGO=zstd\nPERCENT=25\n' > /etc/default/zramswap
+            systemctl enable zramswap.service >/dev/null 2>&1 || true
+            systemctl restart zramswap.service >/dev/null 2>&1 || true
+        fi
+        udevadm control --reload-rules 2>/dev/null || true
+        udevadm trigger 2>/dev/null || true
+        aouateos-firewall enable steam >/dev/null 2>&1 || true
+        aouateos-firewall enable sunshine >/dev/null 2>&1 || true
+        add_user_groups input video render
+        log "Gaming toolkit ready. Check it with: aouateos-gamecheck"
+        log "Steam Big Picture on its own: pick 'Steam Big Picture (Gamescope)' on the login screen."
+        log "Sunshine: run 'flatpak run --command=additional-install.sh dev.lizardbyte.app.Sunshine' once, start Sunshine, then open https://localhost:47990 to set a password and pair Moonlight."
+        log "Per game: 'gamemoderun mangohud %command%' in Steam's launch options turns on GameMode and the FPS overlay." ;;
     trillian)
         [ "$(dpkg --print-architecture)" = amd64 ] || { log "Trillian is only built for 64-bit PCs (amd64)"; return 1; }
         install_trillian || return 1

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Steam Big Picture (Gamescope)
+Comment=Console-style gaming: Steam's full screen interface on its own
+Exec=/usr/lib/aouateos/steam-session.sh
+TryExec=/usr/bin/steam
+DesktopNames=AouateOS-Steam

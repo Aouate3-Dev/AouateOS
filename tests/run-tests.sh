@@ -141,6 +141,7 @@ if out=$(timeout 60 tests/start-icon-test.sh 2>&1); then pass "start menu icon";
 if out=$(timeout 60 tests/ipoverlay-test.sh 2>&1); then pass "ip overlay"; else bad "ip overlay: $out"; fi
 if out=$(timeout 60 tests/fortune-test.sh 2>&1); then pass "login fortune"; else bad "login fortune: $out"; fi
 if out=$(timeout 60 tests/discord-install-test.sh 2>&1); then pass "discord installer"; else bad "discord installer: $out"; fi
+if out=$(timeout 60 tests/gamecheck-test.sh 2>&1); then pass "game check"; else bad "game check: $out"; fi
 if [ "$(id -u)" = 0 ]; then
     if out=$(timeout 60 tests/users-helper-test.sh 2>&1); then pass "user accounts helper"; else bad "user accounts helper: $out"; fi
     if out=$(timeout 60 tests/fingerprint-test.sh 2>&1); then pass "fingerprint tool"; else bad "fingerprint tool: $out"; fi

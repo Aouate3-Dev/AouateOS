@@ -610,7 +610,7 @@ toward the same lockout as wrong passwords.
 `aouateos-tools list` shows the software bundles; `sudo aouateos-tools install <name>`
 installs one. They can also be picked in the installer, in `aouateos-setup`, or on the
 panel's Toolkits page: `pentest`, `wireless`, `webtest`, `recon`, `exploit`, `forensics`, `netmon`, `hardening`, `devtools`, `embedded`,
-`adminutils`, `vscode`, `android-studio`, `trillian`, `discord`, `claude`, `brenduhnet`, `makers`, `fabrication` (3D printing, laser,
+`adminutils`, `vscode`, `android-studio`, `gaming`, `trillian`, `discord`, `claude`, `brenduhnet`, `makers`, `fabrication` (3D printing, laser,
 CNC desktop software), `repair` (electronics repair bench: OpenBoardView boardview viewer, KiCad,
 LibrePCB, Gerbv, ngspice, PulseView/sigrok logic analyzers, USBTMC/VISA oscilloscope tools, flashrom,
 programmers; board files come from you), `kicad-3d` (KiCad's 3D model library, about 1 GB, so it is a separate choice), `artcraft` (the open-source ArtCraft apps from github.com/storytold: PhotoCraft, VectorCraft, FilmCraft, LightCraft, PrintCraft, EffectCraft and DesignCraft, alternatives to Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects and InDesign; installed as AppImages from their latest GitHub releases and still early builds) and `printserver` (OctoPrint and CNCjs). The hacking and
