@@ -76,7 +76,7 @@ if printf '%s\n' "${want[@]}" | grep -qx aouateos-panel && ! command -v go >/dev
 fi
 
 say "Building packages"
-(cd "$work/src" && ./packaging/build-debs.sh >/dev/null) || die "the build failed"
+(cd "$work/src" && AOUATEOS_BUILD_ID="${REF:0:12} $(date +%Y-%m-%d)" ./packaging/build-debs.sh >/dev/null) || die "the build failed"
 debs=()
 for n in "${want[@]}"; do
     f=$(ls "$work"/src/build/debs/"$n"_*.deb 2>/dev/null | head -n1 || true)

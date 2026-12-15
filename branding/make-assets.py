@@ -72,14 +72,102 @@ def lockup(unit, tagline=True):
     return img
 
 
+def tech_layer(w, h, keep, seed=7):
+    """Circuit traces, a dot grid and HUD corner marks on a transparent layer.
+
+    `keep` is the lockup's rectangle; traces start outside it and never cross it,
+    so the logo stays clean. Drawn at 2x and scaled down for smooth lines.
+    """
+    import random
+    rng = random.Random(seed)
+    k = 2
+    W, H = w * k, h * k
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    u = h / 1080 * k                      # 1 "design pixel" at 1080p
+    kx0, ky0, kx1, ky1 = [v * k for v in keep]
+    pad = 70 * u
+    kx0, ky0, kx1, ky1 = kx0 - pad, ky0 - pad, kx1 + pad, ky1 + pad
+
+    def inside(x, y):
+        return kx0 <= x <= kx1 and ky0 <= y <= ky1
+
+    # Faint dot grid.
+    step = int(48 * u)
+    for gy in range(step // 2, H, step):
+        for gx in range(step // 2, W, step):
+            if not inside(gx, gy):
+                d.ellipse([gx - u, gy - u, gx + u, gy + u], fill=(120, 150, 230, 26))
+
+    # Traces: orthogonal and 45 degree segments that grow away from the centre.
+    cx, cy = W / 2, (ky0 + ky1) / 2
+    colors = [BLUE, BLUE, VIOLET, (56, 189, 248)]
+    dirs = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+    for _ in range(70):
+        x = rng.uniform(0, W)
+        y = rng.uniform(0, H)
+        if inside(x, y):
+            continue
+        # Snap to a coarse lattice so traces line up like a board layout.
+        x = round(x / (24 * u)) * 24 * u
+        y = round(y / (24 * u)) * 24 * u
+        col = rng.choice(colors)
+        alpha = rng.randint(40, 95)
+        dx, dy = rng.choice(dirs[:4])
+        pts = [(x, y)]
+        for _seg in range(rng.randint(2, 5)):
+            run = rng.randint(2, 7) * 24 * u
+            nx, ny = x + dx * run, y + dy * run
+            if inside(nx, ny) or not (0 <= nx <= W and 0 <= ny <= H):
+                break
+            pts.append((nx, ny))
+            x, y = nx, ny
+            # Turn 45 or 90 degrees.
+            if dx == 0 or dy == 0:
+                turn = rng.choice([(1, 1), (-1, 1), (1, -1), (-1, -1)]) if rng.random() < 0.5 else (dy, dx) if rng.random() < 0.5 else (-dy, -dx)
+                dx, dy = turn
+            else:
+                dx, dy = rng.choice([(dx, 0), (0, dy)])
+        if len(pts) < 2:
+            continue
+        d.line(pts, fill=col + (alpha,), width=max(int(1.6 * u), 2), joint="curve")
+        ex, ey = pts[-1]
+        r = rng.choice([3.5, 4.5, 6]) * u
+        d.ellipse([ex - r, ey - r, ex + r, ey + r], outline=col + (min(alpha + 60, 220),), width=max(int(1.4 * u), 2))
+        d.ellipse([ex - r / 3, ey - r / 3, ex + r / 3, ey + r / 3], fill=col + (min(alpha + 90, 240),))
+
+    # HUD corner marks and tick rows.
+    m = int(54 * u)
+    L = int(86 * u)
+    c = BLUE + (150,)
+    wd = max(int(2 * u), 2)
+    for (ax, ay, sx, sy) in ((m, m, 1, 1), (W - m, m, -1, 1), (m, H - m, 1, -1), (W - m, H - m, -1, -1)):
+        d.line([(ax, ay + sy * L), (ax, ay), (ax + sx * L, ay)], fill=c, width=wd)
+    for i in range(0, 41):
+        x = W / 2 + (i - 20) * 14 * u
+        tl = (14 if i % 5 == 0 else 7) * u
+        d.line([(x, m), (x, m + tl)], fill=BLUE + (90 if i % 5 == 0 else 55,), width=max(int(u), 1))
+    return layer.resize((w, h), Image.LANCZOS)
+
+
 def scene(w, h, scale, top=0.16):
     img = gradient(w, h)
     lk = lockup(int(h * scale))
-    img.alpha_composite(lk, ((w - lk.width) // 2, int(h * top)))
-    d = ImageDraw.Draw(img)
-    f = font(FONT_REG, max(int(h * 0.018), 9))
-    t = "AouateOS 0.1"
-    d.text(((w - f.getlength(t)) // 2, int(h * 0.94)), t, font=f, fill=(90, 105, 140))
+    pos = ((w - lk.width) // 2, int(h * top))
+    # No text at the bottom: the desktop panel covers it.
+    img.alpha_composite(tech_layer(w, h, (pos[0], pos[1], pos[0] + lk.width, pos[1] + lk.height)))
+    # Soft glow behind the logo, then the logo.
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse([pos[0] - lk.height, pos[1] - lk.height // 2, pos[0] + lk.width + lk.height, pos[1] + lk.height * 3 // 2],
+                                 fill=(59, 110, 246, 34))
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(max(h // 40, 4))))
+    img.alpha_composite(lk, pos)
+    # Vignette keeps the edges dark so icons and the panel stay readable.
+    vig = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(vig).ellipse([-w * 0.25, -h * 0.35, w * 1.25, h * 1.35], fill=255)
+    vig = vig.filter(ImageFilter.GaussianBlur(max(w // 10, 8)))
+    dark = Image.new("RGBA", (w, h), (4, 7, 18, 255))
+    img = Image.composite(img, dark, vig.point(lambda v: 90 + v * 165 // 255))
     return img.convert("RGB")
 
 

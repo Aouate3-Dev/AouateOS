@@ -59,7 +59,9 @@ for dir in "$ROOT"/packaging/*/; do
     # Stamp the version for aouateos-info.
     if [ "$name" = "$DISTRO_ID-base" ]; then
         mkdir -p "$stage/usr/share/$DISTRO_ID"
-        printf '%s %s\n' "$DISTRO_NAME" "$DISTRO_VERSION" > "$stage/usr/share/$DISTRO_ID/version"
+        # Build id: set by the updater, else the git commit, else today's date.
+        build=${AOUATEOS_BUILD_ID:-$(git -C "$ROOT" rev-parse --short=8 HEAD 2>/dev/null || date +%Y%m%d)}
+        printf '%s %s (build %s)\n' "$DISTRO_NAME" "$DISTRO_VERSION" "$build" > "$stage/usr/share/$DISTRO_ID/version"
     fi
 
     dpkg-deb --root-owner-group -Zxz --build "$stage" "$OUT/" >/dev/null
