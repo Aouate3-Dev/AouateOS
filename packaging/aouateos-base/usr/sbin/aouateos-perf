@@ -62,6 +62,11 @@ apply_live() {
 case "${1:-status}" in
 status)
     if is_on; then echo "state=on"; else echo "state=off"; fi
+    echo "kernel=$(uname -r)"
+    cfg=/boot/config-$(uname -r)
+    echo "hz=$(sed -n 's/^CONFIG_HZ=//p' "$cfg" 2>/dev/null)"
+    echo "preempt=$(sed -n 's/^CONFIG_PREEMPT_\(RT\|DYNAMIC\|LAZY\)=y/\1/p; s/^CONFIG_PREEMPT=y/FULL/p; s/^CONFIG_PREEMPT_VOLUNTARY=y/VOLUNTARY/p' "$cfg" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')"
+    echo "bbr_version=$(modinfo -F version tcp_bbr 2>/dev/null)"
     echo "congestion=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)"
     echo "qdisc=$(cat /proc/sys/net/core/default_qdisc 2>/dev/null)"
     echo "thp=$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"

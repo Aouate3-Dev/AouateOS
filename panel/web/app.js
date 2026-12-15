@@ -1100,7 +1100,7 @@ PAGES.kernel = el => {
       h("div", { class: "gap" }),
       h("div", { class: "card" }, h("div", { class: "row sp" }, h("strong", null, "Performance tuning"), badge(pf.state === "on" ? "on" : "off", pf.state === "on" ? "ok" : "warn")),
         h("p", { class: "muted", style: "font-size:.9rem" }, "A CachyOS-style set of tweaks on Debian's own kernel: BBR network congestion control, bigger write buffers, less eager cache dropping, the best I/O scheduler for each drive (NVMe, SSD, hard disk), huge pages only when programs ask, faster shutdown. Security mitigations stay on."),
-        pf.state === "on" ? h("p", { class: "mono muted", style: "font-size:.8rem" }, `network: ${pf.congestion || "?"}/${pf.qdisc || "?"} · huge pages: ${pf.thp || "?"}`) : null,
+        pf.state === "on" ? h("p", { class: "mono muted", style: "font-size:.8rem" }, `network: ${pf.congestion || "?"}${pf.bbr_version ? " v" + pf.bbr_version : ""}/${pf.qdisc || "?"} · huge pages: ${pf.thp || "?"}${pf.hz ? " · timer " + pf.hz + " Hz" : ""}${pf.preempt ? " · preemption " + pf.preempt.toLowerCase() : ""}`) : null,
         h("button", { class: pf.state === "on" ? "" : "primary", onclick: async () => { await act(() => api("/api/perf", { state: pf.state === "on" ? "off" : "on" }), pf.state === "on" ? "Turned off" : "Turned on"); load(); } }, pf.state === "on" ? "Turn off" : "Turn on")),
       h("p", { class: "muted", style: "font-size:.85rem" }, "The choice is kept across kernel updates. Both kernels stay installed, so you can also pick one in the boot menu under Advanced options."));
   });

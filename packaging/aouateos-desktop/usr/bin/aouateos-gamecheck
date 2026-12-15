@@ -44,7 +44,7 @@ if have mokutil; then
     sb=$(mokutil --sb-state 2>/dev/null | head -n1)
     ok "Secure Boot: ${sb:-unknown}"
 fi
-case "$(uname -r)" in *-rt-*) warn "real-time kernel ($(uname -r)): fine for audio and control work, but the normal kernel is the better choice for games" ;; *) ok "kernel $(uname -r)" ;; esac
+case "$(uname -r)" in *-rt-*) warn "real-time kernel ($(uname -r)): fine for audio and control work, but the normal kernel is the better choice for games" ;; *xanmod*) ok "kernel $(uname -r) (XanMod, tuned for desktops and games)" ;; *) ok "kernel $(uname -r)" ;; esac
 echo
 echo "Anti-cheat: games that use kernel-level anti-cheat (for example Valorant, some Call of Duty and Fortnite builds) do not run on Linux."
 echo "Easy Anti-Cheat and BattlEye titles work only when the developer enabled Linux support; check areweanticheatyet.com."
