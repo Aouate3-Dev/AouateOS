@@ -372,6 +372,18 @@ shows it when the battery does. On the first login of an XFCE laptop the screen 
 sooner on battery (changes you make later in Power Manager are kept). `laptop off` returns to the server
 defaults.
 
+## Software sources
+
+The panel's **Software sources** page (or `aouateos-sources`) manages where packages come from without
+editing files: turn Debian's `contrib`, `non-free` and `non-free-firmware` on or off, change the download
+server (mirror; security updates always stay on security.debian.org), switch trixie-backports on or off
+(nothing installs from it unless asked for by name), and turn the sources that toolkits added (Tailscale,
+Visual Studio Code, Claude Desktop and so on) on or off. Every change keeps a copy of the old files in
+`/var/backups/aouateos-sources` and is checked with `apt-get update`; if apt can't use the result, the old
+files come back. A machine that still has the old one-line `/etc/apt/sources.list` gets a Convert button.
+Adding a new third-party repository is deliberately not here: a repository can replace any package, so
+only the toolkits you install add them.
+
 ## Dark mode
 
 XFCE is dark by default on the first login. `aouateos-theme` (or **Settings, Personal, Dark or light mode**)

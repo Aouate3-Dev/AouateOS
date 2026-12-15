@@ -1,0 +1,386 @@
+#!/usr/bin/python3
+"""aouateos-sources: software sources (apt repositories) without editing files.
+
+  aouateos-sources status                      key=value lines
+  sudo aouateos-sources component NAME on|off  contrib, non-free or non-free-firmware
+  sudo aouateos-sources mirror URL|default     where Debian packages come from
+  sudo aouateos-sources backports on|off       trixie-backports (never installed unless asked for)
+  sudo aouateos-sources source FILE on|off     switch a third-party source on or off
+  sudo aouateos-sources convert                old /etc/apt/sources.list to the modern format
+  sudo aouateos-sources refresh                apt-get update
+
+Every change keeps a copy of the old files in /var/backups/aouateos-sources and
+is checked with apt-get update; if apt then fails, the old files come back.
+Third-party repositories (and their signing keys) are added by the toolkits that
+need them, not from here: a repository can replace any package on the system.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+APT = os.environ.get("AOUATEOS_APT_DIR", "/etc/apt")
+BACKUPS = os.environ.get("AOUATEOS_SOURCES_BACKUPS", "/var/backups/aouateos-sources")
+SKIP_UPDATE = os.environ.get("AOUATEOS_SOURCES_NOUPDATE") == "1"
+DEFAULT_MIRROR = "https://deb.debian.org/debian"
+COMPONENTS = ("contrib", "non-free", "non-free-firmware")
+MIRROR_RE = re.compile(r"^https?://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?(/[A-Za-z0-9._~/+-]*)?$")
+FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(sources|list)$")
+DISABLED_MARK = "# disabled by aouateos: "
+
+
+def die(msg):
+    print("aouateos-sources: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def need_root():
+    if os.geteuid() != 0 and "AOUATEOS_APT_DIR" not in os.environ:
+        die("run with sudo")
+
+
+def d_dir():
+    return os.path.join(APT, "sources.list.d")
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def write(path, text):
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+# ---- deb822 ---------------------------------------------------------------
+
+def blocks(text):
+    """Split a .sources file into stanzas (lists of lines), keeping comments."""
+    out, cur = [], []
+    for line in text.split("\n"):
+        if line.strip() == "":
+            if cur:
+                out.append(cur)
+                cur = []
+        else:
+            cur.append(line)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def join(bl):
+    return "\n\n".join("\n".join(b) for b in bl) + "\n"
+
+
+def field(block, key):
+    for line in block:
+        if line.startswith("#") or line.startswith(" "):
+            continue
+        k, _, v = line.partition(":")
+        if k.strip().lower() == key.lower():
+            return v.strip()
+    return None
+
+
+def set_field(block, key, value):
+    for i, line in enumerate(block):
+        if line.startswith("#") or line.startswith(" "):
+            continue
+        k, _, _ = line.partition(":")
+        if k.strip().lower() == key.lower():
+            block[i] = "%s: %s" % (key, value)
+            return
+    block.append("%s: %s" % (key, value))
+
+
+def is_security(block):
+    uris = field(block, "URIs") or ""
+    suites = field(block, "Suites") or ""
+    return "security.debian.org" in uris or all(s.endswith("-security") for s in suites.split() or [""])
+
+
+def is_backports(block):
+    return "backports" in (field(block, "Suites") or "")
+
+
+def is_debian(block):
+    return "debian" in (field(block, "URIs") or "") and "main" in (field(block, "Components") or "").split()
+
+
+def sources_files():
+    try:
+        names = sorted(os.listdir(d_dir()))
+    except OSError:
+        return []
+    return [os.path.join(d_dir(), n) for n in names if n.endswith(".sources") or n.endswith(".list")]
+
+
+def main_file():
+    p = os.path.join(d_dir(), "debian.sources")
+    if os.path.exists(p):
+        return p
+    for f in sources_files():
+        if f.endswith(".sources"):
+            for b in blocks(read(f)):
+                if is_debian(b) and not is_backports(b):
+                    return f
+    return None
+
+
+def legacy_debian():
+    """True when the Debian sources are still in the old one-line sources.list."""
+    return bool(re.search(r"^\s*deb\s+\S*debian", read(os.path.join(APT, "sources.list")), re.M))
+
+
+# ---- backup, apply, check -------------------------------------------------
+
+def backup():
+    os.makedirs(BACKUPS, exist_ok=True)
+    dest = tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=BACKUPS)
+    sl = os.path.join(APT, "sources.list")
+    if os.path.exists(sl):
+        shutil.copy2(sl, dest)
+    d = os.path.join(dest, "sources.list.d")
+    if os.path.isdir(d_dir()):
+        shutil.copytree(d_dir(), d)
+    try:
+        old = sorted(os.listdir(BACKUPS))
+        for n in old[:-10]:
+            shutil.rmtree(os.path.join(BACKUPS, n), ignore_errors=True)
+    except OSError:
+        pass
+    return dest
+
+
+def restore(dest):
+    sl = os.path.join(dest, "sources.list")
+    if os.path.exists(sl):
+        shutil.copy2(sl, os.path.join(APT, "sources.list"))
+    shutil.rmtree(d_dir(), ignore_errors=True)
+    if os.path.isdir(os.path.join(dest, "sources.list.d")):
+        shutil.copytree(os.path.join(dest, "sources.list.d"), d_dir())
+
+
+def refresh():
+    if SKIP_UPDATE:
+        return True
+    return subprocess.run(["apt-get", "update", "-q"]).returncode == 0
+
+
+def change(fn):
+    """Run fn() to edit the files, then check apt still works; undo if it does not."""
+    need_root()
+    dest = backup()
+    try:
+        fn()
+    except SystemExit:
+        restore(dest)
+        raise
+    if not refresh():
+        restore(dest)
+        refresh()
+        die("apt could not use the new settings, so the old ones were put back")
+    print("done")
+
+
+# ---- actions ----------------------------------------------------------------
+
+def status():
+    mf = main_file()
+    if mf is None:
+        print("format=legacy" if legacy_debian() else "format=none")
+        print("components=")
+        print("mirror=")
+    else:
+        print("format=deb822")
+        bl = [b for b in blocks(read(mf)) if is_debian(b)]
+        on = set()
+        for b in bl:
+            on.update((field(b, "Components") or "").split())
+        print("components=" + " ".join(c for c in ("main",) + COMPONENTS if c in on))
+        mirror = ""
+        for b in bl:
+            if not is_security(b) and not is_backports(b):
+                mirror = (field(b, "URIs") or "").split()[0] if field(b, "URIs") else ""
+                break
+        print("mirror=" + mirror)
+    bp = os.path.join(d_dir(), "aouateos-backports.sources")
+    if os.path.exists(bp):
+        bl = blocks(read(bp))
+        print("backports=" + ("off" if bl and (field(bl[0], "Enabled") or "yes").lower() == "no" else "on"))
+    else:
+        print("backports=off")
+    for f in sources_files():
+        base = os.path.basename(f)
+        if f == mf or base == "aouateos-backports.sources":
+            continue
+        text = read(f)
+        if base.endswith(".sources"):
+            bl = blocks(text)
+            if not bl:
+                continue
+            uris = field(bl[0], "URIs") or ""
+            enabled = "no" if (field(bl[0], "Enabled") or "yes").lower() == "no" else "yes"
+        else:
+            m = re.search(r"^\s*(?:" + re.escape(DISABLED_MARK) + r")?deb\s+(?:\[[^\]]*\]\s+)?(\S+)", text, re.M)
+            uris = m.group(1) if m else ""
+            enabled = "yes" if re.search(r"^\s*deb\s", text, re.M) else "no"
+        print("source=%s|%s|%s" % (base, enabled, uris.split()[0] if uris else ""))
+
+
+def do_component(name, value):
+    if name not in COMPONENTS:
+        die("components you can change: " + ", ".join(COMPONENTS))
+    if value not in ("on", "off"):
+        die("use on or off")
+    mf = main_file()
+    if mf is None:
+        die("the Debian sources are not in the modern format yet; run: aouateos-sources convert")
+
+    def edit():
+        bl = blocks(read(mf))
+        for b in bl:
+            if not is_debian(b):
+                continue
+            comps = (field(b, "Components") or "").split()
+            if value == "on" and name not in comps:
+                comps.append(name)
+            if value == "off":
+                comps = [c for c in comps if c != name]
+            set_field(b, "Components", " ".join(comps))
+        write(mf, join(bl))
+    change(edit)
+
+
+def do_mirror(url):
+    if url == "default":
+        url = DEFAULT_MIRROR
+    url = url.rstrip("/")
+    if not MIRROR_RE.match(url):
+        die("that doesn't look like a mirror address (use http:// or https://host/path)")
+    mf = main_file()
+    if mf is None:
+        die("the Debian sources are not in the modern format yet; run: aouateos-sources convert")
+
+    def edit():
+        for path in (mf, os.path.join(d_dir(), "aouateos-backports.sources")):
+            if not os.path.exists(path):
+                continue
+            bl = blocks(read(path))
+            for b in bl:
+                if is_debian(b) and not is_security(b):
+                    set_field(b, "URIs", url)
+            write(path, join(bl))
+    change(edit)
+
+
+def do_backports(value):
+    if value not in ("on", "off"):
+        die("use on or off")
+    bp = os.path.join(d_dir(), "aouateos-backports.sources")
+    mf = main_file()
+
+    def edit():
+        if not os.path.exists(bp):
+            if value == "off":
+                return
+            if mf is None:
+                die("the Debian sources are not in the modern format yet; run: aouateos-sources convert")
+            src = next((b for b in blocks(read(mf)) if is_debian(b) and not is_security(b)), None)
+            if src is None:
+                die("no Debian source to copy settings from")
+            nb = ["# Added from the Software sources page. Nothing is installed from backports",
+                  "# unless asked for by name: apt install -t trixie-backports PACKAGE"]
+            for k in ("Types", "URIs"):
+                nb.append("%s: %s" % (k, field(src, k) or ("deb" if k == "Types" else DEFAULT_MIRROR)))
+            nb.append("Suites: trixie-backports")
+            nb.append("Components: main contrib non-free-firmware")
+            nb.append("Signed-By: " + (field(src, "Signed-By") or "/usr/share/keyrings/debian-archive-keyring.pgp"))
+            write(bp, "\n".join(nb) + "\n")
+            return
+        bl = blocks(read(bp))
+        for b in bl:
+            set_field(b, "Enabled", "yes" if value == "on" else "no")
+        write(bp, join(bl))
+    change(edit)
+
+
+def do_source(name, value):
+    if not FILE_RE.match(name):
+        die("bad file name")
+    if value not in ("on", "off"):
+        die("use on or off")
+    path = os.path.join(d_dir(), name)
+    mf = main_file()
+    if not os.path.exists(path):
+        die("no such source: " + name)
+    if path == mf or name == "aouateos-backports.sources":
+        die("use the components and backports settings for the Debian sources")
+
+    def edit():
+        text = read(path)
+        if name.endswith(".sources"):
+            bl = blocks(text)
+            for b in bl:
+                set_field(b, "Enabled", "yes" if value == "on" else "no")
+            write(path, join(bl))
+            return
+        lines = text.split("\n")
+        for i, line in enumerate(lines):
+            if value == "off" and re.match(r"^\s*deb(-src)?\s", line):
+                lines[i] = DISABLED_MARK + line
+            if value == "on" and line.startswith(DISABLED_MARK):
+                lines[i] = line[len(DISABLED_MARK):]
+        write(path, "\n".join(lines))
+    change(edit)
+
+
+def do_convert():
+    need_root()
+    if main_file() is not None and not legacy_debian():
+        die("the Debian sources are already in the modern format")
+    if not legacy_debian():
+        die("no old-style Debian sources found")
+
+    def edit():
+        r = subprocess.run(["apt", "modernize-sources", "-y"], capture_output=True, text=True)
+        if r.returncode != 0:
+            die("could not convert: " + (r.stderr.strip() or r.stdout.strip() or "apt modernize-sources failed"))
+    change(edit)
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    if cmd == "status":
+        status()
+    elif cmd == "component" and len(argv) == 3:
+        do_component(argv[1], argv[2])
+    elif cmd == "mirror" and len(argv) == 2:
+        do_mirror(argv[1])
+    elif cmd == "backports" and len(argv) == 2:
+        do_backports(argv[1])
+    elif cmd == "source" and len(argv) == 3:
+        do_source(argv[1], argv[2])
+    elif cmd == "convert":
+        do_convert()
+    elif cmd == "refresh":
+        need_root()
+        sys.exit(0 if refresh() else 1)
+    else:
+        print(__doc__.strip())
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

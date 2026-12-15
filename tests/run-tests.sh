@@ -135,6 +135,7 @@ pass "python syntax (${#pys[@]} files)"
 # Desktop Settings app: its logic and layout code with GTK stood in for, and
 # the user-accounts helper against fake account files.
 if out=$(python3 -I tests/settings-app-test.py 2>&1); then pass "settings app (no display)"; else bad "settings app: $out"; fi
+if out=$(timeout 60 tests/sources-test.sh 2>&1); then pass "software sources"; else bad "software sources: $out"; fi
 if out=$(timeout 60 tests/theme-test.sh 2>&1); then pass "dark mode switch"; else bad "dark mode switch: $out"; fi
 if [ "$(id -u)" = 0 ]; then
     if out=$(timeout 60 tests/users-helper-test.sh 2>&1); then pass "user accounts helper"; else bad "user accounts helper: $out"; fi

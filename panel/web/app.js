@@ -59,6 +59,7 @@ const ICONS = {
   apps: "M4 4h7v7H4z|M13 4h7v7h-7z|M4 13h7v7H4z|M16.5 13v7|M13 16.5h7",
   services: "M22 12h-4l-3 9L9 3l-3 9H2",
   firewall: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z|M9 12l2 2 4-4",
+  sources: "M21 8l-9-5-9 5v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8",
   updates: "M21 12a9 9 0 0 1-15.5 6.2|M3 12A9 9 0 0 1 18.5 5.8|M18 2v4h-4|M6 22v-4h4",
   backups: "M3 4h18v4H3z|M5 8v12h14V8|M10 12h4",
   cbackups: "M3 5h18v11H3z|M8 20h8|M12 16v4",
@@ -202,7 +203,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["fm", "File manager"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["backups", "Backups"], ["cbackups", "Computer backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["sources", "Software sources"], ["backups", "Backups"], ["cbackups", "Computer backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -961,6 +962,52 @@ PAGES.terminal = el => {
   };
   load();
   return stop;
+};
+
+PAGES.sources = el => {
+  const COMP = [
+    ["contrib", "contrib", "Free software that needs non-free parts to work, for example the Steam installer."],
+    ["non-free", "non-free", "Proprietary software, for example the NVIDIA driver."],
+    ["non-free-firmware", "non-free-firmware", "Firmware for Wi-Fi, graphics and other hardware."],
+  ];
+  const load = live(el, 60000, async () => {
+    const d = await api("/api/sources"), on = new Set(d.components || []);
+    const job = (body, title) => startJob("/api/sources", body, title, load);
+    const toggle = (c, label, blurb) => h("div", { class: "toolbar" },
+      h("div", { class: "grow" }, h("strong", null, label), h("div", { class: "muted", style: "font-size:.85rem" }, blurb)),
+      h("button", { class: on.has(c) ? "primary" : "", disabled: on.has(c), onclick: () => job({ action: "component", name: c, value: "on" }, `Turning on ${label}`) }, "On"),
+      h("button", { class: on.has(c) ? "" : "primary", disabled: !on.has(c), onclick: () => confirmBox(`Turn off ${label}?`, "Software that came from it stays installed but will not get updates.", "Turn off", () => job({ action: "component", name: c, value: "off" }, `Turning off ${label}`), true) }, "Off"));
+    const mirror = h("input", { type: "text", placeholder: "https://mirror.example.org/debian", value: d.mirror || "", style: "min-width:260px" });
+    const others = d.sources || [];
+    put(el, h("h1", null, "Software sources"),
+      h("p", { class: "sub" }, "Where this machine gets its software. Every change is checked with a package list refresh and undone if apt can't use it. Old files are kept in /var/backups/aouateos-sources."),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      d.format === "legacy" ? h("div", { class: "card" }, h("h2", null, "Old source file format"),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "The Debian sources are still in the old one-line /etc/apt/sources.list. Convert them to the modern format to manage them here."),
+        h("button", { class: "primary", onclick: () => confirmBox("Convert the sources?", "apt rewrites the file in the modern format and keeps the old one as a backup.", "Convert", () => job({ action: "convert" }, "Converting software sources")) }, "Convert")) : null,
+      d.format === "none" ? h("div", { class: "banner" }, "No Debian software source was found. A reboot runs the first-boot repair, or add the Debian sources by hand.") : null,
+      d.format === "deb822" ? h("div", { class: "grid g2" },
+        h("div", { class: "card" }, h("h2", null, "Debian components"), h("p", { class: "muted", style: "font-size:.9rem" }, "main is always on. The others add software that is not fully free."),
+          COMP.map(([c, l, b]) => toggle(c, l, b))),
+        h("div", { class: "card" }, h("h2", null, "Download server (mirror)"),
+          h("p", { class: "muted", style: "font-size:.9rem" }, "Security updates always come from security.debian.org. The default is deb.debian.org, which picks a nearby server."),
+          field("Address", mirror),
+          h("div", { class: "row wrap", style: "margin-top:8px" },
+            h("button", { class: "primary", onclick: () => job({ action: "mirror", value: mirror.value.trim() }, "Changing the download server") }, "Use this address"),
+            h("button", { onclick: () => job({ action: "mirror", value: "default" }, "Using the default download server") }, "Use the default"))),
+        h("div", { class: "card" }, h("h2", null, "Backports"),
+          h("p", { class: "muted", style: "font-size:.9rem" }, "Newer versions of some software for Debian 13. Nothing installs from backports unless you ask for it by name."),
+          h("div", { class: "row wrap" },
+            h("button", { class: d.backports === "on" ? "primary" : "", disabled: d.backports === "on", onclick: () => job({ action: "backports", value: "on" }, "Turning on backports") }, "On"),
+            h("button", { class: d.backports === "on" ? "" : "primary", disabled: d.backports !== "on", onclick: () => job({ action: "backports", value: "off" }, "Turning off backports") }, "Off"))),
+        h("div", { class: "card" }, h("h2", null, "Package lists"), h("p", { class: "muted", style: "font-size:.9rem" }, "Download the newest package lists from every source that is on."),
+          h("button", { onclick: () => job({ action: "refresh" }, "Refreshing package lists") }, "Refresh now"))) : null,
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("h2", null, "Other software sources"),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "Added by toolkits and apps (Tailscale, Visual Studio Code, Claude Desktop and others). A source can replace any package on this machine, so new ones are added only by an install you run yourself. Turning one off stops its updates and keeps the software."),
+        table(["Source", "Address", ""], others.map(x => h("tr", null, h("td", null, x.name), h("td", { class: "mono" }, x.url),
+          h("td", null, h("button", { class: x.enabled ? "" : "primary", onclick: () => job({ action: "source", name: x.name, value: x.enabled ? "off" : "on" }, `${x.enabled ? "Turning off" : "Turning on"} ${x.name}`) }, x.enabled ? "Turn off" : "Turn on")))), "No other sources.")));
+  });
 };
 
 PAGES.settings = el => {
