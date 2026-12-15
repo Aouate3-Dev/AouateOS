@@ -19,6 +19,8 @@ for f in ["iso/config/includes.binary/isolinux/splash.png", "iso/config/includes
 theme = open(f"{base}/boot/grub/themes/aouateos/theme.txt").read()
 assert 'desktop-image: "background.png"' in theme
 assert 'GRUB_DISTRIBUTOR="AouateOS"' in open(f"{base}/etc/default/grub.d/90-aouateos.cfg").read()
+assert 'GRUB_BACKGROUND="/boot/grub/themes/aouateos/background.png"' in open(f"{base}/etc/default/grub.d/90-aouateos.cfg").read()
+assert os.path.exists(f"{base}/boot/grub/themes/aouateos/background.png")
 assert "plymouth-set-default-theme aouateos" in open(f"{base}/DEBIAN/postinst").read()
 assert "AouateOS" in open(f"{base}/usr/lib/aouateos/branding/issue").read()
 plym = open(f"{base}/usr/share/plymouth/themes/aouateos/aouateos.plymouth").read()
