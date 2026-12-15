@@ -11,6 +11,8 @@ submenu 'Advanced options for AouateOS' \$menuentry_id_option 'gnulinux-advanced
 	}
 	menuentry 'AouateOS, with Linux 6.12.121+deb13-amd64' --class gnu \$menuentry_id_option 'gnulinux-6.12.121+deb13-amd64-advanced-$U' {
 	}
+	menuentry 'AouateOS, with Linux 6.17.4-x64v3-xanmod1' --class gnu \$menuentry_id_option 'gnulinux-6.17.4-x64v3-xanmod1-advanced-$U' {
+	}
 	menuentry 'AouateOS, with Linux 6.12.74+deb13-amd64' --class gnu \$menuentry_id_option 'gnulinux-6.12.74+deb13-amd64-advanced-$U' {
 	}
 	menuentry 'AouateOS, with Linux 6.12.121+deb13-amd64 (recovery mode)' \$menuentry_id_option 'gnulinux-6.12.121+deb13-amd64-recovery-$U' {
@@ -28,6 +30,11 @@ if [ "$(id -u)" = 0 ]; then
     "$K" set rt >/dev/null
     chk "rt picks the rt kernel" 'grep -q "gnulinux-advanced-$U>gnulinux-6.12.121+deb13-rt-amd64-advanced-$U" "$OUT"'
     chk "choice remembered" '[ "$(cat "$T/choice")" = rt ] && [ -n "$("$K" status | grep "^chosen=rt")" ]'
+    AOUATEOS_SECUREBOOT=off AOUATEOS_CPU_LEVEL=3 "$K" set xanmod >/dev/null
+    chk "xanmod picks the xanmod kernel" 'grep -q "gnulinux-advanced-$U>gnulinux-6.17.4-x64v3-xanmod1-advanced-$U" "$OUT"'
+    chk "xanmod package follows the CPU level" '[ "$(AOUATEOS_CPU_LEVEL=3 "$K" status | grep "^xanmod_package=")" = xanmod_package=linux-xanmod-x64v3 ]'
+    chk "standard still skips xanmod" '"$K" set standard >/dev/null; ! grep -q xanmod "$OUT"'
+    chk "secure boot blocks xanmod" '! AOUATEOS_SECUREBOOT=on "$K" set xanmod 2>/dev/null'
     "$K" set auto >/dev/null
     chk "auto removes the override" '[ ! -e "$OUT" ]'
 fi

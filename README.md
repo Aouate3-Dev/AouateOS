@@ -563,7 +563,12 @@ AouateOS boots Debian's standard kernel. The **Kernel** page (or
 `sudo aouateos-kernel set standard|rt|auto`) switches between it and the real-time
 (PREEMPT_RT) kernel, installing it if needed. The standard kernel is faster for the desktop,
 games, VMs and builds; real-time suits audio and machine-control work. The choice survives
-kernel updates, and both stay in the boot menu.
+kernel updates, and both stay in the boot menu. A third choice, **XanMod**, is a
+performance-tuned kernel from the third-party XanMod apt repository (the matching
+`linux-xanmod-x64v1..v4` build for your CPU is picked automatically; the signing key is
+downloaded, checked to be XanMod's and its fingerprint printed). XanMod kernels aren't
+signed for Secure Boot, so the tool refuses to switch while Secure Boot is on. To go back:
+`sudo aouateos-kernel set standard` (and `sudo apt remove 'linux-xanmod-*'` to free the space).
 
 Every install gets compressed swap in RAM (zram, zstd, half of RAM) with `vm.swappiness=100`
 and `vm.page-cluster=0`, which keeps small-memory laptops responsive and spares the SSD.

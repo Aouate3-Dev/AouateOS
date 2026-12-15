@@ -32,9 +32,9 @@ func (s *Server) handleKernelSet(w http.ResponseWriter, r *http.Request, ss *ses
 		return
 	}
 	switch in.Flavour {
-	case "standard", "rt", "auto":
+	case "standard", "rt", "xanmod", "auto":
 	default:
-		fail(w, 400, "choose standard, rt or auto")
+		fail(w, 400, "choose standard, rt, xanmod or auto")
 		return
 	}
 	s.startJob(w, r, ss, "kernel", "Kernel: "+in.Flavour, kernelTool, "set", in.Flavour)

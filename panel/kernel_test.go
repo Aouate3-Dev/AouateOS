@@ -33,6 +33,9 @@ func TestKernelAPI(t *testing.T) {
 	if !strings.Contains(snap(calls), kernelTool+" set standard") {
 		t.Errorf("tool not run:\n%s", snap(calls))
 	}
+	if w := do(h, "POST", "/api/kernel", `{"flavour":"xanmod"}`, hdr, c); w.Code != 200 {
+		t.Errorf("xanmod: %d %s", w.Code, w.Body)
+	}
 	for _, b := range []string{`{"flavour":"x;y"}`, `{"flavour":""}`} {
 		if w := do(h, "POST", "/api/kernel", b, hdr, c); w.Code != 400 {
 			t.Errorf("%s: %d", b, w.Code)

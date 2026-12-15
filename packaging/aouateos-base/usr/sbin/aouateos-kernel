@@ -1,10 +1,12 @@
 #!/bin/bash
 # aouateos-kernel: choose between Debian's standard kernel and the real-time (PREEMPT_RT) kernel.
 #   aouateos-kernel status            running kernel, installed kernels, chosen kernel
-#   aouateos-kernel set standard|rt|auto   install it if needed and boot it by default (needs root)
+#   aouateos-kernel set standard|rt|xanmod|auto   install it if needed and boot it by default (needs root)
 #   aouateos-kernel refresh           re-point the boot default after a kernel update
 # Standard: best speed for the desktop, games, VMs and builds.
 # Real-time: lowest delay, for audio work and motion/PLC-style control; costs some throughput.
+# XanMod: a performance-tuned kernel (CPU-level optimised builds, desktop/gaming patches) from the
+#   third-party XanMod apt repository. Not signed for Secure Boot, so Secure Boot must be off.
 set -u
 CHOICE=${AOUATEOS_KERNEL_CHOICE:-/etc/aouateos/kernel-flavour}
 GRUBD=${AOUATEOS_GRUB_D:-/etc/default/grub.d}
@@ -12,10 +14,48 @@ CFG=${AOUATEOS_GRUB_CFG:-/boot/grub/grub.cfg}
 ARCH=${AOUATEOS_KERNEL_ARCH:-$(dpkg --print-architecture 2>/dev/null || echo amd64)}
 OUT=$GRUBD/91-aouateos-kernel.cfg
 
-flavour_of() { case "$1" in *-rt-*) echo rt ;; *) echo standard ;; esac; }
-pkg_of() { if [ "$1" = rt ]; then echo "linux-image-rt-$ARCH"; else echo "linux-image-$ARCH"; fi; }
-chosen() { local c; c=$(cat "$CHOICE" 2>/dev/null); case "$c" in standard | rt) echo "$c" ;; *) echo auto ;; esac; }
-installed() { dpkg -s "$(pkg_of "$1")" 2>/dev/null | grep -q '^Status: install ok installed'; }
+flavour_of() { case "$1" in *xanmod*) echo xanmod ;; *-rt-*) echo rt ;; *) echo standard ;; esac; }
+
+# Highest x86-64 level the CPU supports (1-4), which picks the matching XanMod build.
+cpu_level() {
+    [ -n "${AOUATEOS_CPU_LEVEL:-}" ] && { echo "$AOUATEOS_CPU_LEVEL"; return; }
+    local l
+    for l in 4 3 2; do
+        /lib64/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q "x86-64-v$l (supported" && { echo "$l"; return; }
+    done
+    echo 1
+}
+pkg_of() {
+    case "$1" in
+    rt) echo "linux-image-rt-$ARCH" ;;
+    xanmod) echo "linux-xanmod-x64v$(cpu_level)" ;;
+    *) echo "linux-image-$ARCH" ;;
+    esac
+}
+chosen() { local c; c=$(cat "$CHOICE" 2>/dev/null); case "$c" in standard | rt | xanmod) echo "$c" ;; *) echo auto ;; esac; }
+installed() {
+    if [ "$1" = xanmod ]; then dpkg -l 'linux-xanmod-*' 2>/dev/null | grep -q '^ii'; return; fi
+    dpkg -s "$(pkg_of "$1")" 2>/dev/null | grep -q '^Status: install ok installed'
+}
+secureboot_on() {
+    [ -n "${AOUATEOS_SECUREBOOT:-}" ] && { [ "$AOUATEOS_SECUREBOOT" = on ]; return; }
+    [ -d /sys/firmware/efi ] && command -v mokutil >/dev/null 2>&1 && mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"
+}
+
+add_xanmod_repo() {
+    local key=/etc/apt/keyrings/xanmod-archive-keyring.gpg tmp codename
+    mkdir -p /etc/apt/keyrings
+    if [ ! -s "$key" ]; then
+        tmp=$(mktemp)
+        curl -fsSL https://dl.xanmod.org/archive.key | gpg --dearmor >"$tmp" 2>/dev/null && [ -s "$tmp" ] || { rm -f "$tmp"; echo "couldn't download the XanMod signing key" >&2; return 1; }
+        gpg --show-keys --with-colons "$tmp" 2>/dev/null | grep -q "kernel@xanmod.org" || { rm -f "$tmp"; echo "the downloaded key is not XanMod's" >&2; return 1; }
+        install -m 0644 "$tmp" "$key"; rm -f "$tmp"
+        echo "Trusting XanMod signing key: $(gpg --show-keys --with-colons "$key" 2>/dev/null | awk -F: '/^fpr/ {print $10; exit}')"
+    fi
+    codename=$(. /etc/os-release 2>/dev/null; echo "${VERSION_CODENAME:-trixie}")
+    printf 'deb [signed-by=%s] http://deb.xanmod.org %s main\n' "$key" "$codename" >/etc/apt/sources.list.d/xanmod-release.list
+    apt-get update -q || return 1
+}
 
 status() {
     echo "running=$(uname -r)"
@@ -23,6 +63,9 @@ status() {
     echo "chosen=$(chosen)"
     echo "standard_installed=$(installed standard && echo yes || echo no)"
     echo "rt_installed=$(installed rt && echo yes || echo no)"
+    echo "xanmod_installed=$(installed xanmod && echo yes || echo no)"
+    echo "xanmod_package=$(pkg_of xanmod)"
+    echo "secureboot=$(secureboot_on && echo on || echo off)"
 }
 
 # Write the GRUB default for the chosen flavour: the newest installed version of it.
@@ -33,6 +76,7 @@ refresh() {
     local sub entry
     sub=$(grep -o "gnulinux-advanced-[0-9a-f-]*" "$CFG" | head -n1)
     if [ "$c" = rt ]; then pat="gnulinux-[^']*-rt-$ARCH-advanced-[0-9a-f-]*"
+    elif [ "$c" = xanmod ]; then pat="gnulinux-[^']*xanmod[^']*-advanced-[0-9a-f-]*"
     else pat="gnulinux-[^']*[0-9]-$ARCH-advanced-[0-9a-f-]*"; fi
     entry=$(grep -o "$pat" "$CFG" | sort -u | sort -V | tail -n1)
     if [ -z "$sub" ] || [ -z "$entry" ]; then rm -f "$OUT"; return 0; fi
@@ -51,11 +95,19 @@ case "${1:-status}" in
 status) status ;;
 set)
     want=${2:-}
-    case "$want" in standard | rt | auto) ;; *) echo "usage: aouateos-kernel set standard|rt|auto" >&2; exit 2 ;; esac
+    case "$want" in standard | rt | xanmod | auto) ;; *) echo "usage: aouateos-kernel set standard|rt|xanmod|auto" >&2; exit 2 ;; esac
     [ "$(id -u)" = 0 ] || { echo "needs root" >&2; exit 1; }
+    if [ "$want" = xanmod ]; then
+        [ "$ARCH" = amd64 ] || { echo "XanMod is only built for 64-bit PCs (amd64)" >&2; exit 1; }
+        if secureboot_on; then
+            echo "Secure Boot is on, and XanMod kernels aren't signed for it: the computer would refuse to start them. Turn Secure Boot off in the BIOS first." >&2
+            exit 1
+        fi
+    fi
     if [ "$want" != auto ] && ! installed "$want" && [ -z "${AOUATEOS_KERNEL_NOUPDATE:-}" ]; then
         echo "Installing $(pkg_of "$want") ..."
         export DEBIAN_FRONTEND=noninteractive
+        if [ "$want" = xanmod ]; then add_xanmod_repo || exit 1; fi
         apt-get install -y -q "$(pkg_of "$want")" || { echo "couldn't install $(pkg_of "$want")" >&2; exit 1; }
     fi
     mkdir -p "$(dirname "$CHOICE")"; echo "$want" >"$CHOICE"
@@ -64,5 +116,5 @@ set)
     regen        # applies the new default
     echo "Done. Restart to boot the $want kernel (now running: $(uname -r))." ;;
 refresh) refresh; regen ;;
-*) echo "usage: aouateos-kernel status|set standard|rt|auto|refresh" >&2; exit 2 ;;
+*) echo "usage: aouateos-kernel status|set standard|rt|xanmod|auto|refresh" >&2; exit 2 ;;
 esac
