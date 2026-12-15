@@ -557,6 +557,18 @@ domains, so `virsh` and virt-manager still work on them.
 
 Not included: live migration between servers, since AouateOS is a single machine.
 
+## Kernel and memory
+
+AouateOS boots Debian's standard kernel. The **Kernel** page (or
+`sudo aouateos-kernel set standard|rt|auto`) switches between it and the real-time
+(PREEMPT_RT) kernel, installing it if needed. The standard kernel is faster for the desktop,
+games, VMs and builds; real-time suits audio and machine-control work. The choice survives
+kernel updates, and both stay in the boot menu.
+
+Every install gets compressed swap in RAM (zram, zstd, half of RAM) with `vm.swappiness=100`
+and `vm.page-cluster=0`, which keeps small-memory laptops responsive and spares the SSD.
+Edit `/etc/default/zramswap` to change it (the line `# aouateos` marks the default).
+
 ## Web names (HTTPS)
 
 **Web names** in the panel (or `sudo aouateos-proxy enable`) installs Caddy and

@@ -1,0 +1,68 @@
+#!/bin/bash
+# aouateos-kernel: choose between Debian's standard kernel and the real-time (PREEMPT_RT) kernel.
+#   aouateos-kernel status            running kernel, installed kernels, chosen kernel
+#   aouateos-kernel set standard|rt|auto   install it if needed and boot it by default (needs root)
+#   aouateos-kernel refresh           re-point the boot default after a kernel update
+# Standard: best speed for the desktop, games, VMs and builds.
+# Real-time: lowest delay, for audio work and motion/PLC-style control; costs some throughput.
+set -u
+CHOICE=${AOUATEOS_KERNEL_CHOICE:-/etc/aouateos/kernel-flavour}
+GRUBD=${AOUATEOS_GRUB_D:-/etc/default/grub.d}
+CFG=${AOUATEOS_GRUB_CFG:-/boot/grub/grub.cfg}
+ARCH=${AOUATEOS_KERNEL_ARCH:-$(dpkg --print-architecture 2>/dev/null || echo amd64)}
+OUT=$GRUBD/91-aouateos-kernel.cfg
+
+flavour_of() { case "$1" in *-rt-*) echo rt ;; *) echo standard ;; esac; }
+pkg_of() { if [ "$1" = rt ]; then echo "linux-image-rt-$ARCH"; else echo "linux-image-$ARCH"; fi; }
+chosen() { local c; c=$(cat "$CHOICE" 2>/dev/null); case "$c" in standard | rt) echo "$c" ;; *) echo auto ;; esac; }
+installed() { dpkg -s "$(pkg_of "$1")" 2>/dev/null | grep -q '^Status: install ok installed'; }
+
+status() {
+    echo "running=$(uname -r)"
+    echo "running_flavour=$(flavour_of "$(uname -r)")"
+    echo "chosen=$(chosen)"
+    echo "standard_installed=$(installed standard && echo yes || echo no)"
+    echo "rt_installed=$(installed rt && echo yes || echo no)"
+}
+
+# Write the GRUB default for the chosen flavour: the newest installed version of it.
+refresh() {
+    local c; c=$(chosen)
+    if [ "$c" = auto ]; then rm -f "$OUT"; return 0; fi
+    [ -f "$CFG" ] || return 0
+    local sub entry
+    sub=$(grep -o "gnulinux-advanced-[0-9a-f-]*" "$CFG" | head -n1)
+    if [ "$c" = rt ]; then pat="gnulinux-[^']*-rt-$ARCH-advanced-[0-9a-f-]*"
+    else pat="gnulinux-[^']*[0-9]-$ARCH-advanced-[0-9a-f-]*"; fi
+    entry=$(grep -o "$pat" "$CFG" | sort -u | sort -V | tail -n1)
+    if [ -z "$sub" ] || [ -z "$entry" ]; then rm -f "$OUT"; return 0; fi
+    mkdir -p "$GRUBD"
+    printf '# Written by aouateos-kernel (%s kernel)\nGRUB_DEFAULT="%s>%s"\n' "$c" "$sub" "$entry" >"$OUT"
+}
+
+regen() {
+    [ -n "${AOUATEOS_KERNEL_NOUPDATE:-}" ] && return 0
+    update-grub >/dev/null 2>&1 || true
+    [ -x /usr/lib/aouateos/grub-quiet.sh ] && /usr/lib/aouateos/grub-quiet.sh
+    return 0
+}
+
+case "${1:-status}" in
+status) status ;;
+set)
+    want=${2:-}
+    case "$want" in standard | rt | auto) ;; *) echo "usage: aouateos-kernel set standard|rt|auto" >&2; exit 2 ;; esac
+    [ "$(id -u)" = 0 ] || { echo "needs root" >&2; exit 1; }
+    if [ "$want" != auto ] && ! installed "$want" && [ -z "${AOUATEOS_KERNEL_NOUPDATE:-}" ]; then
+        echo "Installing $(pkg_of "$want") ..."
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get install -y -q "$(pkg_of "$want")" || { echo "couldn't install $(pkg_of "$want")" >&2; exit 1; }
+    fi
+    mkdir -p "$(dirname "$CHOICE")"; echo "$want" >"$CHOICE"
+    regen        # makes sure grub.cfg lists the new kernel
+    refresh
+    regen        # applies the new default
+    echo "Done. Restart to boot the $want kernel (now running: $(uname -r))." ;;
+refresh) refresh; regen ;;
+*) echo "usage: aouateos-kernel status|set standard|rt|auto|refresh" >&2; exit 2 ;;
+esac

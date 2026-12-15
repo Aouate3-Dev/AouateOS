@@ -1,0 +1,4 @@
+#!/bin/sh
+# After a kernel update, point the boot default at the newest kernel of the chosen kind.
+[ -x /usr/sbin/aouateos-kernel ] && [ -s /etc/aouateos/kernel-flavour ] && /usr/sbin/aouateos-kernel refresh >/dev/null 2>&1
+exit 0

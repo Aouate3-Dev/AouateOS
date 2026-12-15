@@ -139,6 +139,7 @@ if out=$(timeout 60 tests/sources-test.sh 2>&1); then pass "software sources"; e
 if out=$(timeout 60 tests/theme-test.sh 2>&1); then pass "dark mode switch"; else bad "dark mode switch: $out"; fi
 if out=$(timeout 60 tests/start-icon-test.sh 2>&1); then pass "start menu icon"; else bad "start menu icon: $out"; fi
 if out=$(timeout 60 tests/dictate-test.sh 2>&1); then pass "voice typing, window keys, webcam launcher"; else bad "voice typing: $out"; fi
+if out=$(timeout 60 tests/kernel-test.sh 2>&1); then pass "kernel choice"; else bad "kernel choice: $out"; fi
 if out=$(timeout 60 tests/grub-quiet-test.sh 2>&1); then pass "quiet GRUB menu"; else bad "quiet GRUB menu: $out"; fi
 if out=$(timeout 60 tests/ipoverlay-test.sh 2>&1); then pass "ip overlay"; else bad "ip overlay: $out"; fi
 if out=$(timeout 60 tests/fortune-test.sh 2>&1); then pass "login fortune"; else bad "login fortune: $out"; fi

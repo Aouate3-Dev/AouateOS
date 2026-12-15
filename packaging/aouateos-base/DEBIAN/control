@@ -7,7 +7,7 @@ Priority: optional
 Depends: nftables, systemd-resolved, iproute2, openssh-server, sudo, chrony,
  smartmontools, unattended-upgrades, apt-listchanges, curl, ca-certificates,
  gnupg, jq, htop, less, nano, fail2ban, python3-systemd, apparmor,
- apparmor-utils, libpam-pwquality, backintime-common, rsync, restic, btrfs-progs, cryptsetup, whiptail, pciutils, mokutil, openssl, git, ethtool, fortune-mod, fortunes-min, cowsay
+ apparmor-utils, libpam-pwquality, backintime-common, rsync, restic, btrfs-progs, cryptsetup, whiptail, pciutils, mokutil, openssl, git, ethtool, fortune-mod, fortunes-min, cowsay, zram-tools
 Description: AouateOS base system
  Branding, default-deny nftables firewall with per-feature presets,
  systemd-networkd host bridge (br0) conversion, automatic security

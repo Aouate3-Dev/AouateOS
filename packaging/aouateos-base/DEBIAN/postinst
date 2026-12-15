@@ -24,6 +24,16 @@ if [ "$1" = "configure" ]; then
     /usr/sbin/aouateos-hw apply >/dev/null 2>&1 || true
     systemctl enable aouateos-hostkeys.service fail2ban.service >/dev/null 2>&1 || true
 
+    # Compressed swap in RAM (zram): much snappier than disk swap when memory runs short, and
+    # it saves SSD wear. swappiness 100 is right *because* the swap is RAM; written only when
+    # zram is in use, and the user's own edits to /etc/default/zramswap are never overwritten.
+    if [ -f /etc/default/zramswap ] && ! grep -q aouateos /etc/default/zramswap; then
+        printf '# aouateos\nALGO=zstd\nPERCENT=50\n' > /etc/default/zramswap
+        printf '# AouateOS: swap lives in compressed RAM, so use it early and read it one page at a time.\nvm.swappiness = 100\nvm.page-cluster = 0\n' > /etc/sysctl.d/91-aouateos-zram.conf
+        systemctl enable zramswap.service >/dev/null 2>&1 || true
+        [ -d /run/systemd/system ] && systemctl restart zramswap.service >/dev/null 2>&1 || true
+    fi
+
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
         systemctl restart aouateos-firewall.service || true

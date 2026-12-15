@@ -203,7 +203,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["fm", "File manager"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["sources", "Software sources"], ["backups", "Backups"], ["cbackups", "Computer backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["kernel", "Kernel"], ["sources", "Software sources"], ["backups", "Backups"], ["cbackups", "Computer backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -1077,6 +1077,27 @@ PAGES.terminal = el => {
   };
   load();
   return stop;
+};
+
+PAGES.kernel = el => {
+  const load = live(el, 8000, async () => {
+    const d = await api("/api/kernel");
+    const rt = d.running_flavour === "rt";
+    const pick = (flavour, label) => async () => { await startJob("/api/kernel", { flavour }, label, load); };
+    const card = (flavour, title, text, installed) => h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("strong", null, title), d.chosen === flavour ? badge("chosen", "ok") : ((d.running_flavour === flavour && d.chosen === "auto") ? badge("running", "ok") : null)),
+      h("p", { class: "muted", style: "font-size:.9rem" }, text),
+      h("button", { class: d.chosen === flavour ? "" : "primary", onclick: () => confirmBox(`Use the ${title.toLowerCase()}?`, installed ? "It becomes the kernel the computer starts with. Restart to switch." : "It is downloaded and installed first, then becomes the kernel the computer starts with. Restart to switch.", "Use it", pick(flavour, "Kernel: " + title)) }, d.chosen === flavour ? "Re-apply" : (installed ? "Use this kernel" : "Install and use")));
+    put(el, h("h1", null, "Kernel"), h("p", { class: "sub" }, `Running ${d.running || "?"}`),
+      d.error ? h("div", { class: "banner" }, d.error) : null,
+      rt ? h("div", { class: "banner" }, "This computer is running the real-time kernel. It is built for the lowest delay, not the most speed. For a desktop, games, virtual machines and compiling, the standard kernel is faster.") : null,
+      h("div", { class: "grid g2" },
+        card("standard", "Standard kernel", "Debian's normal kernel. Best speed for the desktop, games, virtual machines, builds and file serving.", d.standard_installed === "yes"),
+        card("rt", "Real-time kernel", "PREEMPT_RT. Predictable, very short delays for audio work and machine control. Costs some throughput.", d.rt_installed === "yes")),
+      h("div", { class: "gap" }),
+      h("div", { class: "row wrap" }, h("button", { onclick: pick("auto", "Kernel: automatic") }, "Automatic (newest installed kernel)")),
+      h("p", { class: "muted", style: "font-size:.85rem" }, "The choice is kept across kernel updates. Both kernels stay installed, so you can also pick one in the boot menu under Advanced options."));
+  });
 };
 
 PAGES.sources = el => {
