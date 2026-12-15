@@ -1081,7 +1081,7 @@ PAGES.terminal = el => {
 
 PAGES.kernel = el => {
   const load = live(el, 8000, async () => {
-    const d = await api("/api/kernel");
+    const d = await api("/api/kernel"), pf = await api("/api/perf").catch(() => ({}));
     const rt = d.running_flavour === "rt";
     const pick = (flavour, label) => async () => { await startJob("/api/kernel", { flavour }, label, load); };
     const card = (flavour, title, text, installed) => h("div", { class: "card" },
@@ -1096,6 +1096,11 @@ PAGES.kernel = el => {
         card("rt", "Real-time kernel", "PREEMPT_RT. Predictable, very short delays for audio work and machine control. Costs some throughput.", d.rt_installed === "yes")),
       h("div", { class: "gap" }),
       h("div", { class: "row wrap" }, h("button", { onclick: pick("auto", "Kernel: automatic") }, "Automatic (newest installed kernel)")),
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("div", { class: "row sp" }, h("strong", null, "Performance tuning"), badge(pf.state === "on" ? "on" : "off", pf.state === "on" ? "ok" : "warn")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "A CachyOS-style set of tweaks on Debian's own kernel: BBR network congestion control, bigger write buffers, less eager cache dropping, the best I/O scheduler for each drive (NVMe, SSD, hard disk), huge pages only when programs ask, faster shutdown. Security mitigations stay on."),
+        pf.state === "on" ? h("p", { class: "mono muted", style: "font-size:.8rem" }, `network: ${pf.congestion || "?"}/${pf.qdisc || "?"} · huge pages: ${pf.thp || "?"}`) : null,
+        h("button", { class: pf.state === "on" ? "" : "primary", onclick: async () => { await act(() => api("/api/perf", { state: pf.state === "on" ? "off" : "on" }), pf.state === "on" ? "Turned off" : "Turned on"); load(); } }, pf.state === "on" ? "Turn off" : "Turn on")),
       h("p", { class: "muted", style: "font-size:.85rem" }, "The choice is kept across kernel updates. Both kernels stay installed, so you can also pick one in the boot menu under Advanced options."));
   });
 };

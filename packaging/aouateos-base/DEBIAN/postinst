@@ -34,6 +34,9 @@ if [ "$1" = "configure" ]; then
         [ -d /run/systemd/system ] && systemctl restart zramswap.service >/dev/null 2>&1 || true
     fi
 
+    # Performance tuning is on unless the user switched it off (aouateos-perf off).
+    [ "$(cat /etc/aouateos/perf 2>/dev/null)" = off ] || /usr/sbin/aouateos-perf on >/dev/null 2>&1 || true
+
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
         systemctl restart aouateos-firewall.service || true

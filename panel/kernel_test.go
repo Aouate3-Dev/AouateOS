@@ -39,3 +39,27 @@ func TestKernelAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestPerfAPI(t *testing.T) {
+	s, calls := testServer(t)
+	base := s.run
+	s.run = func(ctx context.Context, stdin, name string, args ...string) (string, error) {
+		_, _ = base(ctx, stdin, name, args...)
+		if name == perfTool && len(args) > 0 && args[0] == "status" {
+			return "state=on\ncongestion=bbr\nqdisc=fq\nthp=madvise\nio_nvme0n1=none\n", nil
+		}
+		return "", nil
+	}
+	h := s.routes()
+	c, tok := login(t, h)
+	hdr := map[string]string{"X-CSRF-Token": tok, "Origin": "https://panel.test"}
+	if w := do(h, "GET", "/api/perf", "", nil, c); w.Code != 200 || !strings.Contains(w.Body.String(), `"congestion":"bbr"`) {
+		t.Fatalf("status: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/api/perf", `{"state":"off"}`, hdr, c); w.Code != 200 || !strings.Contains(snap(calls), perfTool+" off") {
+		t.Fatalf("off: %d\n%s", w.Code, snap(calls))
+	}
+	if w := do(h, "POST", "/api/perf", `{"state":"x"}`, hdr, c); w.Code != 400 {
+		t.Errorf("bad state: %d", w.Code)
+	}
+}

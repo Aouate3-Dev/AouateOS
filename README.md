@@ -569,6 +569,13 @@ Every install gets compressed swap in RAM (zram, zstd, half of RAM) with `vm.swa
 and `vm.page-cluster=0`, which keeps small-memory laptops responsive and spares the SSD.
 Edit `/etc/default/zramswap` to change it (the line `# aouateos` marks the default).
 
+**Performance tuning** (on by default; Kernel page or `sudo aouateos-perf on|off|status`) is
+the CachyOS idea on Debian's kernel: BBR + fq networking, larger write-back buffers, lower
+cache-pressure, per-drive I/O schedulers (NVMe none, SSD mq-deadline, hard disk BFQ), huge
+pages on request only, no NMI watchdog, 15 s stop timeouts. CPU security mitigations are left on.
+What Debian can't copy: CachyOS rebuilds the whole distribution for newer CPU instruction sets
+(x86-64-v3) and ships custom schedulers; Debian packages target the baseline x86-64.
+
 ## Web names (HTTPS)
 
 **Web names** in the panel (or `sudo aouateos-proxy enable`) installs Caddy and

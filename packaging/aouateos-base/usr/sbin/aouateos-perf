@@ -1,0 +1,88 @@
+#!/bin/bash
+# aouateos-perf: performance tuning in the spirit of CachyOS, on Debian's own kernel.
+#   aouateos-perf status          on or off, and what it changes
+#   aouateos-perf on | off        switch it (needs root); on is the default
+# What "on" does: BBR + fq network settings, bigger write-back buffers, less eager cache dropping,
+# the right disk I/O scheduler per drive type (NVMe none, SSD mq-deadline, hard disk BFQ),
+# transparent huge pages only where programs ask, no NMI watchdog, faster shutdown timeouts.
+# It never turns off CPU security mitigations.
+set -u
+R=${AOUATEOS_PERF_ROOT:-}
+STATE=$R/etc/aouateos/perf
+F_SYSCTL=$R/etc/sysctl.d/92-aouateos-perf.conf
+F_UDEV=$R/etc/udev/rules.d/60-aouateos-ioscheduler.rules
+F_TMP=$R/etc/tmpfiles.d/aouateos-thp.conf
+F_MOD=$R/etc/modules-load.d/aouateos-bbr.conf
+F_SYSD=$R/etc/systemd/system.conf.d/90-aouateos-perf.conf
+FILES=("$F_SYSCTL" "$F_UDEV" "$F_TMP" "$F_MOD" "$F_SYSD")
+
+is_on() { [ "$(cat "$STATE" 2>/dev/null)" != off ]; }
+
+write_files() {
+    mkdir -p "$(dirname "$F_SYSCTL")" "$(dirname "$F_UDEV")" "$(dirname "$F_TMP")" "$(dirname "$F_MOD")" "$(dirname "$F_SYSD")"
+    cat >"$F_SYSCTL" <<'EOF'
+# AouateOS performance tuning (aouateos-perf). Turn off with: sudo aouateos-perf off
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.ipv4.tcp_fastopen = 3
+net.core.netdev_max_backlog = 4096
+vm.vfs_cache_pressure = 50
+vm.dirty_bytes = 268435456
+vm.dirty_background_bytes = 67108864
+vm.dirty_writeback_centisecs = 1500
+kernel.nmi_watchdog = 0
+kernel.split_lock_mitigate = 0
+EOF
+    cat >"$F_UDEV" <<'EOF'
+# AouateOS: pick the I/O scheduler that suits each kind of drive.
+ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="none"
+ACTION=="add|change", KERNEL=="sd[a-z]|vd[a-z]|mmcblk[0-9]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+EOF
+    cat >"$F_TMP" <<'EOF'
+# AouateOS: huge pages only for programs that ask for them (no stalls from the background compactor).
+w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise
+w /sys/kernel/mm/transparent_hugepage/defrag - - - - defer+madvise
+EOF
+    printf '# AouateOS: BBR congestion control\ntcp_bbr\n' >"$F_MOD"
+    printf '# AouateOS: do not wait a minute and a half for a stuck service at shutdown.\n[Manager]\nDefaultTimeoutStopSec=15s\n' >"$F_SYSD"
+}
+
+apply_live() {
+    [ -n "$R" ] && return 0
+    modprobe tcp_bbr 2>/dev/null || true
+    sysctl --system >/dev/null 2>&1 || true
+    systemd-tmpfiles --create "$F_TMP" >/dev/null 2>&1 || true
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --subsystem-match=block --action=change 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+    return 0
+}
+
+case "${1:-status}" in
+status)
+    if is_on; then echo "state=on"; else echo "state=off"; fi
+    echo "congestion=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)"
+    echo "qdisc=$(cat /proc/sys/net/core/default_qdisc 2>/dev/null)"
+    echo "thp=$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"
+    for d in /sys/block/nvme*n* /sys/block/sd? /sys/block/vd?; do
+        [ -e "$d/queue/scheduler" ] && echo "io_$(basename "$d")=$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$d/queue/scheduler")"
+    done ;;
+on)
+    [ -n "$R" ] || [ "$(id -u)" = 0 ] || { echo "needs root" >&2; exit 1; }
+    mkdir -p "$(dirname "$STATE")"; echo on >"$STATE"
+    write_files; apply_live; echo "Performance tuning is on." ;;
+off)
+    [ -n "$R" ] || [ "$(id -u)" = 0 ] || { echo "needs root" >&2; exit 1; }
+    mkdir -p "$(dirname "$STATE")"; echo off >"$STATE"
+    rm -f "${FILES[@]}"
+    if [ -z "$R" ]; then
+        # Put the live values back to Debian's defaults; the rest follows at the next restart.
+        sysctl -w net.ipv4.tcp_congestion_control=cubic net.core.default_qdisc=fq_codel vm.vfs_cache_pressure=100 \
+            vm.dirty_bytes=0 vm.dirty_background_bytes=0 vm.dirty_ratio=20 vm.dirty_background_ratio=10 \
+            vm.dirty_writeback_centisecs=500 >/dev/null 2>&1 || true
+        udevadm control --reload-rules 2>/dev/null || true
+    fi
+    echo "Performance tuning is off (fully back to defaults after a restart)." ;;
+*) echo "usage: aouateos-perf status|on|off" >&2; exit 2 ;;
+esac
