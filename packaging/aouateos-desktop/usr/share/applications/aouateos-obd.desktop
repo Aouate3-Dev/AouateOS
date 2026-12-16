@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OBD2 Scanner
+Comment=Read trouble codes and live data from any car
+Exec=aouateos-obd
+Terminal=true
+Icon=utilities-system-monitor
+Categories=Utility;System;
+Keywords=obd;obd2;car;diagnostic;codes;scanner;

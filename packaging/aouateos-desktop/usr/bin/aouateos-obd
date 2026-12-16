@@ -1,0 +1,28 @@
+#!/bin/bash
+# aouateos-obd: universal OBD2 scanner (any car, ELM327 adapter: USB, Bluetooth or Wi-Fi).
+#   aouateos-obd            interactive menu
+#   aouateos-obd info|dtc|clear|ready|freeze|live|ports  [--port PORT]
+set -u
+PY=${AOUATEOS_OBD_PY:-/opt/aouateos/obd/bin/python}
+TOOL=${AOUATEOS_OBD_TOOL:-/usr/lib/aouateos/obd-scan.py}
+if [ ! -x "$PY" ]; then
+    echo "The OBD2 scanner isn't installed. Run: sudo aouateos-tools install automotive" >&2
+    exit 1
+fi
+if [ "$#" -gt 0 ]; then exec "$PY" "$TOOL" "$@"; fi
+while true; do
+    echo
+    echo "AouateOS OBD2 scanner. Plug in the adapter, turn the ignition on (engine can be off)."
+    echo "  1) Car info and adapter     4) Emissions readiness"
+    echo "  2) Read trouble codes       5) Live data"
+    echo "  3) Clear codes              q) Quit"
+    read -r -p "> " c || exit 0
+    case "$c" in
+        1) "$PY" "$TOOL" info ;;
+        2) "$PY" "$TOOL" dtc ;;
+        3) "$PY" "$TOOL" clear ;;
+        4) "$PY" "$TOOL" ready ;;
+        5) "$PY" "$TOOL" live ;;
+        q|Q) exit 0 ;;
+    esac
+done

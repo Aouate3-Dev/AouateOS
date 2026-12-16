@@ -290,6 +290,18 @@ login user is added to the `kvm` group: log out and back in once. Updates arrive
 system updates. Computer Use and dictation are not in the Linux beta yet. It needs a desktop and an
 amd64 or arm64 machine.
 
+## Car diagnostics
+
+`sudo aouateos-tools install automotive` (also a choice in the installer, needs a desktop).
+
+- **Any car:** `aouateos-obd` (or OBD2 Scanner in the menu) works with an ELM327 adapter over USB, Bluetooth or Wi-Fi: car info, trouble codes, emissions readiness, freeze frame, live data with CSV logging, and clearing codes (it asks first). Wi-Fi adapters: `aouateos-obd --port socket://192.168.0.10:35000 dtc`. Generic OBD2 only: engine and emissions.
+- **CAN and UDS:** can-utils (SocketCAN), python-can, cantools and udsoncan in `/opt/aouateos/obd`, plus Wireshark.
+- **BMW E-series (INPA, EDIABAS, NCS Expert):** `aouateos-bmw prefix` makes a 32-bit Wine box, you install your own BMW software into it with `aouateos-bmw run setup.exe`, and `aouateos-bmw com ttyUSB0` maps the K+DCAN cable to COM1. A udev rule sets the FTDI latency timer to 1 ms, which these tools need (`aouateos-bmw cable` shows it).
+- **BMW F/G-series (E-Sys):** `aouateos-bmw esys /path/to/E-Sys.jar` runs it over an ENET cable (Java is installed).
+- **ISTA+ and Toyota Techstream:** Windows only and fussy under Wine. Use a Windows VM (VMs page) and pass the cable's USB device through to it.
+
+No BMW or Toyota software is included; you supply it. The Wine and VM routes are untested here, and coding a car can brick a module, so keep a battery charger on the car and back up the original coding first.
+
 ## Windows apps
 
 `sudo aouateos-tools install windows` (or pick **Windows apps** in the installer or on the web
@@ -659,7 +671,7 @@ panel's Toolkits page: `pentest`, `wireless`, `webtest`, `recon`, `exploit`, `fo
 `adminutils`, `vscode`, `android-studio`, `emulation`, `gaming`, `dictation`, `trillian`, `discord`, `claude`, `brenduhnet`, `makers`, `fabrication` (3D printing, laser,
 CNC desktop software), `repair` (electronics repair bench: OpenBoardView boardview viewer, KiCad,
 LibrePCB, Gerbv, ngspice, PulseView/sigrok logic analyzers, USBTMC/VISA oscilloscope tools, flashrom,
-programmers; board files come from you), `kicad-3d` (KiCad's 3D model library, about 1 GB, so it is a separate choice), `artcraft` (the open-source ArtCraft apps from github.com/storytold: PhotoCraft, VectorCraft, FilmCraft, LightCraft, PrintCraft, EffectCraft and DesignCraft, alternatives to Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects and InDesign; installed as AppImages from their latest GitHub releases and still early builds) and `printserver` (OctoPrint and CNCjs). The hacking and
+programmers; board files come from you), `kicad-3d` (KiCad's 3D model library, about 1 GB, so it is a separate choice), `artcraft` (the open-source ArtCraft apps from github.com/storytold: PhotoCraft, VectorCraft, FilmCraft, LightCraft, PrintCraft, EffectCraft and DesignCraft, alternatives to Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects and InDesign; installed as AppImages from their latest GitHub releases and still early builds) `printserver` (OctoPrint and CNCjs) and `automotive` (car diagnostics, below). The hacking and
 penetration-testing bundles are for systems and networks you own or are authorized to test.
 
 For Steam streaming the first boot applies what SteamOS tunes: a high

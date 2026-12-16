@@ -1,0 +1,56 @@
+#!/bin/bash
+# aouateos-bmw: a 32-bit Wine box for the BMW E-series tools (EDIABAS, INPA, NCS Expert),
+# plus the K+DCAN cable fixes. You bring the BMW software; nothing here includes it.
+#   aouateos-bmw cable            show K+DCAN/FTDI adapters and the latency setting
+#   aouateos-bmw prefix           create the Wine box (~/.wine-bmw)
+#   aouateos-bmw com ttyUSB0      make that adapter COM1 inside the box (what EDIABAS expects)
+#   aouateos-bmw run X.exe        run a program in the box (e.g. C:\EC-APPS\INPA\BIN\INPA.EXE)
+#   aouateos-bmw esys [E-Sys.jar] start E-Sys (F/G series over ENET; needs Java)
+set -u
+PREFIX=${AOUATEOS_BMW_PREFIX:-$HOME/.wine-bmw}
+export WINEPREFIX="$PREFIX" WINEARCH=win32 WINEDEBUG=${WINEDEBUG:--all}
+sysfs=${AOUATEOS_BMW_SYSFS:-/sys/bus/usb-serial/devices}
+
+case "${1:-}" in
+cable)
+    found=0
+    for d in "$sysfs"/*; do
+        [ -e "$d/latency_timer" ] || continue
+        found=1
+        echo "$(basename "$d"): latency_timer=$(cat "$d/latency_timer") ms (INPA/NCS Expert need 1)"
+    done
+    [ "$found" = 1 ] || echo "No FTDI USB-serial adapter plugged in. K+DCAN cables show up as /dev/ttyUSB0."
+    ;;
+prefix)
+    command -v wine >/dev/null 2>&1 || { echo "Wine isn't installed. Run: sudo aouateos-tools install automotive" >&2; exit 1; }
+    wineboot -u >/dev/null 2>&1
+    command -v winetricks >/dev/null 2>&1 && winetricks -q vcrun6 mfc42 >/dev/null 2>&1
+    echo "Wine box ready: $PREFIX (32-bit)."
+    echo "Install EDIABAS and INPA into it:  aouateos-bmw run /path/to/setup.exe"
+    echo "Then plug the cable in and run:    aouateos-bmw com ttyUSB0"
+    ;;
+com)
+    dev=${2:-ttyUSB0}
+    dev=${dev#/dev/}
+    case "$dev" in tty[A-Za-z0-9]*) ;; *) echo "usage: aouateos-bmw com ttyUSB0" >&2; exit 2 ;; esac
+    [ -d "$PREFIX/dosdevices" ] || { echo "Create the box first: aouateos-bmw prefix" >&2; exit 1; }
+    ln -sfn "/dev/$dev" "$PREFIX/dosdevices/com1"
+    echo "COM1 -> /dev/$dev. Set Port=COM1 in the BMW OBD.INI (EDIABAS\\Bin) and use Interface=STD:OBD."
+    ;;
+run)
+    [ -n "${2:-}" ] || { echo "usage: aouateos-bmw run program.exe" >&2; exit 2; }
+    shift
+    exec wine "$@"
+    ;;
+esys)
+    command -v java >/dev/null 2>&1 || { echo "Java isn't installed. Run: sudo aouateos-tools install automotive" >&2; exit 1; }
+    jar=${2:-}
+    [ -n "$jar" ] || jar=$(find "$HOME" -maxdepth 4 -iname 'E-Sys*.jar' 2>/dev/null | head -n1)
+    [ -f "$jar" ] || { echo "Give the path to E-Sys.jar: aouateos-bmw esys /path/to/E-Sys.jar" >&2; exit 1; }
+    cd "$(dirname "$jar")" && exec java -jar "$(basename "$jar")"
+    ;;
+*)
+    sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac
