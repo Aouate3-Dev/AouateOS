@@ -466,7 +466,7 @@ props = "".join(
       <property name="workspace0" type="empty">
         <property name="color-style" type="int" value="0"/>
         <property name="image-style" type="int" value="5"/>
-        <property name="last-image" type="string" value="/usr/share/backgrounds/aouateos/default.png"/>
+        <property name="last-image" type="string" value="/etc/aouateos/brand.d/wallpaper.png"/>
       </property>
     </property>
 ''' for m in monitors)

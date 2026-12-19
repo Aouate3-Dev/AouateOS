@@ -167,6 +167,29 @@ check("boot=live" in pf, "the setup wizard must not run in the live installer se
 settings_ = open(os.path.join(CAL, "settings.conf")).read()
 check("branding: aouateos" in settings_ and os.path.isfile(os.path.join(CAL, "branding/aouateos/branding.desc")), "branding present for /etc/calamares")
 
+# ---- branding code ----
+import tempfile
+check(job.read_brand("/nonexistent") == "", "no brand file = standard look")
+with tempfile.TemporaryDirectory() as d:
+    for text, want in (("brenduhnet\n", "brenduhnet"), ("aouateos\n", ""), ("../etc\n", ""), ("BAD\n", ""), ("x;rm\n", ""), ("", "")):
+        f = os.path.join(d, "b"); open(f, "w").write(text)
+        check(job.read_brand(f) == want, "read_brand(%r) -> %r" % (text, job.read_brand(f)))
+check("aouateos-brand" in open(os.path.join(PKG, "usr/lib/aouateos/calamares/modules/aouateos/main.py")).read(), "the job applies the brand")
+check("zenity" in ls_ and "aouateos-brand check" in ls_, "live-session asks for a branding code")
+check("aouateos.nobrand" in ls_ and "AOUATEOS_BRAND_CODE" in ls_ and "AOUATEOS-LIVE:" in ls_ and 'say "brand code prompt"' in ls_, "prompt can be skipped; the code reaches run-calamares")
+check("/run/aouateos-brand-id" in rc_ and "branding: $cal" in rc_ and 'branding/$cal/branding.desc' in rc_, "run-calamares re-skins the installer for a brand")
+check("zenity" in open(os.path.join(PKG, "DEBIAN/control")).read(), "installer package depends on zenity")
+bdesc = open(os.path.join(CAL, "branding/brenduhnet/branding.desc")).read()
+check("componentName: brenduhnet" in bdesc and "BrenduhNet" in bdesc and "AouateOS" not in bdesc, "BrenduhNet installer branding")
+check(os.path.getsize(os.path.join(CAL, "branding/brenduhnet/logo.png")) > 0 and os.path.isfile(os.path.join(CAL, "branding/brenduhnet/show.qml")), "BrenduhNet installer files")
+tpl = open(os.path.join(ROOT, "iso/config/includes.installer/aouateos.templates")).read()
+check("Template: aouateos/brandcode\n" in tpl and "Template: aouateos/brandcode-invalid" in tpl, "text installer asks for a branding code")
+ch = open(os.path.join(ROOT, "iso/config/includes.installer/aouateos-choices.sh")).read()
+check("aouateos-brand check" in ch and "aouateos-brand apply" in ch and "db_set aouateos/brandcode" in ch, "text installer validates and applies the code")
+for prof in ("desktop", "headless"):
+    cfg = open(os.path.join(ROOT, "tests/preseed/%s.cfg" % prof)).read()
+    check("aouateos/brandcode" in cfg, "%s e2e preseed answers the branding question (else the install would wait)" % prof)
+
 if fails:
     print("\n".join("FAIL: " + f for f in fails))
     sys.exit(1)

@@ -50,6 +50,16 @@ def choices_text(desktop, extras, toolkits, notify, gamer, kernel="standard"):
     )
 
 
+def read_brand(path="/run/aouateos-brand-id"):
+    """Brand id the live session accepted a code for ("" = the standard look)."""
+    try:
+        with open(path) as f:
+            b = f.readline().strip()
+    except OSError:
+        return ""
+    return b if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", b) and b != "aouateos" else ""
+
+
 def valid_wifi(ssid, psk):
     """Same checks as the text installer: 1..32 byte SSID, 8..63 char or 64 hex key."""
     if not ssid or len(ssid.encode()) > 32 or re.search(r"[\x00-\x1f\x7f]", ssid + psk):
@@ -144,6 +154,12 @@ def run():
     write(root, "/etc/aouateos/install-choices.conf",
           choices_text(desktop, extras, toolkits, "notify" in options, "gamer-autologin" in options,
                        "xanmod" if "xanmod" in options else "standard"))
+
+    # Branding code: name, boot splash, GRUB menu, login and wallpaper of the new system.
+    # (--no-boot: the initramfs and boot loader are built by the modules after this job.)
+    brand = read_brand()
+    if brand:
+        target("/usr/sbin/aouateos-brand", "apply", brand, "--quiet", "--no-boot")
 
     nics = wired_nics()
     write(root, "/etc/network/interfaces", interfaces_text(nics))

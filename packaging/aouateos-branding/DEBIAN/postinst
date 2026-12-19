@@ -2,20 +2,15 @@
 set -e
 
 if [ "$1" = "configure" ]; then
-    # /etc/os-release must stay a link to the (now AouateOS) usr/lib file.
-    [ -L /etc/os-release ] || ln -sf ../usr/lib/os-release /etc/os-release
-
-    # Console banner and login message. base-files owns these as conffiles,
-    # so write them here instead of shipping them (no dpkg conffile prompts).
-    for f in issue issue.net motd; do
-        install -m 0644 "/usr/lib/aouateos/branding/$f" "/etc/$f"
-    done
+    # /etc/os-release, console banner and login message, boot splash theme, and the
+    # links the desktop points at: all follow the chosen brand (the AouateOS look by
+    # default; a branding code switches it, see aouateos-brand). base-files owns
+    # issue/motd as conffiles, so they are written here instead of shipped.
+    # The initramfs and GRUB are rebuilt below, once.
+    /usr/sbin/aouateos-brand apply --quiet --no-boot || true
 
     # Theme icon "aouateos" (start-menu button).
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
-
-    # Boot splash theme (plymouth owns plymouthd.conf, so use its own tool).
-    command -v plymouth-set-default-theme >/dev/null 2>&1 && plymouth-set-default-theme aouateos || true
 
     # Boot splash: make the initramfs carry the theme, then refresh GRUB.
     if command -v update-initramfs >/dev/null 2>&1 && [ -d /boot ] && ls /boot/vmlinuz-* >/dev/null 2>&1; then

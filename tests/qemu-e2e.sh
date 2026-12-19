@@ -200,10 +200,20 @@ check "Health watch timer enabled"   "systemctl is-enabled aouateos-health.timer
 check "Tailscale tool reports state" "aouateos-tailscale status | grep -q '^installed='"
 check "Disk tool refuses the system disk" "! aouateos-disk encrypt /dev/vda e2e-test --wipe"
 check "Disk tool refuses bad input" "! aouateos-disk encrypt /dev/vda1 x && ! aouateos-disk encrypt sda x"
-check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"
-check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
-check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"
-check "Console banner is AouateOS"   "grep -q AouateOS /etc/issue && ! grep -qi debian /etc/issue"
+if [ "$PROFILE" = headless ]; then
+    # The headless install was given the branding code "potato": BrenduhNet look, same system underneath.
+    check "os-release says BrenduhNet OS" "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"BrenduhNet OS\"' /etc/os-release && grep -q '^VARIANT_ID=brenduhnet' /etc/os-release"
+    check "Brand recorded"               "test \"\$(cat /etc/aouateos/brand)\" = brenduhnet && aouateos-brand status | grep -q brenduhnet"
+    check "Boot menu says BrenduhNet"    "grep -q BrenduhNet /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg && grep -q brenduhnet /boot/grub/grub.cfg"
+    check "Boot splash theme is BrenduhNet" "grep -q '^Theme=brenduhnet' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/brenduhnet/brenduhnet.script"
+    check "Console banner is BrenduhNet" "grep -q BrenduhNet /etc/issue && ! grep -qi debian /etc/issue"
+    check "Wrong branding code refused"  "! aouateos-brand check wrong-code"
+else
+    check "os-release says AouateOS"     "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"AouateOS\"' /etc/os-release"
+    check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
+    check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"
+    check "Console banner is AouateOS"   "grep -q AouateOS /etc/issue && ! grep -qi debian /etc/issue"
+fi
 check "SSH root login disabled"      "sshd -T | grep -q '^permitrootlogin no'"
 check "aouateos-check has no FAIL"   "aouateos-check; test \$? -lt 2"
 if [ "$PROFILE" = desktop ]; then

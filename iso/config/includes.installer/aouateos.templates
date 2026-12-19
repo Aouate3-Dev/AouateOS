@@ -62,6 +62,20 @@ Description: Which kernel?
  will not install while Secure Boot is on. You can switch any time on
  the Kernel page of the web panel or with: sudo aouateos-kernel set
 
+Template: aouateos/brandcode
+Type: string
+Default:
+Description: Branding code (leave empty for the standard AouateOS look):
+ If you were given a branding code, enter it to install with that name,
+ boot screen, login screen and wallpaper. Leave it empty otherwise. You
+ can also apply one later with: sudo aouateos-brand code <code>
+
+Template: aouateos/brandcode-invalid
+Type: error
+Description: That branding code is not recognized
+ Please check it and try again, or leave it empty to use the standard
+ AouateOS look.
+
 Template: aouateos/notify
 Type: boolean
 Default: true

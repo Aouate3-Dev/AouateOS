@@ -14,7 +14,27 @@ extras=$(/usr/lib/aouateos/installer-detect 2>/dev/null) || extras=""
 if [ -n "$extras" ]; then
     sed -i "s/^default:.*/default: [ $extras ]/" /etc/calamares/modules/packagechooser_extras.conf
 fi
-for f in settings.conf branding/aouateos/branding.desc modules/partition.conf; do
+
+# A branding code entered before the installer started (live-session passes it in
+# AOUATEOS_BRAND_CODE) re-skins the installer and is applied to the new system by the
+# "aouateos" job (it reads /run/aouateos-brand-id).
+rm -f /run/aouateos-brand-id
+brand=""
+if [ -n "${AOUATEOS_BRAND_CODE:-}" ] && [ -x /usr/sbin/aouateos-brand ]; then
+    brand=$(/usr/sbin/aouateos-brand check "$AOUATEOS_BRAND_CODE" 2>/dev/null) || brand=""
+fi
+unset AOUATEOS_BRAND_CODE
+cal=aouateos
+if [ -n "$brand" ] && [ "$brand" != aouateos ]; then
+    printf '%s\n' "$brand" > /run/aouateos-brand-id
+    c=$(sed -n 's/^CALAMARES=//p' "/usr/share/aouateos/brands/$brand/brand.conf" 2>/dev/null | head -n1 | tr -cd 'a-z0-9-')
+    if [ -n "$c" ] && [ -r "/etc/calamares/branding/$c/branding.desc" ]; then
+        cal=$c
+        sed -i "s/^branding:.*/branding: $cal/" /etc/calamares/settings.conf
+    fi
+    say "brand $brand"
+fi
+for f in settings.conf "branding/$cal/branding.desc" modules/partition.conf; do
     [ -r "/etc/calamares/$f" ] || { say "missing installer file: $f"; exit 1; }
 done
 command -v calamares >/dev/null 2>&1 || { say "calamares is not installed"; exit 1; }

@@ -63,6 +63,27 @@ db_go || true
 db_get aouateos/kernel; kernel="$RET"
 [ "$kernel" = xanmod ] || kernel=standard
 
+# Branding code (optional): validated by the installed system's own tool, so there
+# is one list of codes. Wrong input is asked again, a preseeded answer isn't.
+brand=""
+if [ -x /target/usr/sbin/aouateos-brand ]; then
+    db_fget aouateos/brandcode seen || true
+    code_seen=$RET
+    tries=0
+    while [ "$tries" -lt 3 ]; do
+        tries=$((tries + 1))
+        [ "$code_seen" = true ] || { db_input critical aouateos/brandcode || true; db_go || true; }
+        db_get aouateos/brandcode; code="$RET"
+        [ -n "$code" ] || break
+        if id=$(chroot /target /usr/sbin/aouateos-brand check "$code" 2>/dev/null); then brand=$id; break; fi
+        [ "$code_seen" != true ] || break
+        db_input critical aouateos/brandcode-invalid || true
+        db_go || true
+        db_reset aouateos/brandcode || true
+    done
+fi
+db_set aouateos/brandcode "" || true
+
 db_input critical aouateos/notify || true
 db_go || true
 db_get aouateos/notify; notify="$RET"
@@ -152,4 +173,8 @@ NOTIFY=$notify
 TOOLKITS="$toolkits"
 KERNEL=$kernel
 CONF
+# Apply the brand now: it renames the system and rebuilds the boot splash and menu.
+if [ -n "$brand" ] && [ "$brand" != aouateos ]; then
+    in-target /usr/sbin/aouateos-brand apply "$brand" --quiet || true
+fi
 exit 0

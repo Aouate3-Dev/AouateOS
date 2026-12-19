@@ -1,0 +1,37 @@
+# BrenduhNet GRUB theme
+desktop-image: "background.png"
+desktop-image-scale-method: "crop"
+desktop-color: "#07090c"
+title-text: ""
+message-font: "Unifont Regular 16"
+message-color: "#9ca3af"
+message-bg-color: "#07090c"
+terminal-font: "Unifont Regular 16"
+
++ boot_menu {
+    left = 25%
+    top = 38%
+    width = 50%
+    height = 44%
+    item_font = "Unifont Regular 16"
+    item_color = "#d1d5db"
+    selected_item_font = "Unifont Regular 16"
+    selected_item_color = "#ffffff"
+    selected_item_pixmap_style = "select_*.png"
+    item_height = 34
+    item_padding = 10
+    item_spacing = 6
+    scrollbar = false
+}
+
++ label {
+    id = "__timeout__"
+    left = 25%
+    top = 88%
+    width = 50%
+    height = 24
+    align = "center"
+    text = "Starting in %d seconds"
+    font = "Unifont Regular 16"
+    color = "#6b7280"
+}

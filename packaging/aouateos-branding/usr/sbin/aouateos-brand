@@ -1,0 +1,171 @@
+#!/bin/bash
+# aouateos-brand: switch the look and name of the whole system with a branding code.
+#
+#   aouateos-brand list                 brands on this system
+#   aouateos-brand status               the brand in use
+#   aouateos-brand check <code>         print the brand id for a code (exit 1 if unknown)
+#   aouateos-brand code <code>          apply the brand a code unlocks
+#   aouateos-brand apply [id] [--no-boot] [--quiet]
+#                                        apply a brand by id (default: the current one)
+#   aouateos-brand reset                back to the standard AouateOS look
+#
+# A brand changes: /etc/os-release, the console banner, the boot menu and boot splash,
+# the login screen, the wallpaper, the start-menu icon, the web panel and the installer.
+# It never changes ids that scripts rely on (ID=aouateos, package names, paths).
+# AOUATEOS_ROOT=/some/dir applies into a copy of the file tree (tests; skips boot steps).
+set -uo pipefail
+
+ROOT=${AOUATEOS_ROOT:-}
+BRANDS="$ROOT/usr/share/aouateos/brands"
+STATE="$ROOT/etc/aouateos/brand"          # file with the id
+LIVE="$ROOT/etc/aouateos/brand.d"         # symlinks and brand.json the desktop and panel read
+DEFAULT=aouateos
+QUIET=0; BOOT=1
+[ -n "$ROOT" ] && BOOT=0
+
+say() { [ "$QUIET" = 1 ] || echo "$*"; }
+die() { echo "aouateos-brand: $*" >&2; exit 1; }
+
+# A value from brand.conf (plain KEY=value lines; the file is never executed).
+conf() { sed -n "s/^$2=//p" "$BRANDS/$1/brand.conf" | head -n1; }
+valid_id() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] && [ -f "$BRANDS/$1/brand.conf" ]; }
+current() { local c; c=$(head -n1 "$STATE" 2>/dev/null | tr -cd 'a-z0-9-'); valid_id "${c:-x}" && echo "$c" || echo "$DEFAULT"; }
+
+# Code -> brand id. Codes are not case sensitive; the list holds only their SHA-256.
+lookup() {
+    local code h
+    code=$(printf %s "$1" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+    [ -n "$code" ] || return 1
+    h=$(printf %s "$code" | sha256sum | cut -d' ' -f1)
+    awk -v h="$h" '$1 == h { print $2; found = 1; exit } END { exit !found }' "$BRANDS/codes" 2>/dev/null
+}
+
+json_str() { printf %s "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+hex_ok() { [[ "$1" =~ ^#[0-9a-fA-F]{6}$ ]]; }
+
+apply() {
+    local id=$1 f name tag a1 a2 bg home sup gd ply gt wall login lsvg lpng icons
+    valid_id "$id" || die "unknown brand: $id"
+    name=$(conf "$id" NAME); tag=$(conf "$id" TAGLINE); a1=$(conf "$id" ACCENT); a2=$(conf "$id" ACCENT2)
+    bg=$(conf "$id" BG); home=$(conf "$id" HOME_URL); sup=$(conf "$id" SUPPORT_URL)
+    gd=$(conf "$id" GRUB_DISTRIBUTOR); ply=$(conf "$id" PLYMOUTH); gt=$(conf "$id" GRUB_THEME)
+    wall=$(conf "$id" WALLPAPER); login=$(conf "$id" LOGIN); lsvg=$(conf "$id" LOGO_SVG); lpng=$(conf "$id" LOGO_PNG)
+    icons=$(conf "$id" ICON_DIR)
+    [ -n "$name" ] || die "brand $id has no NAME"
+    hex_ok "$a1" && hex_ok "$a2" && hex_ok "$bg" || die "brand $id: colors must look like #rrggbb"
+    [[ "$gd" =~ ^[A-Za-z0-9._-]+$ ]] || die "brand $id: GRUB_DISTRIBUTOR must be one word"
+    [[ "$name" != *\"* && "$name" != *\\* && "$name" != *\$* && "$name" != *\`* && "$name" != *\|* && "$name" != *\&* ]] \
+        || die "brand $id: odd characters in NAME"
+
+    mkdir -p "$ROOT/etc/aouateos" "$LIVE" || die "cannot write $LIVE (run as root)"
+    printf '%s\n' "$id" > "$STATE"
+
+    # 1. Files the desktop, greeters and panel point at (they follow these links).
+    ln -sfn "$wall" "$LIVE/wallpaper.png"
+    ln -sfn "$login" "$LIVE/login.png"
+    ln -sfn "$lsvg" "$LIVE/logo.svg"
+    ln -sfn "$lpng" "$LIVE/logo-256.png"
+    printf '{"id":"%s","name":"%s","tagline":"%s","accent":"%s","accent2":"%s","bg":"%s","default":%s}\n' \
+        "$id" "$(json_str "$name")" "$(json_str "$tag")" "$a1" "$a2" "$bg" "$([ "$id" = "$DEFAULT" ] && echo true || echo false)" \
+        > "$LIVE/brand.json"
+    chmod 644 "$LIVE/brand.json"
+
+    # 2. Start-menu icon: a brand's own "aouateos" icon goes in /usr/local, which wins over /usr/share.
+    local ic="$ROOT/usr/local/share/icons/hicolor" px
+    if [ -n "$icons" ] && [ -d "$ROOT$icons" ]; then
+        mkdir -p "$ic/scalable/apps"
+        cp -f "$ROOT$icons/icon.svg" "$ic/scalable/apps/aouateos.svg" 2>/dev/null
+        for px in 16 22 24 32 48 64 128 256; do
+            [ -f "$ROOT$icons/$px.png" ] || continue
+            mkdir -p "$ic/${px}x${px}/apps"; cp -f "$ROOT$icons/$px.png" "$ic/${px}x${px}/apps/aouateos.png"
+        done
+    else
+        rm -f "${ic:?}/scalable/apps/aouateos.svg"
+        for px in 16 22 24 32 48 64 128 256; do rm -f "${ic:?}/${px}x${px}/apps/aouateos.png"; done
+    fi
+    if [ "$BOOT" = 1 ] && command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -f /usr/share/icons/hicolor/icon-theme.cache ]; then
+        gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor >/dev/null 2>&1
+    fi
+
+    # 3. Identity: os-release (ID stays aouateos), console banner, login message.
+    if [ "$id" = "$DEFAULT" ]; then
+        [ -f "$ROOT/usr/lib/os-release" ] && ln -sfn ../usr/lib/os-release "$ROOT/etc/os-release"
+    elif [ -f "$ROOT/usr/lib/os-release" ]; then
+        local tmp; tmp=$(mktemp "$ROOT/etc/.os-release.XXXXXX") || die "cannot write /etc"
+        sed -e "s|^NAME=.*|NAME=\"$name\"|" -e "s|^PRETTY_NAME=\"[^ \"]* \(.*\)\"|PRETTY_NAME=\"$name \1\"|" \
+            -e "s|^HOME_URL=.*|HOME_URL=\"$home\"|" -e "s|^SUPPORT_URL=.*|SUPPORT_URL=\"$sup\"|" \
+            -e "s|^BUG_REPORT_URL=.*|BUG_REPORT_URL=\"$sup\"|" "$ROOT/usr/lib/os-release" > "$tmp"
+        printf 'VARIANT="%s"\nVARIANT_ID=%s\n' "$name" "$id" >> "$tmp"
+        chmod 644 "$tmp"; mv -f "$tmp" "$ROOT/etc/os-release"
+    fi
+    for f in issue issue.net motd; do
+        [ -f "$ROOT/usr/lib/aouateos/branding/$f" ] || continue
+        sed "s|AouateOS|$name|g" "$ROOT/usr/lib/aouateos/branding/$f" > "$ROOT/etc/$f"; chmod 644 "$ROOT/etc/$f"
+    done
+
+    # 4. Boot menu (GRUB): name and theme.
+    local gcfg="$ROOT/etc/default/grub.d/95-aouateos-brand.cfg"
+    if [ "$id" = "$DEFAULT" ]; then
+        rm -f "${gcfg:?}"
+    else
+        mkdir -p "$ROOT/etc/default/grub.d"
+        cat > "$gcfg" <<GRUB
+# Written by aouateos-brand ($id). Removed again by: aouateos-brand reset
+GRUB_DISTRIBUTOR="$gd"
+GRUB_THEME="/boot/grub/themes/$gt/theme.txt"
+GRUB_BACKGROUND="/boot/grub/themes/$gt/background.png"
+GRUB
+    fi
+
+    # 5. Boot splash theme.
+    if [ -z "$ROOT" ] && [ -d "/usr/share/plymouth/themes/$ply" ] && command -v plymouth-set-default-theme >/dev/null 2>&1; then
+        plymouth-set-default-theme "$ply" >/dev/null 2>&1 || say "  (could not set the boot splash theme)"
+    fi
+
+    # 6. Rebuild what bakes the look in: initramfs (splash) and the GRUB menu.
+    if [ "$BOOT" = 1 ]; then
+        if command -v update-initramfs >/dev/null 2>&1 && ls /boot/vmlinuz-* >/dev/null 2>&1; then
+            say "  rebuilding the initramfs for the boot splash..."
+            update-initramfs -u >/dev/null 2>&1 || say "  (initramfs not rebuilt)"
+        fi
+        if command -v update-grub >/dev/null 2>&1 && [ -f /boot/grub/grub.cfg ]; then
+            update-grub >/dev/null 2>&1 || say "  (update-grub failed)"
+            [ -x /usr/lib/aouateos/grub-quiet.sh ] && /usr/lib/aouateos/grub-quiet.sh
+        fi
+    fi
+    say "Brand: $name"
+}
+
+cmd=${1:-status}; [ $# -gt 0 ] && shift
+args=()
+for a in "$@"; do
+    case "$a" in --quiet) QUIET=1 ;; --no-boot) BOOT=0 ;; *) args+=("$a") ;; esac
+done
+set -- "${args[@]+"${args[@]}"}"
+
+case "$cmd" in
+list)
+    cur=$(current)
+    for d in "$BRANDS"/*/; do
+        i=$(basename "$d"); [ -f "$d/brand.conf" ] || continue
+        printf '%s %-12s %s\n' "$([ "$i" = "$cur" ] && echo '*' || echo ' ')" "$i" "$(conf "$i" NAME)"
+    done ;;
+status)
+    id=$(current); echo "Brand: $(conf "$id" NAME) ($id)"; echo "Tagline: $(conf "$id" TAGLINE)" ;;
+check)
+    [ $# -ge 1 ] || die "usage: aouateos-brand check <code>"
+    lookup "$1" || exit 1 ;;
+code)
+    [ $# -ge 1 ] || die "usage: aouateos-brand code <code>"
+    [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "run as root: sudo aouateos-brand code <code>"
+    id=$(lookup "$1") || die "that branding code is not recognized"
+    apply "$id" ;;
+apply)
+    [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "run as root"
+    apply "${1:-$(current)}" ;;
+reset)
+    [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "run as root"
+    apply "$DEFAULT" ;;
+-h|--help|help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+*) die "unknown command: $cmd (try: list, status, check, code, apply, reset)" ;;
+esac

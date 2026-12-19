@@ -58,6 +58,7 @@ type Server struct {
 	cbDir      string // tests: replaces /srv/computer-backups
 	cbAvahi    string // tests: replaces the avahi service file
 	elevation  bool   // changes need the password again (see elevate.go)
+	brandDir   string // tests: replaces /etc/aouateos/brand.d
 }
 
 func newServer(cfg Config) *Server {
@@ -68,6 +69,7 @@ func newServer(cfg Config) *Server {
 		checkPW:   unixCheckPassword,
 		sess:      newSessions(8 * time.Hour),
 		elevation: !cfg.NoElevation,
+		brandDir:  brandDir,
 		limiter:   newLimiter(5, 5*time.Minute),
 		jobs:      newJobStore(),
 		metrics:   newMetrics(),
@@ -101,6 +103,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/elevate", s.auth(s.handleElevate))
 	mux.HandleFunc("POST /api/elevate/drop", s.auth(s.handleElevateDrop))
 	mux.HandleFunc("GET /api/session", s.handleSession)
+	mux.HandleFunc("GET /api/brand", s.handleBrand)
+	mux.HandleFunc("GET /brand/logo.svg", s.handleBrandLogo)
 
 	mux.HandleFunc("GET /api/overview", s.auth(s.handleOverview))
 	mux.HandleFunc("GET /api/metrics/history", s.auth(s.handleHistory))

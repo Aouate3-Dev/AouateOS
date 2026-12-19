@@ -107,6 +107,7 @@ for q in $(sed -n 's/^Template: //p' iso/config/includes.installer/aouateos.temp
     for prof in headless desktop; do
         [ "$q" = aouateos/gamer-autologin ] && [ "$prof" = headless ] && continue
         [ "$q" = aouateos/wifi-invalid ] && continue   # an error dialog, not a question
+        [ "$q" = aouateos/brandcode-invalid ] && continue   # an error dialog, not a question
         grep -q "^aouateos $q " "tests/preseed/$prof.cfg" || { bad "tests/preseed/$prof.cfg doesn't answer $q (the e2e install would wait forever)"; qfail=1; }
     done
 done
@@ -144,6 +145,7 @@ if out=$(python3 -I tests/obd-test.py </dev/null 2>&1); then pass "OBD2 scanner 
 if out=$(timeout 30 tests/bmw-test.sh 2>&1); then pass "BMW cable and Wine helper"; else bad "BMW helper: $out"; fi
 if out=$(timeout 60 tests/preflight-test.sh 2>&1); then pass "ISO build preflight"; else bad "ISO build preflight: $out"; fi
 if out=$(timeout 60 tests/tablet-test.sh 2>&1); then pass "tablet LTE, RFID and rotation helpers"; else bad "tablet helpers: $out"; fi
+if out=$(timeout 60 tests/brand-test.sh 2>&1); then pass "branding codes and brands"; else bad "branding codes: $out"; fi
 if out=$(timeout 60 tests/kernel-test.sh 2>&1); then pass "kernel choice"; else bad "kernel choice: $out"; fi
 if out=$(timeout 60 tests/grub-quiet-test.sh 2>&1); then pass "quiet GRUB menu"; else bad "quiet GRUB menu: $out"; fi
 if out=$(timeout 60 tests/ipoverlay-test.sh 2>&1); then pass "ip overlay"; else bad "ip overlay: $out"; fi

@@ -231,7 +231,26 @@ function spark(values, color) {
 function meter(pct) { return h("div", { class: "bar" + (pct > 90 ? " bad" : pct > 75 ? " warn" : "") }, h("i", { style: `width:${Math.min(100, pct)}%` })); }
 
 /* ---------- login ---------- */
-const LOGO = () => { const s = svg("svg", { viewBox: "0 0 32 32" }); s.append(svg("path", { d: "M16 6l8 20h-4l-1.6-4.2h-4.8L12 26H8z M14.4 18.4h3.2L16 13.6z" })); return h("div", { class: "logo" }, s); };
+/* The look can be re-branded with a branding code (see aouateos-brand): name, colors, logo. */
+let brand = { name: "AouateOS", default: true };
+async function loadBrand() {
+  try {
+    const b = await (await fetch("/api/brand", { cache: "no-cache" })).json();
+    if (!b || !b.name) return;
+    brand = b;
+    const root = document.documentElement.style;
+    if (!b.default) { root.setProperty("--accent", b.accent); root.setProperty("--accent2", b.accent2); }
+    const ic = document.querySelector('link[rel="icon"]');
+    if (ic && !b.default) ic.href = "/brand/logo.svg";
+    const tc = document.querySelector('meta[name="theme-color"]');
+    if (tc && !b.default) tc.content = "#07090c";
+    document.title = b.name;
+  } catch (e) { /* keep the standard look */ }
+}
+const LOGO = () => {
+  if (!brand.default) { const i = h("img", { src: "/brand/logo.svg", alt: "" }); return h("div", { class: "logo img" }, i); }
+  const s = svg("svg", { viewBox: "0 0 32 32" }); s.append(svg("path", { d: "M16 6l8 20h-4l-1.6-4.2h-4.8L12 26H8z M14.4 18.4h3.2L16 13.6z" })); return h("div", { class: "logo" }, s);
+};
 
 function showLogin(msg) {
   clearInterval(timer); csrf = "";
@@ -250,7 +269,7 @@ function showLogin(msg) {
     } catch (ex) { err.textContent = ex.message; if (need) { code.value = ""; code.focus(); } else { p.value = ""; p.focus(); } }
   };
   $app.replaceChildren(h("div", { class: "login" }, h("form", { class: "box card", onsubmit: go },
-    h("div", { class: "brand" }, LOGO(), "AouateOS"),
+    h("div", { class: "brand" }, LOGO(), brand.name),
     field("User", u), field("Password", p), codeRow, h("button", { class: "primary", type: "submit" }, "Sign in"), err,
     h("p", { class: "muted", style: "text-align:center;margin:16px 0 0;font-size:.82rem" }, "Use an administrator account of this server."))));
   u.focus();
@@ -264,7 +283,7 @@ const NAV = [
 ];
 
 function shell() {
-  const side = h("aside", { class: "side" }, h("div", { class: "brand" }, LOGO(), "AouateOS"),
+  const side = h("aside", { class: "side" }, h("div", { class: "brand" }, LOGO(), brand.name),
     h("nav", { class: "nav" }, NAV.map(([id, label]) => id === "--" ? h("div", { class: "grp" }, label)
       : h("a", { href: "#" + id, "data-id": id, onclick: () => side.classList.remove("open") }, icon(ICONS[id]), label))));
   const main = h("main", { class: "main" },
@@ -296,13 +315,14 @@ function route() {
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.id === page));
   const el = document.getElementById("content");
   const navItem = NAV.find(x => x[0] === page);
-  document.title = (navItem ? navItem[1] + " · " : "") + (hostName || "AouateOS");
+  document.title = (navItem ? navItem[1] + " · " : "") + (hostName || brand.name);
   put(el, h("p", { class: "muted" }, "Loading…"));
   const r = PAGES[page](el);
   if (typeof r === "function") pageCleanup = r;
 }
 
 async function boot() {
+  await loadBrand();
   const s = await api("/api/session");
   if (!s.user) return showLogin();
   csrf = s.csrf; me = s.user; hostName = s.host; elevOn = !!s.elevation; elevUntil = s.elevatedUntil || 0;

@@ -292,7 +292,7 @@ toolkits with the mouse. It saves the same first-boot choices as the text instal
 carries the Wi-Fi login you used over to first boot when there is no cable. **Install
 AouateOS (text mode)** in the boot menu still works as a fallback, and `aouateos.nogui` on
 the kernel command line skips the graphical session (then run
-`sudo calamares -c /usr/share/aouateos/calamares` from the console).
+`sudo /usr/lib/aouateos/run-calamares` from the console).
 Code: `packaging/aouateos-installer/` (settings, branding, and the job module
 `usr/lib/aouateos/calamares/modules/aouateos/main.py`).
 
@@ -328,6 +328,34 @@ These helpers are tested against stub modems and readers, not on real hardware. 
 - **ISTA+ and Toyota Techstream:** Windows only and fussy under Wine. Use a Windows VM (VMs page) and pass the cable's USB device through to it.
 
 No BMW or Toyota software is included; you supply it. The Wine and VM routes are untested here, and coding a car can brick a module, so keep a battery charger on the car and back up the original coding first.
+
+## Branding codes
+
+A branding code re-skins the whole system with another name and look, without changing anything underneath
+(`ID=aouateos`, package names and paths stay the same, so every tool keeps working). It is asked for once,
+optionally, during install: in the graphical installer a small "Branding code" window appears before the
+installer opens (Skip or leave it empty for the standard look), and the text installer asks the same question.
+Preseed it with `aouateos/brandcode`. Or switch any time:
+
+```
+sudo aouateos-brand code <code>     # apply the brand a code unlocks
+aouateos-brand list | status        # brands on this system / the one in use
+sudo aouateos-brand reset           # back to the standard AouateOS look
+```
+
+A brand changes `/etc/os-release` (name), the console banner and login message, the boot menu (GRUB) and the
+boot splash, the login screen (LightDM and SDDM), the wallpaper (XFCE, KDE, Cinnamon), the start-menu icon,
+the About page and the web panel (name, accent color, logo), and re-skins the installer itself.
+
+Included: `brenduhnet` (code `potato`): BrenduhNet OS, amber on near-black, the hexagon-and-bolt mark, "Own Your Hardware".
+The list of codes holds only their SHA-256 (`usr/share/aouateos/brands/codes`), so the plain code is not in the
+repository; this keeps casual snooping out, it is not a secret (a short code can be guessed).
+
+Add a brand: copy `packaging/aouateos-branding/usr/share/aouateos/brands/aouateos/` to a new folder and edit
+`brand.conf`; add its images, boot splash (`usr/share/plymouth/themes/<name>`), GRUB theme
+(`boot/grub/themes/<name>`) and installer branding (`packaging/aouateos-installer/.../calamares/branding/<name>`);
+add a line `<sha256 of the code>  <brand id>` to `codes`. `branding/make-brand-brenduhnet.py` shows how the
+BrenduhNet images were generated from the AouateOS generator.
 
 ## Windows apps
 

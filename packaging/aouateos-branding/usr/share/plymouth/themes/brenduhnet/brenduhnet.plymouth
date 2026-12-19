@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=BrenduhNet
+Description=BrenduhNet boot splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/brenduhnet
+ScriptFile=/usr/share/plymouth/themes/brenduhnet/brenduhnet.script

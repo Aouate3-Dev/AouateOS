@@ -37,17 +37,39 @@ qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp 2 -m 4096 \
 QEMU=$!
 trap 'kill "$QEMU" 2>/dev/null || true' EXIT
 
+# Keys go to the VM through the QEMU monitor.
+sendkeys() {
+    python3 - "$OUT/mon.sock" "$@" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(0.5); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(("sendkey %s\n" % k).encode()); time.sleep(0.25)
+time.sleep(0.5); s.close()
+PY
+}
+
 log "booting the live session (serial log: $OUT/serial.log)"
 deadline=$((SECONDS + ${LIVE_TIMEOUT:-900}))
+typed=0
 while [ "$SECONDS" -lt "$deadline" ]; do
     kill -0 "$QEMU" 2>/dev/null || die "QEMU exited early"
+    # The installer first asks for an optional branding code: type "potato" (the BrenduhNet look).
+    if [ "$typed" = 0 ] && grep -q 'AOUATEOS-LIVE: brand code prompt' "$OUT/serial.log"; then
+        log "the branding code prompt is up; typing the code"
+        sleep 8
+        sendkeys p o t a t o ret
+        typed=1
+    fi
     if grep -q 'AOUATEOS-LIVE: calamares is running' "$OUT/serial.log"; then break; fi
     if grep -q 'AOUATEOS-LIVE: calamares exited' "$OUT/serial.log"; then die "Calamares stopped right after starting"; fi
     if grep -qE 'aouateos-live-gui.service: (Failed|Main process exited)' "$OUT/serial.log"; then die "the graphical session failed"; fi
     sleep 5
 done
 grep -q 'AOUATEOS-LIVE: calamares is running' "$OUT/serial.log" || die "no Calamares after ${LIVE_TIMEOUT:-900}s"
-log "Calamares is running; taking a screenshot"
+[ "$typed" = 1 ] || die "the branding code prompt never appeared"
+grep -q 'AOUATEOS-LIVE: brand code accepted: brenduhnet' "$OUT/serial.log" || die "the code potato was not accepted"
+grep -q 'AOUATEOS-LIVE: brand brenduhnet' "$OUT/serial.log" || die "the installer did not switch to the BrenduhNet branding"
+log "Calamares is running with the BrenduhNet branding; taking a screenshot"
 sleep 5
 
 python3 - "$OUT" <<'PY' || die "could not take a screenshot"
@@ -56,7 +78,7 @@ out = sys.argv[1]
 s = socket.socket(socket.AF_UNIX); s.connect(out + "/mon.sock"); time.sleep(0.5); s.recv(4096)
 s.sendall(("screendump %s/screen.ppm\n" % out).encode()); time.sleep(3); s.close()
 PY
-python3 - "$OUT" <<'PY' || die "the screen looks empty: the installer window did not draw"
+python3 - "$OUT" <<'PY' || die "the screen looks empty, or it does not have the BrenduhNet colours"
 import sys, zlib, struct
 out = sys.argv[1]
 data = open(out + "/screen.ppm", "rb").read()
@@ -71,6 +93,9 @@ def png(path, w, h, rgb):
     open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw, 1)) + ch(b"IEND", b""))
 png(out + "/screen.png", w, h, px)
 print("screen %dx%d, %d distinct sampled colours" % (w, h, len(colors)))
-sys.exit(0 if len(colors) > 12 else 1)
+# BrenduhNet's installer is amber on near-black: the highlighted sidebar entry and logo are amber.
+amber = sum(1 for i in range(0, len(px) - 2, 3) if px[i] > 190 and 90 < px[i + 1] < 175 and px[i + 2] < 60)
+print("amber pixels: %d" % amber)
+sys.exit(0 if len(colors) > 12 and amber > 300 else 1)
 PY
 log "OK: the graphical installer starts (screenshot: $OUT/screen.png)"

@@ -1,0 +1,36 @@
+---
+componentName: brenduhnet
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 900px,580px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+  productName: BrenduhNet OS
+  shortProductName: BrenduhNet OS
+  version: ""
+  shortVersion: ""
+  versionedName: BrenduhNet OS
+  shortVersionedName: BrenduhNet OS
+  bootloaderEntryName: BrenduhNet OS
+  productUrl: https://github.com/Aouate3-Dev/BrenduhNet OS
+  supportUrl: https://github.com/Aouate3-Dev/BrenduhNet OS/issues
+  knownIssuesUrl: https://github.com/Aouate3-Dev/BrenduhNet OS/issues
+  releaseNotesUrl: https://github.com/Aouate3-Dev/BrenduhNet OS
+
+images:
+  productLogo: "logo.png"
+  productIcon: "logo.png"
+  productWelcome: "logo.png"
+
+style:
+  SidebarBackground: "#07090c"
+  SidebarText: "#e8eaed"
+  SidebarTextCurrent: "#ffffff"
+  SidebarBackgroundCurrent: "#d97706"
+
+slideshow: "show.qml"
+slideshowAPI: 2

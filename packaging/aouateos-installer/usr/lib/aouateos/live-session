@@ -10,5 +10,26 @@ openbox >/dev/null 2>&1 &
 tint2 >/dev/null 2>&1 &
 nm-applet >/dev/null 2>&1 &
 sleep 1
-sudo -E /usr/lib/aouateos/run-calamares
+
+# Optional branding code: it re-skins the installer and the installed system.
+# (aouateos.nobrand on the kernel command line skips the question.)
+brandcode=""
+if command -v zenity >/dev/null 2>&1 && [ -x /usr/sbin/aouateos-brand ] && ! grep -qw aouateos.nobrand /proc/cmdline; then
+    say "brand code prompt"
+    tries=0
+    while [ "$tries" -lt 3 ]; do
+        tries=$((tries + 1))
+        code=$(zenity --entry --title="Installer" --width=460 --ok-label="Continue" --cancel-label="Skip" \
+            --text="Branding code (optional)\n\nIf you were given a branding code, enter it to install with that look.\nLeave it empty to continue with the standard AouateOS look." 2>/dev/null) || code=""
+        [ -n "$code" ] || break
+        if id=$(/usr/sbin/aouateos-brand check "$code" 2>/dev/null); then
+            brandcode=$code
+            say "brand code accepted: $id"
+            break
+        fi
+        zenity --error --title="Installer" --width=360 \
+            --text="That branding code is not recognized.\nTry again, or leave it empty to skip." 2>/dev/null
+    done
+fi
+AOUATEOS_BRAND_CODE=$brandcode sudo -E /usr/lib/aouateos/run-calamares
 exit 0

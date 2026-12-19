@@ -163,7 +163,28 @@ def about_info():
         ("Memory", mem or "?"),
         ("Kernel", os.uname().release),
     ]
+    if brand_info()["id"] not in ("aouateos", ""):
+        rows.insert(2, ("Powered by", "AouateOS"))
     return rows
+
+
+def brand_info():
+    """Name and tagline of the brand in use (a branding code can change them)."""
+    b = {"id": "aouateos", "name": "AouateOS", "tagline": "Develop  ·  Design  ·  Secure  ·  Exploit"}
+    try:
+        import json
+        with open("/etc/aouateos/brand.d/brand.json") as f:
+            j = json.load(f)
+        if isinstance(j.get("name"), str) and j["name"].strip():
+            b = {"id": str(j.get("id", "")), "name": j["name"].strip()[:40], "tagline": str(j.get("tagline", ""))[:80]}
+    except (OSError, ValueError):
+        pass
+    return b
+
+
+def logo_path():
+    p = "/etc/aouateos/brand.d/logo-256.png"
+    return p if os.path.exists(p) else "/usr/share/aouateos/branding/logo-256.png"
 
 
 def timedate(*args):
@@ -178,7 +199,7 @@ def timedate(*args):
 
 class SettingsWindow(Gtk.Window):
     def __init__(self):
-        super().__init__(title="AouateOS Settings")
+        super().__init__(title=brand_info()["name"] + " Settings")
         self.set_default_size(920, 620)
         self.set_icon_name("preferences-system")
 
@@ -459,18 +480,19 @@ class SettingsWindow(Gtk.Window):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for m in ("top", "bottom", "start", "end"):
             getattr(page, "set_margin_" + m)(24)
-        page.pack_start(self.heading("About AouateOS"), False, False, 0)
+        page.pack_start(self.heading("About " + brand_info()["name"]), False, False, 0)
 
         head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
         try:
             from gi.repository import GdkPixbuf
-            pb = GdkPixbuf.Pixbuf.new_from_file_at_size("/usr/share/aouateos/branding/logo-256.png", 96, 96)
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_size(logo_path(), 96, 96)
             head.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
         except Exception:  # missing logo or GdkPixbuf: show the text only
             pass
         title = Gtk.Label(xalign=0)
-        title.set_markup("<span size='xx-large' weight='bold'>AouateOS</span>\n"
-                         "<span alpha='70%'>Develop  ·  Design  ·  Secure  ·  Exploit</span>")
+        bi = brand_info()
+        title.set_markup("<span size='xx-large' weight='bold'>%s</span>\n<span alpha='70%%'>%s</span>"
+                         % (GLib.markup_escape_text(bi["name"]), GLib.markup_escape_text(bi["tagline"])))
         head.pack_start(title, False, False, 0)
         page.pack_start(head, False, False, 6)
 
@@ -489,7 +511,7 @@ class SettingsWindow(Gtk.Window):
         return page
 
     def copy_about(self, _btn):
-        text = "AouateOS\n" + "\n".join("%s: %s" % kv for kv in about_info())
+        text = brand_info()["name"] + "\n" + "\n".join("%s: %s" % kv for kv in about_info())
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
 
     def open_project(self, _btn):
