@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Screen auto-rotate
+Comment=Rotate the screen and touch with a tablet's tilt sensor
+Exec=aouateos-autorotate
+OnlyShowIn=XFCE;X-Cinnamon;
+NoDisplay=true

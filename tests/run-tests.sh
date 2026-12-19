@@ -143,6 +143,7 @@ if out=$(timeout 60 tests/perf-test.sh 2>&1); then pass "performance tuning"; el
 if out=$(python3 -I tests/obd-test.py </dev/null 2>&1); then pass "OBD2 scanner logic"; else bad "OBD2 scanner: $out"; fi
 if out=$(timeout 30 tests/bmw-test.sh 2>&1); then pass "BMW cable and Wine helper"; else bad "BMW helper: $out"; fi
 if out=$(timeout 60 tests/preflight-test.sh 2>&1); then pass "ISO build preflight"; else bad "ISO build preflight: $out"; fi
+if out=$(timeout 60 tests/tablet-test.sh 2>&1); then pass "tablet LTE, RFID and rotation helpers"; else bad "tablet helpers: $out"; fi
 if out=$(timeout 60 tests/kernel-test.sh 2>&1); then pass "kernel choice"; else bad "kernel choice: $out"; fi
 if out=$(timeout 60 tests/grub-quiet-test.sh 2>&1); then pass "quiet GRUB menu"; else bad "quiet GRUB menu: $out"; fi
 if out=$(timeout 60 tests/ipoverlay-test.sh 2>&1); then pass "ip overlay"; else bad "ip overlay: $out"; fi

@@ -1,0 +1,49 @@
+#!/bin/bash
+# aouateos-autorotate: rotate the screen and touch with the tablet (X11: XFCE and Cinnamon;
+# KDE does it by itself). Turn it off/on: aouateos-autorotate lock | unlock
+#   aouateos-autorotate --map ORIENTATION   print "xrandr-rotation matrix" (used by the tests)
+set -u
+LOCK=${XDG_CONFIG_HOME:-$HOME/.config}/aouateos/autorotate-off
+
+map() {
+    case "$1" in
+        normal)    echo "normal 1 0 0 0 1 0 0 0 1" ;;
+        bottom-up) echo "inverted -1 0 1 0 -1 1 0 0 1" ;;
+        left-up)   echo "left 0 -1 1 1 0 0 0 0 1" ;;
+        right-up)  echo "right 0 1 0 -1 0 1 0 0 1" ;;
+        *) return 1 ;;
+    esac
+}
+
+case "${1:-}" in
+--map) map "${2:-}"; exit $? ;;
+lock)   mkdir -p "$(dirname "$LOCK")"; : > "$LOCK"; echo "Rotation locked"; exit 0 ;;
+unlock) rm -f "$LOCK"; echo "Rotation follows the tablet"; exit 0 ;;
+esac
+
+[ "${XDG_SESSION_TYPE:-x11}" = x11 ] && [ -n "${DISPLAY:-}" ] || exit 0
+compgen -G '/sys/bus/iio/devices/*/in_accel_x_raw' >/dev/null || exit 0   # no tilt sensor: not a tablet
+command -v monitor-sensor >/dev/null 2>&1 || exit 0
+
+monitor-sensor --accel 2>/dev/null | while read -r line; do
+    case "$line" in
+        *"orientation changed:"*|*"orientation:"*) ;;
+        *) continue ;;
+    esac
+    o=${line##*: }; o=${o%% *}
+    [ ! -e "$LOCK" ] || continue
+    read -ra parts <<<"$(map "$o")" || continue
+    rot=${parts[0]}
+    matrix=("${parts[@]:1}")
+    out=$(xrandr 2>/dev/null | awk '/ connected/ {print $1; exit}')
+    [ -n "$out" ] || continue
+    xrandr --output "$out" --rotate "$rot"
+    for id in $(xinput list --id-only 2>/dev/null); do
+        name=$(xinput list --name-only "$id" 2>/dev/null)
+        case "${name,,}" in
+            *touchpad*|*trackpad*) ;;
+            *touch*|*digitizer*|*stylus*|*wacom*|*elan*|*goodix*|*egalax*)
+                xinput set-prop "$id" "Coordinate Transformation Matrix" "${matrix[@]}" 2>/dev/null ;;
+        esac
+    done
+done

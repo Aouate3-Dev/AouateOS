@@ -1,0 +1,69 @@
+#!/bin/bash
+# aouateos-lte: the built-in LTE modem (ModemManager + NetworkManager).
+#   aouateos-lte status        modem, SIM, signal, carrier, connection
+#   aouateos-lte apn NAME      save the carrier's APN as the "aouateos-lte" connection (auto-connect)
+#                              optional: --user NAME --password PASS
+#   aouateos-lte up | down     connect / disconnect
+#   aouateos-lte location      turn on the modem's GPS and show the position (if the modem has GPS)
+# A SIM that asks for a PIN: mmcli -i 0 --pin=1234 (once; the SIM keeps it until it's switched off).
+set -u
+MMCLI=${AOUATEOS_MMCLI:-mmcli}
+NMCLI=${AOUATEOS_NMCLI:-nmcli}
+CON=aouateos-lte
+
+kv() { # kv KEY < "mmcli -K output": the value after the first colon of the line whose key is KEY
+    awk -v k="$1" '{ i = index($0, ":"); key = substr($0, 1, i - 1); gsub(/ +$/, "", key)
+        if (key == k) { v = substr($0, i + 1); sub(/^ +/, "", v); print v; exit } }'
+}
+modem() {
+    $MMCLI -L -K 2>/dev/null | awk -F' *: *' '$1 ~ /^modem-list\.value\[/ {print $2; exit}'
+}
+need() {
+    command -v "$MMCLI" >/dev/null 2>&1 || { echo "ModemManager isn't installed. Run: sudo aouateos-tools install tablet" >&2; exit 1; }
+    M=$(modem)
+    [ -n "$M" ] || { echo "No LTE modem found. Check the SIM tray, that the modem is enabled in the BIOS, and: lsusb" >&2; exit 1; }
+}
+
+case "${1:-status}" in
+status)
+    need
+    out=$($MMCLI -m "$M" -K)
+    echo "Modem:      $(echo "$out" | kv modem.generic.manufacturer) $(echo "$out" | kv modem.generic.model)"
+    echo "State:      $(echo "$out" | kv modem.generic.state)"
+    echo "Signal:     $(echo "$out" | kv modem.generic.signal-quality.value)%"
+    echo "Network:    $(echo "$out" | kv modem.3gpp.operator-name) ($(echo "$out" | kv "modem.generic.access-technologies.value[1]"))"
+    sim=$(echo "$out" | kv modem.generic.sim)
+    [ -n "$sim" ] && [ "$sim" != "--" ] && echo "SIM:        found" || echo "SIM:        not found (check the tray, and that it is seated)"
+    case "$(echo "$out" | kv modem.generic.state)" in
+        locked) echo "The SIM needs its PIN: mmcli -i 0 --pin=XXXX" ;;
+    esac
+    $NMCLI -t -f NAME,TYPE,DEVICE connection show --active 2>/dev/null | grep -i gsm | sed 's/^/Connection: /'
+    ;;
+apn)
+    [ -n "${2:-}" ] || { echo "usage: aouateos-lte apn NAME [--user U --password P]" >&2; exit 2; }
+    apn=$2; shift 2
+    case "$apn" in *[!A-Za-z0-9._-]*) echo "That doesn't look like an APN" >&2; exit 2 ;; esac
+    user=; pass=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --user) user=${2:-}; shift 2 ;;
+            --password) pass=${2:-}; shift 2 ;;
+            *) echo "unknown option $1" >&2; exit 2 ;;
+        esac
+    done
+    $NMCLI connection delete "$CON" >/dev/null 2>&1
+    args=(connection add type gsm ifname '*' con-name "$CON" gsm.apn "$apn" connection.autoconnect yes)
+    [ -z "$user" ] || args+=(gsm.username "$user")
+    [ -z "$pass" ] || args+=(gsm.password "$pass")
+    $NMCLI "${args[@]}" && echo "Saved. Connect with: aouateos-lte up"
+    ;;
+up)   $NMCLI connection up "$CON" ;;
+down) $NMCLI connection down "$CON" ;;
+location)
+    need
+    $MMCLI -m "$M" --location-enable-gps-nmea --location-enable-gps-raw >/dev/null 2>&1 \
+        || { echo "This modem doesn't offer GPS (or it is off in the BIOS)." >&2; exit 1; }
+    $MMCLI -m "$M" --location-get
+    ;;
+*)  sed -n 2,11p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -520,7 +520,7 @@ var toolIDs = map[string]bool{
 	"pentest": true, "netmon": true, "hardening": true, "devtools": true, "embedded": true,
 	"adminutils": true, "vscode": true, "android-studio": true, "makers": true,
 	"fabrication": true, "repair": true, "kicad-3d": true, "artcraft": true, "fingerprint": true, "printserver": true, "claude": true, "discord": true, "trillian": true, "dictation": true, "gaming": true, "emulation": true, "brenduhnet": true, "windows": true, "wireless": true, "webtest": true,
-	"automotive": true, "recon": true, "exploit": true, "forensics": true,
+	"automotive": true, "tablet": true, "recon": true, "exploit": true, "forensics": true,
 }
 
 func (s *Server) handleTools(w http.ResponseWriter, r *http.Request, ss *session) {

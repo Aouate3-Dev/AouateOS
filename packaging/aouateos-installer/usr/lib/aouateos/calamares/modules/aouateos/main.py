@@ -16,7 +16,7 @@ EXTRAS = ("steam", "sunshine", "headless", "nvidia", "desktop-apps", "rdp", "tou
           "homeassistant", "jellyfin", "arr")
 TOOLKITS = ("pentest", "wireless", "webtest", "recon", "exploit", "forensics", "netmon",
             "hardening", "devtools", "embedded", "adminutils", "vscode", "android-studio", "emulation", "gaming", "dictation", "trillian", "discord", "claude", "brenduhnet", "windows",
-            "makers", "fabrication", "repair", "kicad-3d", "printserver", "automotive")
+            "makers", "fabrication", "repair", "kicad-3d", "printserver", "automotive", "tablet")
 
 # Packages that only exist for the live installer session.
 LIVE_ONLY = ("aouateos-installer", "calamares", "calamares-settings-debian", "live-boot",

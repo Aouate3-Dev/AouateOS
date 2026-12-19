@@ -267,7 +267,8 @@ step_toolkits() {
         artcraft "ArtCraft creative apps: Photoshop/Illustrator/Premiere-style, early builds (needs a desktop)" \
         fingerprint "Fingerprint reader driver (ThinkPad Validity sensors; experimental)" \
         printserver "Machine control server (OctoPrint, CNCjs for printers, mills, lasers)" \
-        automotive "Car diagnostics (OBD2 scanner, CAN, BMW K+DCAN/E-Sys, Toyota notes; needs a desktop)") || return 1
+        automotive "Car diagnostics (OBD2 scanner, CAN, BMW K+DCAN/E-Sys, Toyota notes; needs a desktop)" \
+        tablet "Rugged tablet kit (LTE modem, RFID/smart-card reader, auto-rotate; needs a desktop)") || return 1
     t=$(echo "$t" | xargs)
     [ "$t" = "$(echo "${TOOLKITS:-}" | xargs)" ] || NEW[toolkits]=$t
     return 0

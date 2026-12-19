@@ -38,6 +38,7 @@ kicad-3d|1|KiCad 3D models for the board viewer and renders (large download, abo
 artcraft|1|ArtCraft creative apps (Photoshop, Illustrator, Premiere, Lightroom, Acrobat, After Effects, InDesign alternatives; early builds)
 fingerprint|0|Fingerprint reader driver for ThinkPad Validity sensors (T460/T470 and similar; experimental, builds from source)
 automotive|1|Car diagnostics: universal OBD2 scanner (any car, ELM327 adapter), CAN/UDS tools, BMW K+DCAN/ENET setup (Wine box for INPA/NCS Expert, E-Sys), Toyota Techstream notes; bring your own BMW/Toyota software
+tablet|1|Rugged tablet kit: built-in LTE modem (ModemManager, APN helper, GPS), RFID/NFC and smart-card reader (PC/SC), screen auto-rotate, touch gestures; for Getac and similar tablets
 printserver|0|Machine control server: OctoPrint (3D printers), CNCjs (GRBL mills and lasers), serial-port fixes
 '
 
@@ -609,6 +610,16 @@ EOF
         log "BMW E-series: 'aouateos-bmw prefix', install your EDIABAS/INPA into it, 'aouateos-bmw com ttyUSB0'. F/G series: 'aouateos-bmw esys /path/to/E-Sys.jar' over an ENET cable."
         log "Toyota: Techstream is Windows only and picky; a Windows VM (VMs page) with the cable passed through is the safe way. CAN data: can-utils, python-can, cantools."
         log "Log out and back in once so the new groups (dialout, plugdev) apply." ;;
+    tablet)
+        apt_install network-manager modemmanager mobile-broadband-provider-info usb-modeswitch \
+            libqmi-utils libmbim-utils pcscd pcsc-tools libccid opensc libnfc-bin \
+            iio-sensor-proxy xinput x11-xserver-utils || return 1
+        apt_install_available touchegg
+        systemctl enable --now ModemManager.service pcscd.socket >/dev/null 2>&1 || true
+        add_user_groups plugdev dialout
+        has_extra touch || log "For the on-screen keyboard and touch calibration, also tick Touchscreen when installing (or: sudo aouateos-tools install touch)"
+        log "Tablet kit ready. LTE: 'aouateos-lte status', then 'aouateos-lte apn <carrier APN>' and 'aouateos-lte up'. RFID/NFC: 'aouateos-rfid list' and 'aouateos-rfid uid'. Auto-rotate starts at the next login (XFCE and Cinnamon; KDE rotates by itself)."
+        log "Log out and back in once so the new groups apply." ;;
     printserver)
         serial_fixes
         apt_install_available pipx nodejs npm python3-venv python3-dev build-essential libyaml-dev

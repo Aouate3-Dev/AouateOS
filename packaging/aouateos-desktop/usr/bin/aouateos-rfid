@@ -1,0 +1,29 @@
+#!/bin/bash
+# aouateos-rfid: the RFID / smart-card reader (PC/SC).
+#   aouateos-rfid list     readers the system sees
+#   aouateos-rfid uid      hold a card to the reader, print its UID
+#   aouateos-rfid watch    show cards as they are tapped (Ctrl+C to stop)
+# Readers that type the card number like a keyboard need no setup: click a text
+# field and tap the card.
+set -u
+SCRIPTOR=${AOUATEOS_SCRIPTOR:-scriptor}
+PCSC_SCAN=${AOUATEOS_PCSC_SCAN:-pcsc_scan}
+need() { command -v "$1" >/dev/null 2>&1 || { echo "Card reader tools aren't installed. Run: sudo aouateos-tools install tablet" >&2; exit 1; }; }
+case "${1:-list}" in
+list)
+    need "$PCSC_SCAN"
+    out=$(timeout 5 "$PCSC_SCAN" -r 2>&1)
+    [ -n "$out" ] && echo "$out" || echo "No PC/SC readers found. If your reader types like a keyboard, it needs no driver. Otherwise: lsusb, and sudo systemctl status pcscd"
+    ;;
+uid)
+    need "$SCRIPTOR"
+    out=$(printf 'FF CA 00 00 00\n' | timeout 10 "$SCRIPTOR" 2>&1)
+    line=$(echo "$out" | grep '^< ' | tail -n1)
+    case "$line" in
+        *"90 00") echo "UID: $(echo "${line#< }" | sed 's/ 90 00$//; s/ //g')" ;;
+        *) echo "No card read. Hold the card flat on the reader and try again." >&2; exit 1 ;;
+    esac
+    ;;
+watch) need "$PCSC_SCAN"; exec "$PCSC_SCAN" ;;
+*) sed -n 2,8p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

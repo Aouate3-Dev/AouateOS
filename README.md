@@ -306,6 +306,17 @@ login user is added to the `kvm` group: log out and back in once. Updates arrive
 system updates. Computer Use and dictation are not in the Linux beta yet. It needs a desktop and an
 amd64 or arm64 machine.
 
+## Rugged tablets (Getac F110 and similar)
+
+`sudo aouateos-tools install tablet` (also an installer choice; tick Touchscreen too for the on-screen keyboard and calibration).
+
+- **LTE:** `aouateos-lte status` shows modem, SIM, signal and carrier. `aouateos-lte apn <carrier APN>` saves the connection (auto-connect), then `aouateos-lte up` / `down`. `aouateos-lte location` turns on the modem's GPS if it has one. A PIN-locked SIM: `mmcli -i 0 --pin=XXXX`.
+- **RFID / smart cards:** `aouateos-rfid list`, `uid` (hold a card to the reader) and `watch` use PC/SC (pcscd, libccid, OpenSC, libnfc). A reader that types the card number like a keyboard needs no setup: click a field and tap the card.
+- **Auto-rotate:** the screen and touch follow the tilt sensor on XFCE and Cinnamon (KDE does it by itself). `aouateos-autorotate lock` / `unlock` pins the orientation.
+- **Gestures:** touchegg, where Debian provides it.
+
+These helpers are tested against stub modems and readers, not on real hardware. Test on the live USB first: touch, rotation, Wi-Fi, suspend and resume, LTE and the reader.
+
 ## Car diagnostics
 
 `sudo aouateos-tools install automotive` (also a choice in the installer, needs a desktop).
