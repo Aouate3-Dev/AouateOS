@@ -31,7 +31,7 @@ out=$(run PF_PROC_VERSION="$T/wsl2" PF_OS_RELEASE="$T/debian" PF_MEM_MB=3000 PF_
 case "$out" in *".wslconfig"*) ok "WSL memory hint" ;; *) no "wslconfig hint: $out" ;; esac
 out=$(PF_PROC_VERSION="$T/plain" PF_OS_RELEASE="$T/ubuntu" PF_NO_NET=0 bash "$C" 2>&1 < /dev/null | head -20)
 case "$out" in *"Ubuntu"*) ok "Ubuntu detected" ;; *) no "ubuntu: $out" ;; esac
-out=$(run PF_PROC_VERSION="$T/plain" PF_OS_RELEASE="$T/debian" PF_NO_NET=1)
+out=$(run PF_PROC_VERSION="$T/plain" PF_OS_RELEASE="$T/debian" PF_FREE_GB=2 PF_NO_NET=1)
 case "$out" in *"problem(s) block the build"*) ok "failures reported and summarised" ;; *) no "summary: $out" ;; esac
 run PF_PROC_VERSION="$T/plain" PF_OS_RELEASE="$T/debian" >/dev/null; [ $? -ne 99 ] && ok "script exits cleanly"
 bash "$C" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok "bad option rejected" || no "bad option"

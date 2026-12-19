@@ -105,28 +105,38 @@ else
 fi
 
 # ---- tools ----
-MISSING=()
+# Required: what a build can't start without. live-build installs the image-making tools
+# (squashfs-tools, xorriso, mtools, syslinux-utils) itself when it needs them, so those are
+# only "recommended" here: --fix installs them up front, otherwise they are just noted.
+MISSING=(); SOFT=()
 need() { have "$1" || MISSING+=("$2"); }
-need git git; need make make; need curl curl; need xz xz-utils; need gzip gzip; need bash bash
+soft() { have "$1" || SOFT+=("$2"); }
+need bash bash; need xz xz-utils; need gzip gzip
 if [ "$MODE" = native ]; then
-    need lb live-build; need dpkg-deb dpkg-dev; need debootstrap debootstrap; need mksquashfs squashfs-tools
-    need xorriso xorriso; need mformat mtools; need go golang-go
-    need isohybrid syslinux-utils
+    need lb live-build; need dpkg-deb dpkg-dev; need debootstrap debootstrap; need go golang-go
     [ -e /usr/share/keyrings/debian-archive-keyring.gpg ] || MISSING+=(debian-archive-keyring)
     [ -e "/usr/share/debootstrap/scripts/$DEBIAN_SUITE" ] || MISSING+=(debootstrap)
+    soft mksquashfs squashfs-tools; soft xorriso xorriso; soft mformat mtools; soft isohybrid syslinux-utils
 fi
-# de-duplicate
-read -r -a MISSING <<<"$(printf '%s\n' "${MISSING[@]:-}" | awk 'NF && !s[$0]++' | tr '\n' ' ')"
-if [ "${#MISSING[@]}" -eq 0 ]; then
-    ok "All needed programs are installed"
-elif [ "$FIX" = 1 ] && { have apt-get; } && { [ "$(id -u)" -eq 0 ] || have sudo; }; then
-    echo ">> installing: ${MISSING[*]}"
+[ "$NATIVE_ONLY" = 1 ] || { soft git git; soft make make; soft curl curl; }
+dedupe() { awk 'NF && !s[$0]++' | tr '\n' ' '; }
+read -r -a MISSING <<<"$(printf '%s\n' "${MISSING[@]:-}" | dedupe)"
+read -r -a SOFT <<<"$(printf '%s\n' "${SOFT[@]:-}" | dedupe)"
+if [ "$FIX" = 1 ] && have apt-get && { [ "$(id -u)" -eq 0 ] || have sudo; } && [ "$((${#MISSING[@]} + ${#SOFT[@]}))" -gt 0 ]; then
     SUDO=; [ "$(id -u)" -eq 0 ] || SUDO=sudo
-    if $SUDO apt-get update -qq && $SUDO apt-get install -y "${MISSING[@]}"; then ok "Installed ${MISSING[*]}"
-    else bad "Couldn't install ${MISSING[*]}" "Install them by hand: sudo apt install ${MISSING[*]}"; fi
-else
-    bad "Missing: ${MISSING[*]}" "Install them: sudo apt install ${MISSING[*]}   (or re-run with --fix)"
+    echo ">> installing: ${MISSING[*]:-} ${SOFT[*]:-}"
+    if $SUDO apt-get update -qq && $SUDO apt-get install -y "${MISSING[@]:-}" "${SOFT[@]:-}" >/dev/null; then
+        ok "Installed ${MISSING[*]:-} ${SOFT[*]:-}"; MISSING=(); SOFT=()
+    else
+        bad "Couldn't install ${MISSING[*]:-} ${SOFT[*]:-}" "Install them by hand: sudo apt install ${MISSING[*]:-} ${SOFT[*]:-}"; MISSING=(); SOFT=()
+    fi
 fi
+if [ "${#MISSING[@]}" -gt 0 ]; then
+    bad "Missing: ${MISSING[*]}" "Install them: sudo apt install ${MISSING[*]}   (or re-run with --fix)"
+else
+    ok "Required programs are installed"
+fi
+[ "${#SOFT[@]}" -eq 0 ] || warn "Not installed yet (the build adds what it needs): ${SOFT[*]}" ""
 
 # Go version for the panel (go.mod says what is needed).
 if [ "$MODE" = native ] && have go; then
@@ -177,13 +187,18 @@ cores=${PF_CORES:-$(nproc 2>/dev/null || echo 1)}
 [ "$cores" -ge 4 ] && ok "$cores CPU cores" || warn "$cores CPU core(s): the build works but takes a long time (about 30 minutes on 4 cores)" ""
 
 # ---- network ----
+# curl may not be installed yet (a bare container), so fall back to DNS plus a TCP connect.
+reach() {
+    if have curl; then curl -sI --max-time 15 "https://$1" >/dev/null 2>&1 || curl -sI --max-time 15 "http://$1" >/dev/null 2>&1; return; fi
+    getent hosts "$1" >/dev/null 2>&1 && timeout 10 bash -c "exec 3<>/dev/tcp/$1/443" 2>/dev/null
+}
 if [ "${PF_NO_NET:-0}" = 1 ]; then
-    bad "No network (test mode)" ""
+    warn "No network (test mode)" ""
 else
     nfail=0
     for host in deb.debian.org security.debian.org github.com; do
-        if curl -sI --max-time 15 "https://$host" >/dev/null 2>&1 || curl -sI --max-time 15 "http://$host" >/dev/null 2>&1; then :
-        else bad "Can't reach $host" "Check the network, DNS and any proxy (WSL: try  ping 1.1.1.1  and  cat /etc/resolv.conf; VPNs often break WSL DNS)"; nfail=1; fi
+        if reach "$host"; then :
+        else warn "Can't reach $host (a proxy can cause this; the build itself will tell)" "Check the network, DNS and any proxy (WSL: try  ping 1.1.1.1  and  cat /etc/resolv.conf; VPNs often break WSL DNS)"; nfail=1; fi
     done
     [ "$nfail" = 0 ] && ok "Debian mirrors and GitHub reachable"
 fi
@@ -196,7 +211,7 @@ fi
 echo
 if [ "$FAILS" -gt 0 ]; then
     printf '%s%d problem(s) block the build:%s\n' "$R" "$FAILS" "$N"
-    for n in "${NOTES[@]:-}"; do [ -n "$n" ] && echo "  - $n"; done
+    printf '%s\n' "${NOTES[@]:-}" | awk 'NF && !s[$0]++ {print "  - " $0}'
     exit 1
 fi
 printf '%sReady to build.%s%s\n' "$G" "$N" "$([ "$WARNS" -gt 0 ] && echo " ($WARNS warning(s) above.)")"
