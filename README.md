@@ -239,6 +239,22 @@ desktop through libinput; the touch option adds:
   Calibrating needs an X11 session (on KDE pick "Plasma (X11)" once).
 - Pen/tablet drivers (Wacom), rotation sensors, and finger scrolling in Firefox.
 
+## Building the ISO on Windows (WSL 2)
+
+Build inside **WSL 2**, in your Linux home folder (not `/mnt/c`):
+
+```sh
+# PowerShell, once:
+wsl --install -d Debian          # Debian 13 builds directly; Ubuntu works with podman or docker
+# In the Debian terminal:
+sudo apt update && sudo apt install -y git make
+git clone https://github.com/Aouate3-Dev/AouateOS.git ~/AouateOS && cd ~/AouateOS
+make doctor FIX=1                # checks everything and installs what's missing
+sudo make iso                    # 30 to 60 minutes; the ISO appears in build/
+```
+
+`make doctor` (`scripts/check-build-env.sh`) checks WSL 2 (not WSL 1), that the folder is on the Linux disk, line endings, free space (about 25 GB), memory (4 GB or more; raise it with `[wsl2] memory=8GB swap=8GB` in `C:\Users\<you>\.wslconfig`, then `wsl --shutdown`), the network, and the tools, and says how to fix each problem. `make iso` runs it first; `SKIP_PREFLIGHT=1` skips it. The ISO is then at `\\wsl$\Debian\home\<you>\AouateOS\build\` in Windows Explorer. Keep Windows awake while it builds.
+
 ## Testing the installer
 
 `make iso` builds a hybrid ISO (boots from USB or DVD, UEFI or legacy BIOS)

@@ -1,0 +1,8 @@
+# Keep Unix line endings even when cloned on Windows (the build scripts break with CRLF).
+* text=auto eol=lf
+*.iso binary
+*.png binary
+*.jpg binary
+*.deb binary
+*.gz binary
+*.pem text eol=lf

@@ -1,4 +1,4 @@
-.PHONY: e2e e2e-desktop all debs test iso vm vm-installed clean
+.PHONY: doctor e2e e2e-desktop all debs test iso vm vm-installed clean
 
 all: debs
 
@@ -7,6 +7,10 @@ debs:
 
 test:
 	tests/run-tests.sh
+
+# Check that this machine can build the ISO (WSL 2, Debian, Ubuntu); add FIX=1 to install missing packages.
+doctor:
+	scripts/check-build-env.sh $(if $(FIX),--fix)
 
 iso:
 	scripts/build-iso.sh

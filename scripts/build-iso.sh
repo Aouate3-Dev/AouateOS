@@ -12,8 +12,19 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export DISTRO_NAME DISTRO_ID DISTRO_VERSION DEBIAN_SUITE DISTRO_ARCH
 
 native_ok() {
-    [ "$(id -u)" -eq 0 ] && grep -q "VERSION_CODENAME=$DEBIAN_SUITE" /etc/os-release 2>/dev/null
+    [ "$(id -u)" -eq 0 ] || return 1
+    grep -q "VERSION_CODENAME=$DEBIAN_SUITE" /etc/os-release 2>/dev/null || [ "${AOUATEOS_FORCE_NATIVE:-0}" = 1 ]
 }
+
+# Check the machine first (WSL 2, disk space, memory, network, tools) so a
+# problem shows up now, not 40 minutes in. Skip with SKIP_PREFLIGHT=1.
+if [ "${SKIP_PREFLIGHT:-0}" != 1 ]; then
+    if [ "${1:-}" = "--native" ]; then
+        "$ROOT/scripts/check-build-env.sh" --native || exit 1
+    else
+        "$ROOT/scripts/check-build-env.sh" || { echo "Fix the problems above, then run again (scripts/check-build-env.sh --fix installs missing packages)." >&2; exit 1; }
+    fi
+fi
 
 if [ "${1:-}" != "--native" ] && ! native_ok; then
     engine=$(command -v podman || command -v docker || true)
