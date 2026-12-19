@@ -1,19 +1,14 @@
 #!/bin/sh
 # X session of the live ISO: a tiny window manager, a tray for the Wi-Fi icon,
 # and the installer. When the installer closes, the session ends.
+say() { echo "AOUATEOS-LIVE: $*"; }
 export XDG_SESSION_TYPE=x11 QT_QPA_PLATFORM=xcb QT_QPA_PLATFORMTHEME=
+say "graphical session started ($DISPLAY)"
 xsetroot -solid '#0f172a' 2>/dev/null || true
 xset s off -dpms 2>/dev/null || true
 openbox >/dev/null 2>&1 &
 tint2 >/dev/null 2>&1 &
 nm-applet >/dev/null 2>&1 &
-# Work on a copy so the extras can be preselected for this machine's hardware.
-CFG=/tmp/aouateos-calamares
-rm -rf "$CFG"; cp -a /usr/share/aouateos/calamares "$CFG"
-extras=$(/usr/lib/aouateos/installer-detect 2>/dev/null) || extras=""
-if [ -n "$extras" ]; then
-    sed -i "s/^default:.*/default: [ $extras ]/" "$CFG/modules/packagechooser_extras.conf"
-fi
 sleep 1
-sudo -E /usr/bin/calamares -c "$CFG"
+sudo -E /usr/lib/aouateos/run-calamares
 exit 0

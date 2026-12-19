@@ -152,6 +152,21 @@ svc = open(os.path.join(PKG, "usr/lib/systemd/system/aouateos-live-gui.service")
 check("ConditionKernelCommandLine=boot=live" in svc, "GUI must only start in the live session")
 check(os.path.islink(os.path.join(PKG, "usr/lib/systemd/system/multi-user.target.wants/aouateos-live-gui.service")), "service must be enabled")
 
+# ---- live session: the installer must be started the way Calamares finds its files ----
+ls_ = open(os.path.join(PKG, "usr/lib/aouateos/live-session")).read()
+rc_ = open(os.path.join(PKG, "usr/lib/aouateos/run-calamares")).read()
+check("run-calamares" in ls_, "live-session must start the installer through run-calamares")
+check("/etc/calamares" in rc_ and "cp -a" in rc_, "run-calamares must install its config where Calamares looks (/etc/calamares)")
+check("calamares -c" not in rc_.replace("# ", ""), "no -c: its branding lookup is not guaranteed")
+check("aouateos-live-failed" in rc_, "a failure must leave a hint for the console")
+check('say "calamares is running"' in rc_, "CI looks for this marker")
+bd = open(os.path.join(ROOT, "packaging/build-debs.sh")).read()
+check("run-calamares" in bd and "live-session" in bd, "run-calamares must get the executable bit in the .deb")
+pf = open(os.path.join(ROOT, "packaging/aouateos-base/etc/profile.d/aouateos-setup.sh")).read()
+check("boot=live" in pf, "the setup wizard must not run in the live installer session")
+settings_ = open(os.path.join(CAL, "settings.conf")).read()
+check("branding: aouateos" in settings_ and os.path.isfile(os.path.join(CAL, "branding/aouateos/branding.desc")), "branding present for /etc/calamares")
+
 if fails:
     print("\n".join("FAIL: " + f for f in fails))
     sys.exit(1)

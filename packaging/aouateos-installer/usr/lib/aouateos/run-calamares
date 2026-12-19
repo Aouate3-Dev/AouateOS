@@ -1,0 +1,37 @@
+#!/bin/sh
+# Run the Calamares installer (as root, from the live session).
+# The configuration is copied to /etc/calamares, the first place Calamares looks, so it
+# finds settings.conf, the module settings and our branding without any special options.
+# The extras are preselected for this machine's hardware first.
+SRC=/usr/share/aouateos/calamares
+say() { echo "AOUATEOS-LIVE: $*"; }
+rm -f /run/aouateos-live-failed
+
+rm -rf /etc/calamares
+mkdir -p /etc/calamares
+cp -a "$SRC"/. /etc/calamares/ || { say "could not copy the installer configuration"; exit 1; }
+extras=$(/usr/lib/aouateos/installer-detect 2>/dev/null) || extras=""
+if [ -n "$extras" ]; then
+    sed -i "s/^default:.*/default: [ $extras ]/" /etc/calamares/modules/packagechooser_extras.conf
+fi
+for f in settings.conf branding/aouateos/branding.desc modules/partition.conf; do
+    [ -r "/etc/calamares/$f" ] || { say "missing installer file: $f"; exit 1; }
+done
+command -v calamares >/dev/null 2>&1 || { say "calamares is not installed"; exit 1; }
+
+say "starting calamares"
+calamares -D 6 "$@" &
+pid=$!
+( sleep 30; kill -0 "$pid" 2>/dev/null && say "calamares is running" ) &
+wait "$pid"
+rc=$?
+say "calamares exited with status $rc"
+if [ "$rc" -ne 0 ]; then
+    {
+        echo "The graphical installer stopped (status $rc)."
+        echo "  See why:       journalctl -u aouateos-live-gui --no-pager | tail -60"
+        echo "  Try it again:  sudo /usr/lib/aouateos/run-calamares"
+        echo "  Or install in text mode: restart and choose \"Install AouateOS (text mode)\"."
+    } > /run/aouateos-live-failed
+fi
+exit "$rc"
