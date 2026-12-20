@@ -190,6 +190,9 @@ for prof in ("desktop", "headless"):
     cfg = open(os.path.join(ROOT, "tests/preseed/%s.cfg" % prof)).read()
     check("aouateos/brandcode" in cfg, "%s e2e preseed answers the branding question (else the install would wait)" % prof)
 
+hook = open(os.path.join(ROOT, "iso/config/hooks/normal/9020-aouateos-brand.hook.binary")).read()
+check("set timeout=" in hook and "[Tt][Ii][Mm][Ee][Oo][Uu][Tt]" in hook, "boot menus must time out and start the graphical installer on their own")
+
 if fails:
     print("\n".join("FAIL: " + f for f in fails))
     sys.exit(1)

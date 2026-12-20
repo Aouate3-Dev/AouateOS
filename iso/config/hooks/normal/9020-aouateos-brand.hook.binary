@@ -42,6 +42,8 @@ while IFS= read -r f; do
         -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\)E^xpert install\$/\\1$DISTRO_NAME e^xpert install/" \
         -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Automated install\$/\\1$DISTRO_NAME automated install/" \
         -e "s/^\\([[:space:]]*[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll] \\^\\)Rescue mode\$/\\1$DISTRO_NAME rescue mode/" \
+        -e "s/^\\([[:space:]]*set timeout=\\).*/\\18/" \
+        -e "s/^\\([[:space:]]*[Tt][Ii][Mm][Ee][Oo][Uu][Tt][[:space:]]\\+\\)[0-9-]\\+/\\180/" \
         "$f"
 done
 
