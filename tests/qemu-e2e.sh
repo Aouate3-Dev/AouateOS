@@ -113,6 +113,7 @@ if [ "$PROFILE" = auto ] || [ "$PROFILE" = offline ]; then
       while sleep 15; do
           if grep -aq 'Set up users and passwords' "$OUT/install-serial.log" 2>/dev/null; then
               log "the installer is asking questions: the unattended settings were not applied"
+              : > "$OUT/unattended-failed"
               pkill -f "qemu-system-x86_64.*$OUT/disk.qcow2" || true
               exit 0
           fi
@@ -127,6 +128,15 @@ timeout 40m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "
     -nic "$INSTALL_NIC" \
     -display none -serial "file:$OUT/install-serial.log" -no-reboot \
     || { [ -z "$WATCH_PID" ] || kill "$WATCH_PID" 2>/dev/null; log "---- what the unattended reader said ----"; grep -a "AOUATEOS-AUTO" "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-240 | tail -n 20 || true; log "---- installer console (last 60 lines) ----"; tail -n 60 "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-200; die "installer did not finish (timeout or QEMU error)"; }
+if [ -e "$OUT/unattended-failed" ]; then
+    log "---- the unattended reader's messages (AOUATEOS-AUTO) ----"
+    grep -a "AOUATEOS-AUTO" "$OUT/install-serial.log" | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-240 | tail -n 20 || true
+    log "---- lines mentioning preseed, cdrom or early_command ----"
+    grep -aiE 'preseed|cdrom|early_command|aouateos' "$OUT/install-serial.log" | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-200 | tail -n 30 || true
+    log "---- installer console (last 40 lines) ----"
+    tail -n 40 "$OUT/install-serial.log" | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -s ' ' | cut -c1-200
+    die "the unattended install asked questions instead of using aouateos-install.conf"
+fi
 grep -qiE 'aouateos-choices|late_command' "$OUT/install-serial.log" || true
 log "install finished"
 
