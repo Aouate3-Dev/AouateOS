@@ -66,18 +66,13 @@ done
 # was already installed this way (marker on its EFI partition) boots the menu normally.
 KERN=$(cd "$BIN" && ls install/vmlinuz install/vmlinuz* 2>/dev/null | head -n 1)
 INITRD=$(cd "$BIN" && ls install/initrd.gz install/initrd* 2>/dev/null | head -n 1)
-# Read by the installer after it has mounted the medium (file=/cdrom/aouateos-auto.preseed).
-cat > "$BIN/aouateos-auto.preseed" <<'PRESEED'
-# AouateOS unattended install: read the settings from aouateos-install.conf on the medium.
-d-i preseed/early_command string sh /aouateos-autoconf.sh
-PRESEED
 if [ -n "$KERN" ] && [ -n "$INITRD" ] && [ -f "$BIN/boot/grub/grub.cfg" ]; then
     cat >> "$BIN/boot/grub/grub.cfg" <<GRUBAUTO
 
 # AouateOS unattended install
 if [ -f /boot/grub/aouateos-auto.cfg ]; then source /boot/grub/aouateos-auto.cfg; fi
 menuentry --id aouateos-auto "$DISTRO_NAME unattended install (reads aouateos-install.conf)" {
-    linux /$KERN auto=true priority=critical aouateos.auto=1 file=/cdrom/aouateos-auto.preseed --- quiet
+    linux /$KERN auto=true priority=critical aouateos.auto=1 --- quiet
     initrd /$INITRD
 }
 if [ "\$aouateos_auto" = 1 ]; then
@@ -97,7 +92,7 @@ if [ -n "$KERN" ] && [ -n "$INITRD" ] && [ -f "$BIN/isolinux/install.cfg" ]; the
 label aouateos-auto
     menu label Unattended install (reads aouateos-install.conf)
     kernel /$KERN
-    append auto=true priority=critical aouateos.auto=1 file=/cdrom/aouateos-auto.preseed initrd=/$INITRD --- quiet
+    append auto=true priority=critical aouateos.auto=1 initrd=/$INITRD --- quiet
 ISOAUTO
 fi
 

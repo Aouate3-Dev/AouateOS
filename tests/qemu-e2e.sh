@@ -88,7 +88,7 @@ CONF
         && grep -q 'aouateos.auto=1' "$OUT/grub.cfg" || die "the boot menu has no unattended entry"
     log "unattended ISO built, boot entry and switch present"
     ISO=$OUT/unattended.iso
-    APPEND="auto=true priority=critical aouateos.auto=1 file=/cdrom/aouateos-auto.preseed console=ttyS0,115200n8 ---"
+    APPEND="auto=true priority=critical aouateos.auto=1 aouateos.debugtty=/dev/ttyS1 console=ttyS0,115200n8 ---"
 fi
 
 # Serve the test preseeds to the installer (QEMU user-net host = 10.0.2.2).
@@ -126,11 +126,13 @@ timeout 40m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "
     -kernel "$KERNEL" -initrd "$INITRD" \
     -append "$APPEND" \
     -nic "$INSTALL_NIC" \
-    -display none -serial "file:$OUT/install-serial.log" -no-reboot \
+    -display none -serial "file:$OUT/install-serial.log" -serial "file:$OUT/install-debug.log" -no-reboot \
     || { [ -z "$WATCH_PID" ] || kill "$WATCH_PID" 2>/dev/null; log "---- what the unattended reader said ----"; grep -a "AOUATEOS-AUTO" "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-240 | tail -n 20 || true; log "---- installer console (last 60 lines) ----"; tail -n 60 "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-200; die "installer did not finish (timeout or QEMU error)"; }
 if [ -e "$OUT/unattended-failed" ]; then
     log "---- the unattended reader's messages (AOUATEOS-AUTO) ----"
     grep -a "AOUATEOS-AUTO" "$OUT/install-serial.log" | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-240 | tail -n 20 || true
+    log "---- the reader's debug port (ttyS1) ----"
+    tr -d '\r' < "$OUT/install-debug.log" 2>/dev/null | cut -c1-240 | tail -n 30 || true
     log "---- lines mentioning preseed, cdrom or early_command ----"
     grep -aiE 'preseed|cdrom|early_command|aouateos' "$OUT/install-serial.log" | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-200 | tail -n 30 || true
     log "---- installer console (last 40 lines) ----"

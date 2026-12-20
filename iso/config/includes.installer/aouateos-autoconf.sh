@@ -21,12 +21,25 @@ SETONE=${DEBCONF_SET:-debconf-set}
 AUTODIR=${AOUATEOS_AUTO_DIR:-/tmp}
 CONF=${AOUATEOS_CONF_FILE:-}
 CHECK=0
+# --background: started by the installer's own preseed. It must return at once (the installer
+# loads its drivers and mounts the medium only after that), so look for the settings in a
+# background copy that keeps trying for up to ~10 minutes.
+if [ "${1:-}" = --background ]; then
+    grep -qw 'aouateos.auto=1' "$CMDLINE" 2>/dev/null || exit 0
+    dbg=$(sed -n 's/.*aouateos\.debugtty=\([^ ]*\).*/\1/p' "$CMDLINE" | head -n 1)
+    [ -z "$dbg" ] || echo "AOUATEOS-AUTO: background reader started" > "$dbg" 2>/dev/null || true
+    AOUATEOS_FIND_TRIES=${AOUATEOS_FIND_TRIES:-600} sh "$0" >/dev/null 2>&1 </dev/null &
+    exit 0
+fi
 [ "${1:-}" = --check ] && { CHECK=1; CONF=${2:?usage: --check FILE}; AOUATEOS_NO_CONSOLE=1; }
 
+DEBUGTTY=$(sed -n 's/.*aouateos\.debugtty=\([^ ]*\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1)
 log() {
     echo "AOUATEOS-AUTO: $*" >&2
     logger -t aouateos-auto "$*" 2>/dev/null || true
     # Also on the console (the serial log in the CI tests shows it there).
+    # CI: a second serial port (aouateos.debugtty=/dev/ttyS1) gets every message.
+    [ -z "$DEBUGTTY" ] || { echo "AOUATEOS-AUTO: $*" > "$DEBUGTTY"; } 2>/dev/null || true
     [ -n "${AOUATEOS_NO_CONSOLE:-}" ] || { echo "AOUATEOS-AUTO: $*" > /dev/console; } 2>/dev/null || true
 }
 # Fall back to the normal installer: ask questions again.
@@ -87,6 +100,11 @@ find_conf() {
         scan_once && return 0
         i=$((i + 1))
         [ "$i" = 1 ] && log "looking for aouateos-install.conf on the install medium..."
+        if [ -n "$DEBUGTTY" ] && [ $((i % 10)) = 1 ]; then
+            { echo "AOUATEOS-AUTO: try $i: mounts: $(grep -E 'cdrom|sr0|sda|vd' /proc/mounts | tr '\n' ';')"
+              echo "AOUATEOS-AUTO: try $i: /cdrom: $(ls /cdrom 2>&1 | tr '\n' ' ')"
+              echo "AOUATEOS-AUTO: try $i: block: $(ls /dev/sr* /dev/sd* /dev/vd* 2>&1 | tr '\n' ' ')"; } > "$DEBUGTTY" 2>/dev/null || true
+        fi
         udevadm settle -t 2 2>/dev/null || sleep 1
         sleep 1
     done
