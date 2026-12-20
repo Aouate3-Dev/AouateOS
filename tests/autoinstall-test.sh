@@ -85,7 +85,7 @@ sed 's/^TIMEZONE=.*/TIMEZONE=..\/..\/etc/' <<<"$good" | conf; refuse "bad time z
 sed 's/^KERNEL=.*/KERNEL=custom/' <<<"$good" | conf; refuse "unknown kernel"
 sed 's/^DISK=.*/DISK=/' <<<"$good" | conf; refuse "no disk named"
 sed 's|^DISK=.*|DISK=/dev/sda; rm -rf /|' <<<"$good" | conf; refuse "shell characters in DISK"
-sed 's|^DISK=.*|DISK=/dev/nvme0n1|' <<<"$good" | conf; refuse "named disk that does not exist here (/dev/nvme0n1 is not a block device in the test)"
+sed 's|^DISK=.*|DISK=/dev/aouateos-no-such-disk|' <<<"$good" | conf; refuse "named disk that does not exist"
 echo "hello" > "$t/c.conf"; refuse "garbage file"
 : > "$t/c.conf"; refuse "empty file"
 # two internal disks: DISK=auto must refuse
