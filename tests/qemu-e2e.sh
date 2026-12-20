@@ -88,7 +88,7 @@ CONF
         && grep -q 'aouateos.auto=1' "$OUT/grub.cfg" || die "the boot menu has no unattended entry"
     log "unattended ISO built, boot entry and switch present"
     ISO=$OUT/unattended.iso
-    APPEND="auto=true priority=critical aouateos.auto=1 aouateos.debugtty=/dev/ttyS1 console=ttyS0,115200n8 ---"
+    APPEND="priority=critical aouateos.auto=1 aouateos.debugtty=/dev/ttyS1 console=ttyS0,115200n8 ---"
 fi
 
 # Serve the test preseeds to the installer (QEMU user-net host = 10.0.2.2).

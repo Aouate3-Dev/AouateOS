@@ -253,6 +253,6 @@ printf '%s\n' "$USERNAME_" > "$AUTODIR/aouateos-auto-user"
 log "unattended install: erasing $DISK, installing $DESKTOP desktop, user $USERNAME_"
 # CI: report what the installer now holds for the main answers.
 if [ -n "$DEBUGTTY" ]; then
-    { echo "AOUATEOS-AUTO: installer holds: priority=$(debconf-get debconf/priority 2>&1) user=$(debconf-get passwd/username 2>&1) disk=$(debconf-get partman-auto/disk 2>&1)"; } > "$DEBUGTTY" 2>/dev/null
+    { echo "AOUATEOS-AUTO: installer holds: priority=$(debconf-get debconf/priority 2>&1) auto=$(debconf-get auto-install/enable 2>&1) locale=$(debconf-get debian-installer/locale 2>&1) desktop=$(debconf-get aouateos/desktop 2>&1) user=$(debconf-get passwd/username 2>&1) disk=$(debconf-get partman-auto/disk 2>&1)"; } > "$DEBUGTTY" 2>/dev/null
 fi
 exit 0

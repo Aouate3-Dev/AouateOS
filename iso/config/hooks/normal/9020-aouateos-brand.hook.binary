@@ -72,7 +72,7 @@ if [ -n "$KERN" ] && [ -n "$INITRD" ] && [ -f "$BIN/boot/grub/grub.cfg" ]; then
 # AouateOS unattended install
 if [ -f /boot/grub/aouateos-auto.cfg ]; then source /boot/grub/aouateos-auto.cfg; fi
 menuentry --id aouateos-auto "$DISTRO_NAME unattended install (reads aouateos-install.conf)" {
-    linux /$KERN auto=true priority=critical aouateos.auto=1 --- quiet
+    linux /$KERN priority=critical aouateos.auto=1 --- quiet
     initrd /$INITRD
 }
 if [ "\$aouateos_auto" = 1 ]; then
@@ -92,7 +92,7 @@ if [ -n "$KERN" ] && [ -n "$INITRD" ] && [ -f "$BIN/isolinux/install.cfg" ]; the
 label aouateos-auto
     menu label Unattended install (reads aouateos-install.conf)
     kernel /$KERN
-    append auto=true priority=critical aouateos.auto=1 initrd=/$INITRD --- quiet
+    append priority=critical aouateos.auto=1 initrd=/$INITRD --- quiet
 ISOAUTO
 fi
 
