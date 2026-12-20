@@ -10,7 +10,7 @@ set -euo pipefail
 for step in /usr/lib/aouateos/firstboot.d/*.sh; do
     name=$(basename "$step" .sh)
     [ "$name" = 99-snapshot ] && continue
-    [ -e "$AOUATEOS_STATE/firstboot/$name.done" ] || { log "waiting for $name before the first snapshot"; exit 1; }
+    [ -e "$AOUATEOS_STATE/firstboot/$name.done" ] || { log "waiting for $name before the first snapshot"; exit 75; }
 done
 
 status=$(/usr/sbin/aouateos-snapshot status)

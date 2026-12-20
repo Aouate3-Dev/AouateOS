@@ -13,6 +13,7 @@ if dpkg -s google-chrome-stable >/dev/null 2>&1; then
     log "Chrome already installed"; exit 0
 fi
 
+defer_if_offline
 wait_online
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

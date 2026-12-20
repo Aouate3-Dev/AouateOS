@@ -14,7 +14,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROFILE=${1:-headless}
 ISO=${2:-$(ls -1t "$ROOT"/build/*.iso 2>/dev/null | head -n1 || true)}
 [ -f "$ISO" ] || { echo "no ISO found; run: make iso" >&2; exit 1; }
-[ -f "$ROOT/tests/preseed/$PROFILE.cfg" ] || [ "$PROFILE" = auto ] || { echo "unknown profile $PROFILE" >&2; exit 1; }
+[ -f "$ROOT/tests/preseed/$PROFILE.cfg" ] || [ "$PROFILE" = auto ] || [ "$PROFILE" = offline ] || { echo "unknown profile $PROFILE" >&2; exit 1; }
 
 OUT="$ROOT/build/e2e-$PROFILE"
 rm -rf "$OUT"; mkdir -p "$OUT"
@@ -48,7 +48,20 @@ qemu-img create -q -f qcow2 "$OUT/disk.qcow2" 40G
 # The "auto" profile installs from aouateos-install.conf on the ISO, the way a stick would:
 # no preseed URL, no answers on the command line, just the unattended boot entry's options.
 APPEND="auto=true priority=critical locale=en_US.UTF-8 keymap=us hostname=aouateos-test domain=lan url=http://10.0.2.2:$HTTPP/$PROFILE.cfg console=ttyS0,115200n8 ---"
-if [ "$PROFILE" = auto ]; then
+INSTALL_NIC="user,model=virtio-net-pci"
+BOOT_NIC_OPTS=""
+if [ "$PROFILE" = auto ] || [ "$PROFILE" = offline ]; then
+    TOOLKIT_LINE="TOOLKITS="; EXTRA_LINES=""
+    if [ "$PROFILE" = offline ]; then
+        # Offline: every Debian package comes from the ISO. The installer VM has no network at
+        # all, and the installed system can be reached but cannot reach out.
+        TOOLKIT_LINE="TOOLKITS=netmon"; EXTRA_LINES="OFFLINE_INSTALL=yes"
+        INSTALL_NIC="none"; BOOT_NIC_OPTS=",restrict=on"
+        log "downloading the offline packages (desktop none, toolkit netmon)"
+        "$ROOT/scripts/make-offline-repo.sh" --desktop none --toolkits netmon --out "$OUT/repo" >"$OUT/offline-repo.log" 2>&1 \
+            || { tail -n 40 "$OUT/offline-repo.log"; die "make-offline-repo.sh failed"; }
+        tail -n 6 "$OUT/offline-repo.log"
+    fi
     cat > "$OUT/aouateos-install.conf" <<CONF
 AUTOINSTALL=yes
 ERASE_DISK=yes
@@ -60,11 +73,14 @@ FULLNAME=AouateOS Tester
 PASSWORD=$PW
 TIMEZONE=America/Los_Angeles
 DESKTOP=none
+$TOOLKIT_LINE
+$EXTRA_LINES
 KERNEL=standard
 BRAND_CODE=potato
 AFTER_INSTALL=poweroff
 CONF
-    "$ROOT/scripts/make-unattended-iso.sh" "$ISO" "$OUT/aouateos-install.conf" "$OUT/unattended.iso" >"$OUT/make-iso.log" 2>&1 \
+    OFFLINE_ARGS=(); [ "$PROFILE" != offline ] || OFFLINE_ARGS=(--offline "$OUT/repo")
+    "$ROOT/scripts/make-unattended-iso.sh" "${OFFLINE_ARGS[@]}" "$ISO" "$OUT/aouateos-install.conf" "$OUT/unattended.iso" >"$OUT/make-iso.log" 2>&1 \
         || { cat "$OUT/make-iso.log"; die "make-unattended-iso.sh failed"; }
     xorriso -osirrox on -indev "$OUT/unattended.iso" -extract /boot/grub/aouateos-auto.cfg "$OUT/auto.cfg" >/dev/null 2>&1 \
         && grep -q 'aouateos_auto=1' "$OUT/auto.cfg" || die "the unattended ISO has no auto-start switch"
@@ -94,7 +110,7 @@ timeout 40m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "
     -drive "file=$ISO,media=cdrom,readonly=on" \
     -kernel "$KERNEL" -initrd "$INITRD" \
     -append "$APPEND" \
-    -nic "user,model=virtio-net-pci" \
+    -nic "$INSTALL_NIC" \
     -display none -serial "file:$OUT/install-serial.log" -no-reboot \
     || { log "---- installer console (last 60 lines) ----"; tail -n 60 "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-200; die "installer did not finish (timeout or QEMU error)"; }
 grep -qiE 'aouateos-choices|late_command' "$OUT/install-serial.log" || true
@@ -104,7 +120,7 @@ log "install finished"
 log "booting installed system — serial log: $OUT/boot-serial.log"
 qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "${FW[@]}" \
     -drive "file=$OUT/disk.qcow2,if=virtio,format=qcow2" \
-    -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$SSHP-:22" \
+    -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$SSHP-:22$BOOT_NIC_OPTS" \
     -display none -serial "file:$OUT/boot-serial.log" &
 QEMU_PID=$!
 
@@ -139,9 +155,11 @@ diagnose() {
 # First boot downloads the desktop, Steam and apps, so give the desktop
 # profile longer. It may also reboot once; keep polling across it.
 WAIT_MIN=40; [ "$PROFILE" = desktop ] && WAIT_MIN=75
+# An offline install leaves steps that need the internet for later, so "complete" never comes.
+DONE_FILE=complete; [ "$PROFILE" = offline ] && DONE_FILE=98-offline-off.done
 polls=$((WAIT_MIN * 6))
 for i in $(seq 1 "$polls"); do
-    if ssh_vm 'test -e /var/lib/aouateos/firstboot/complete' 2>/dev/null; then break; fi
+    if ssh_vm "test -e /var/lib/aouateos/firstboot/$DONE_FILE" 2>/dev/null; then break; fi
     # A failed step is only retried on the next boot, so stop waiting.
     if sudo_vm 'grep -q " FAILED (will retry" /var/log/aouateos-firstboot.log' 2>/dev/null; then
         diagnose; die "a first-boot step failed"
@@ -230,7 +248,7 @@ check "Health watch timer enabled"   "systemctl is-enabled aouateos-health.timer
 check "Tailscale tool reports state" "aouateos-tailscale status | grep -q '^installed='"
 check "Disk tool refuses the system disk" "! aouateos-disk encrypt /dev/vda e2e-test --wipe"
 check "Disk tool refuses bad input" "! aouateos-disk encrypt /dev/vda1 x && ! aouateos-disk encrypt sda x"
-if [ "$PROFILE" = headless ] || [ "$PROFILE" = auto ]; then
+if [ "$PROFILE" = headless ] || [ "$PROFILE" = auto ] || [ "$PROFILE" = offline ]; then
     # The headless install was given the branding code "potato": BrenduhNet look, same system underneath.
     check "os-release says BrenduhNet OS" "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"BrenduhNet OS\"' /etc/os-release && grep -q '^VARIANT_ID=brenduhnet' /etc/os-release"
     check "Brand recorded"               "test \"\$(cat /etc/aouateos/brand)\" = brenduhnet && aouateos-brand status | grep -q brenduhnet"
@@ -244,7 +262,14 @@ else
     check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"
     check "Console banner is AouateOS"   "grep -q AouateOS /etc/issue && ! grep -qi debian /etc/issue"
 fi
-if [ "$PROFILE" = auto ]; then
+if [ "$PROFILE" = offline ]; then
+    check "Offline: install had no network and the local repository was used" "grep -q 'offline mode' /var/log/aouateos-firstboot.log || test -e /var/lib/aouateos/firstboot/98-offline-off.done"
+    check "Offline: mode ended after first boot"    "! test -e /etc/aouateos/offline && ! test -d /var/lib/aouateos/offline/repo"
+    check "Offline: normal Debian sources are back"  "grep -rqs deb.debian.org /etc/apt/sources.list /etc/apt/sources.list.d && ! test -e /etc/apt/sources.list.d/aouateos-offline.sources"
+    check "Offline: toolkit installed from the ISO"  "command -v nmap && command -v iftop"
+    check "Offline: plex step deferred, not failed"  "grep -q '40-plex deferred' /var/log/aouateos-firstboot.log && ! grep -q 'FAILED' /var/log/aouateos-firstboot.log"
+fi
+if [ "$PROFILE" = auto ] || [ "$PROFILE" = offline ]; then
     check "Unattended: host name from the file" "test \"\$(hostname)\" = aouateos-test"
     check "Unattended: user from the file"      "id tester >/dev/null"
     check "Unattended: no desktop (DESKTOP=none)" "! dpkg -s lightdm >/dev/null 2>&1"

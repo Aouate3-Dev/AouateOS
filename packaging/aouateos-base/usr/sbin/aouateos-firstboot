@@ -27,7 +27,7 @@ if [ -f /etc/apt/sources.list ] && grep -q '^deb cdrom:' /etc/apt/sources.list; 
 fi
 # Installing from the live image can leave no network Debian source at
 # all; without one nothing can be installed or updated.
-if ! grep -rqsE '^[^#]*(deb\.debian\.org|security\.debian\.org|/debian)' \
+if [ ! -e /etc/aouateos/offline ] && ! grep -rqsE '^[^#]*(deb\.debian\.org|security\.debian\.org|/debian)' \
         /etc/apt/sources.list /etc/apt/sources.list.d/; then
     cat > /etc/apt/sources.list.d/debian.sources <<'SRC'
 Types: deb
@@ -50,15 +50,20 @@ SRC
     echo "== added the Debian package sources"
 fi
 
-failed=0
+failed=0 deferred=0
 for step in "$STEPS"/*.sh; do
     [ -e "$step" ] || continue
     name=$(basename "$step" .sh)
     [ -e "$STATE/$name.done" ] && continue
     echo "== $(date -Is) running $name"
-    if bash "$step"; then
+    bash "$step"; rc=$?
+    if [ "$rc" = 0 ]; then
         touch "$STATE/$name.done"
         echo "== $(date -Is) $name OK"
+    elif [ "$rc" = 75 ]; then
+        # Needs the internet and this is an offline install: try again on a later boot.
+        echo "== $(date -Is) $name deferred (needs the internet)"
+        deferred=1
     else
         echo "!! $(date -Is) $name FAILED (will retry next boot)"
         failed=1
@@ -67,7 +72,9 @@ for step in "$STEPS"/*.sh; do
     fi
 done
 
-if [ "$failed" -eq 0 ]; then
+if [ "$failed" -eq 0 ] && [ "$deferred" -eq 1 ]; then
+    echo "== $(date -Is) first boot done except steps that need the internet; they run on the next boot with a network"
+elif [ "$failed" -eq 0 ]; then
     touch "$STATE/complete"
     echo "== $(date -Is) first boot complete"
     /usr/sbin/aouateos-notify "AouateOS is ready" "$(hostname) finished first-boot setup" || true

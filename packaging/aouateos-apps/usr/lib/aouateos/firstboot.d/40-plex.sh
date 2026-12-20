@@ -7,6 +7,7 @@ set -euo pipefail
 KEYRING=/etc/apt/keyrings/plexmediaserver.v2.gpg
 LIST=/etc/apt/sources.list.d/plex.list
 
+defer_if_offline
 wait_online
 
 install -d -m 0755 /etc/apt/keyrings

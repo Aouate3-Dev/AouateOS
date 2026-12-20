@@ -26,9 +26,20 @@ primary_ipv4() {
         | awk '{split($4, a, "/"); print a[1]; exit}'
 }
 
+# A step that can only work with the internet (a vendor's repository, a download, a container
+# image) calls this first. During an offline install it ends the step with status 75: "not
+# now"; the runner does not count that as a failure and tries again on a later boot.
+defer_if_offline() {
+    [ -e /etc/aouateos/offline ] || return 0
+    log "needs the internet: deferred until the offline install has finished and a network is up"
+    exit 75
+}
+
 # Wait until DNS resolution and outbound HTTPS work (up to ~3 minutes).
 wait_online() {
     local i
+    # Offline install: packages come from the install medium, no network is needed.
+    [ -e /etc/aouateos/offline ] && return 0
     for i in $(seq 1 90); do
         if getent ahosts deb.debian.org >/dev/null 2>&1; then return 0; fi
         sleep 2

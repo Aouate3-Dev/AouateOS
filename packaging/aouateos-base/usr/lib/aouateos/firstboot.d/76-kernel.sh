@@ -8,6 +8,7 @@ set -uo pipefail
 . /usr/lib/aouateos/lib.sh
 load_choices
 [ "${KERNEL:-standard}" = xanmod ] || { log "standard kernel (change it on the Kernel page or: sudo aouateos-kernel set)"; exit 0; }
+defer_if_offline
 if aouateos-kernel set xanmod; then
     log "XanMod kernel installed; it is used after the next reboot"
 else

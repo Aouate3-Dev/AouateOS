@@ -51,4 +51,7 @@ WIFI_PASS=
 
 # ---- when it is done ---------------------------------------------------------------
 # reboot or poweroff. Take the USB stick out as soon as it restarts.
+# yes = the install itself has no network (use with a bundled offline repository)
+OFFLINE_INSTALL=no
+
 AFTER_INSTALL=reboot

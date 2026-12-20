@@ -23,6 +23,7 @@ if [ ! -s "$ENVFILE" ]; then
       } > "$ENVFILE" )
 fi
 
+defer_if_offline
 wait_online
 retry 5 podman pull -q "$IMAGE" >/dev/null
 

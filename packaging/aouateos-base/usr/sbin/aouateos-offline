@@ -1,0 +1,85 @@
+#!/bin/bash
+# Offline installs: first-boot setup takes its packages from a local repository that came
+# on the install medium, instead of the internet.
+#
+#   aouateos-offline on     use the local repository (the installer runs this)
+#   aouateos-offline off    go back to the normal Debian sources, delete the local copy
+#   aouateos-offline status
+#
+# While it is on, the normal package sources are set aside (apt would otherwise fail on
+# every "apt-get update" without a network). "off" puts them back exactly as they were.
+# Things that are not in Debian (Chrome, Plex, Tailscale, XanMod...) are not in the local
+# repository; install them later, when online, with aouateos-tools / aouateos-setup.
+set -euo pipefail
+
+ROOT=${AOUATEOS_ROOT:-}
+BASE=$ROOT/var/lib/aouateos/offline
+REPO=$BASE/repo
+SAVED=$BASE/saved-sources
+FLAG=$ROOT/etc/aouateos/offline
+SRC=$ROOT/etc/apt/sources.list.d/aouateos-offline.sources
+LIST=$ROOT/etc/apt/sources.list
+SRCD=$ROOT/etc/apt/sources.list.d
+
+die() { echo "aouateos-offline: $*" >&2; exit 1; }
+
+cmd_status() {
+    if [ -e "$FLAG" ]; then echo "offline=yes"; else echo "offline=no"; fi
+    if [ -d "$REPO" ]; then
+        echo "repo=yes"
+        echo "packages=$(find "$REPO" -maxdepth 1 -name '*.deb' | wc -l)"
+        echo "size_mb=$(du -sm "$REPO" 2>/dev/null | cut -f1)"
+    else
+        echo "repo=no"
+    fi
+    [ -f "$REPO/NOT-BUNDLED.txt" ] && echo "not_bundled=$(grep -c . "$REPO/NOT-BUNDLED.txt")" || true
+}
+
+cmd_on() {
+    [ -f "$REPO/Packages" ] || [ -f "$REPO/Packages.gz" ] || die "no local repository at ${REPO#"$ROOT"} (nothing to use)"
+    [ ! -e "$FLAG" ] || { echo "already on"; return 0; }
+    mkdir -p "$SAVED" "$SRCD" "$(dirname "$FLAG")"
+    # Set every other source aside, remembering where each came from.
+    if [ -f "$LIST" ]; then mv "$LIST" "$SAVED/sources.list"; : > "$LIST"; fi
+    local f
+    for f in "$SRCD"/*; do
+        [ -e "$f" ] || continue
+        [ "$f" = "$SRC" ] && continue
+        mv "$f" "$SAVED/"
+    done
+    cat > "$SRC" <<SRCEOF
+# Local package repository from the install medium (aouateos-offline).
+Types: deb
+URIs: file://${REPO#"$ROOT"}
+Suites: ./
+Trusted: yes
+SRCEOF
+    : > "$FLAG"
+    # The lists on disk describe the internet archive; drop them so apt reads the local one.
+    rm -f "$ROOT"/var/lib/apt/lists/*_Packages* "$ROOT"/var/lib/apt/lists/*Release* 2>/dev/null || true
+    echo "offline mode on: packages come from ${REPO#"$ROOT"}"
+}
+
+cmd_off() {
+    [ -e "$FLAG" ] || { echo "offline mode is not on"; return 0; }
+    rm -f "$SRC"
+    if [ -f "$SAVED/sources.list" ]; then mv "$SAVED/sources.list" "$LIST"; fi
+    local f
+    for f in "$SAVED"/*; do
+        [ -e "$f" ] || continue
+        mv "$f" "$SRCD/"
+    done
+    rm -f "$FLAG"
+    rm -f "$ROOT"/var/lib/apt/lists/*_Packages* "$ROOT"/var/lib/apt/lists/*Release* 2>/dev/null || true
+    # Keep the list of what could not be bundled: those need installing once online.
+    if [ -f "$REPO/NOT-BUNDLED.txt" ]; then cp "$REPO/NOT-BUNDLED.txt" "$BASE/not-bundled.txt"; fi
+    rm -rf "$REPO"
+    echo "offline mode off: normal package sources restored, local copy removed"
+}
+
+case "${1:-status}" in
+    on) cmd_on ;;
+    off) cmd_off ;;
+    status) cmd_status ;;
+    *) sed -n 2,11p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

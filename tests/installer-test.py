@@ -205,6 +205,9 @@ ex = open(os.path.join(ROOT, "iso/aouateos-install.conf.example")).read()
 firstset = [l for l in ex.splitlines() if l.strip() and not l.lstrip().startswith("#")][0]
 check(firstset == "AUTOINSTALL=no", "example settings file ships switched off, with the on/off bit first")
 
+check(os.path.isfile(os.path.join(ROOT, "scripts/iso-wizard.sh")) and "wizard:" in open(os.path.join(ROOT, "Makefile")).read(), "make wizard runs the ISO builder wizard")
+check("aouateos-offline" in open(os.path.join(ROOT, "iso/config/includes.installer/aouateos-choices.sh")).read(), "installer turns on offline mode when the medium carries packages")
+
 if fails:
     print("\n".join("FAIL: " + f for f in fails))
     sys.exit(1)

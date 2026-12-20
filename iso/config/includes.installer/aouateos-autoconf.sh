@@ -109,6 +109,7 @@ DESKTOP=$(lower "$(get DESKTOP xfce)")
 case "$DESKTOP" in xfce|kde|cinnamon|none) ;; *) bail "DESKTOP must be xfce, kde, cinnamon or none" ;; esac
 KERNEL=$(lower "$(get KERNEL standard)")
 case "$KERNEL" in standard|xanmod) ;; *) bail "KERNEL must be standard or xanmod" ;; esac
+NONET=no; yes "$(get OFFLINE_INSTALL no)" && NONET=yes   # no network during the install itself
 AFTER=$(lower "$(get AFTER_INSTALL reboot)")
 case "$AFTER" in reboot|poweroff) ;; *) bail "AFTER_INSTALL must be reboot or poweroff" ;; esac
 
@@ -189,6 +190,12 @@ fi
     echo "d-i partman-efi/non_efi_system boolean true"
     echo "d-i grub-installer/bootdev string $DISK"
     echo "d-i finish-install/reboot_in_progress note"
+    if [ "$NONET" = yes ]; then
+        # No network at all: do not stop to configure one or look for a mirror.
+        echo "d-i netcfg/enable boolean false"
+        echo "d-i apt-setup/use_mirror boolean false"
+        echo "d-i apt-setup/no_mirror boolean true"
+    fi
     [ "$AFTER" = poweroff ] && echo "d-i debian-installer/exit/poweroff boolean true"
     echo "aouateos aouateos/desktop select $DESKTOP"
     echo "aouateos aouateos/extras multiselect $EXTRAS"

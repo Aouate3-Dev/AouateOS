@@ -364,6 +364,39 @@ Safety rules, because this erases a disk without asking:
 On a tablet with a touchscreen the live installer shows an on-screen keyboard at the bottom
 (`aouateos.osk` on the kernel line forces it on, `aouateos.noosk` off).
 
+## ISO builder wizard (and offline installs)
+
+Instead of `make iso`, run the wizard:
+
+    make wizard          # or: scripts/iso-wizard.sh
+
+It checks the computer, asks what you want, and builds the finished ISO:
+
+- **normal installer**, or **unattended** (all the install questions answered in advance:
+  disk, host name, user and password, desktop, extras, toolkits, kernel, branding code, Wi-Fi...),
+  optionally **starting by itself** at boot (see "Unattended install" above);
+- **offline package set**: every Debian package your choices need is downloaded now and put on
+  the ISO, so the install does not need the internet. Answers are saved in `build/wizard.conf`
+  (the password only as a hash), so the next run starts from them.
+
+`scripts/iso-wizard.sh --no-build` only writes the settings file; `--iso FILE` reuses an ISO
+you already built. The pieces also work on their own: `scripts/make-offline-repo.sh` and
+`scripts/make-unattended-iso.sh --offline build/offline-repo in.iso conf out.iso`.
+
+How the offline install works: the packages sit on the ISO as a small apt repository. The
+installer copies it to the new disk, first boot installs the desktop, extras and toolkits from it
+(no network is awaited), then normal package sources are put back and the copy is deleted
+(`aouateos-offline status|on|off`). Set `OFFLINE_INSTALL=yes` in the settings (the wizard asks)
+when the machine has no network even during the install.
+
+What offline cannot do: only **Debian** packages can be bundled. Things from outside Debian
+(Google Chrome, Plex, Tailscale, VS Code, Sunshine, Claude Desktop, the XanMod kernel, Flathub
+apps such as Spotify, the Home Assistant/Jellyfin/*arr containers...) are listed by the wizard
+before it builds, and their first-boot steps are skipped, not failed; they run on a later boot
+once a network is up. Build the package set on the same day as the ISO (the wizard does both in
+one run), because the versions must match. Expect several GB (KDE with big toolkits: more), so
+use a 16 GB or larger USB stick.
+
 ## Branding codes
 
 A branding code re-skins the whole system with another name and look, without changing anything underneath

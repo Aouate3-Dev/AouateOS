@@ -177,6 +177,18 @@ CONF
 if [ -n "$brand" ] && [ "$brand" != aouateos ]; then
     in-target /usr/sbin/aouateos-brand apply "$brand" --quiet || true
 fi
+# Offline install: the install medium carries a local package repository (made by
+# scripts/make-offline-repo.sh). Copy it to the new system; first boot installs from it.
+if [ -f /cdrom/aouateos-offline/Release ] && [ -f /cdrom/aouateos-offline/Packages ]; then
+    mkdir -p /target/var/lib/aouateos/offline
+    if cp -a /cdrom/aouateos-offline /target/var/lib/aouateos/offline/repo; then
+        in-target /usr/sbin/aouateos-offline on || true
+    else
+        rm -rf /target/var/lib/aouateos/offline
+        echo "AOUATEOS: could not copy the offline package repository (disk full?); first boot will use the internet" >&2
+    fi
+fi
+
 # Unattended install extras (aouateos-autoconf.sh left notes in /tmp).
 if [ -f /tmp/aouateos-auto-user ]; then
     autouser=$(cat /tmp/aouateos-auto-user)
