@@ -208,6 +208,8 @@ check() {
     # Run the whole command line as root through one quoted sh -c.
     if sudo_vm "sh -c $(printf '%q' "$*")" >>"$OUT/checks.log" 2>&1; then log "  PASS  $name"; else log "  FAIL  $name"; fails=$((fails + 1)); fi
 }
+# Steps that need the internet are deferred on an offline install (checked once online).
+online_check() { [ "$PROFILE" = offline ] || check "$@"; }
 check "firewall table loaded"        "nft list table inet aouateos"
 check "br0 bridge has an address"    "ip -4 addr show br0 | grep -q inet"
 check "unique SSH host key"          "test -s /etc/ssh/ssh_host_ed25519_key"
@@ -215,10 +217,10 @@ check "fail2ban running"             "systemctl is-active fail2ban"
 check "Samba running + config valid" "systemctl is-active smbd && testparm -s >/dev/null"
 check "media share defined"          "grep -q '^\\[media\\]' /etc/samba/aouateos-shares.conf"
 check "libvirt networks"             "virsh -c qemu:///system net-list --name | grep -q default"
-check "Plex answers on 32400"        "curl -fsS -m 10 http://127.0.0.1:32400/identity"
-check "Pi-hole running"              "systemctl is-active pihole"
-check "Pi-hole resolves DNS"         "ip=\$(ip -4 -o addr show br0 | awk '{split(\$4,a,\"/\");print a[1]}'); podman exec pihole dig +short +time=5 @\$ip example.com | grep -q ."
-check "Pi-hole admin on 8443"        "curl -fsSk -m 10 -o /dev/null https://127.0.0.1:8443/admin/"
+online_check "Plex answers on 32400"        "curl -fsS -m 10 http://127.0.0.1:32400/identity"
+online_check "Pi-hole running"              "systemctl is-active pihole"
+online_check "Pi-hole resolves DNS"         "ip=\$(ip -4 -o addr show br0 | awk '{split(\$4,a,\"/\");print a[1]}'); podman exec pihole dig +short +time=5 @\$ip example.com | grep -q ."
+online_check "Pi-hole admin on 8443"        "curl -fsSk -m 10 -o /dev/null https://127.0.0.1:8443/admin/"
 check "Web panel running"           "systemctl is-active aouateos-panel"
 check "Web panel serves HTTPS"       "curl -fsSk -m 10 https://127.0.0.1/ | grep -q AouateOS"
 check "Web panel API needs login"    "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/overview)\" = 401"
@@ -232,8 +234,8 @@ check "System disk is btrfs (@rootfs)" "findmnt -no FSTYPE,FSROOT / | grep -q '^
 check "Data has its own subvolumes" "test \"\$(findmnt -no FSROOT /home)\" = /@home && test \"\$(findmnt -no FSROOT /srv)\" = /@srv && test \"\$(findmnt -no FSROOT /var/log)\" = /@log"
 check "VM disks are copy-on-write free" "lsattr -d /var/lib/libvirt | awk '{print \$1}' | grep -q C"
 check "Snapshots are available" "aouateos-snapshot status | grep -q '^enabled=yes'"
-check "Fresh install snapshot exists" "aouateos-snapshot list | grep -q '|fresh|'"
-check "Weekly snapshot timer on" "systemctl is-enabled aouateos-snapshot-weekly.timer"
+online_check "Fresh install snapshot exists" "aouateos-snapshot list | grep -q '|fresh|'"
+online_check "Weekly snapshot timer on" "systemctl is-enabled aouateos-snapshot-weekly.timer"
 check "Package hook takes snapshots" "test -e /etc/apt/apt.conf.d/80aouateos-snapshot && AOUATEOS_SNAPSHOT=on aouateos-snapshot auto && aouateos-snapshot list | grep -q '|auto|'"
 check "Panel snapshots API needs login" "test \"\$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/snapshots)\" = 401"
 check "ISO folder exists for VMs"    "test -d /srv/isos && stat -c %G /srv/isos | grep -qx libvirt"

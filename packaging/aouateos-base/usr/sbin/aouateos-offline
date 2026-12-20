@@ -70,6 +70,26 @@ cmd_off() {
         mv "$f" "$SRCD/"
     done
     rm -f "$FLAG"
+    # An install made without any network has no Debian source at all: write the standard one,
+    # so the machine can update as soon as it is online.
+    if ! grep -rqsE '^[^#]*(deb\.debian\.org|security\.debian\.org|/debian)' "$LIST" "$ROOT"/etc/apt/sources.list.d/ 2>/dev/null; then
+        local key=/usr/share/keyrings/debian-archive-keyring.pgp
+        [ -e "$ROOT$key" ] || key=/usr/share/keyrings/debian-archive-keyring.gpg
+        mkdir -p "$SRCD"
+        cat > "$SRCD/debian.sources" <<DEB
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie trixie-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: $key
+
+Types: deb
+URIs: http://security.debian.org/debian-security
+Suites: trixie-security
+Components: main contrib non-free non-free-firmware
+Signed-By: $key
+DEB
+    fi
     rm -f "$ROOT"/var/lib/apt/lists/*_Packages* "$ROOT"/var/lib/apt/lists/*Release* 2>/dev/null || true
     # Keep the list of what could not be bundled: those need installing once online.
     if [ -f "$REPO/NOT-BUNDLED.txt" ]; then cp "$REPO/NOT-BUNDLED.txt" "$BASE/not-bundled.txt"; fi
