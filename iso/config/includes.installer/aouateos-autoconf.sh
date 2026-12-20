@@ -21,16 +21,6 @@ SETONE=${DEBCONF_SET:-debconf-set}
 AUTODIR=${AOUATEOS_AUTO_DIR:-/tmp}
 CONF=${AOUATEOS_CONF_FILE:-}
 CHECK=0
-# --background: started by the installer's own preseed. It must return at once (the installer
-# loads its drivers and mounts the medium only after that), so look for the settings in a
-# background copy that keeps trying for up to ~10 minutes.
-if [ "${1:-}" = --background ]; then
-    grep -qw 'aouateos.auto=1' "$CMDLINE" 2>/dev/null || exit 0
-    dbg=$(sed -n 's/.*aouateos\.debugtty=\([^ ]*\).*/\1/p' "$CMDLINE" | head -n 1)
-    [ -z "$dbg" ] || echo "AOUATEOS-AUTO: background reader started" > "$dbg" 2>/dev/null || true
-    AOUATEOS_FIND_TRIES=${AOUATEOS_FIND_TRIES:-600} sh "$0" >/dev/null 2>&1 </dev/null &
-    exit 0
-fi
 [ "${1:-}" = --check ] && { CHECK=1; CONF=${2:?usage: --check FILE}; AOUATEOS_NO_CONSOLE=1; }
 
 DEBUGTTY=$(sed -n 's/.*aouateos\.debugtty=\([^ ]*\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1)
@@ -96,7 +86,7 @@ find_conf() {
         modprobe -q "$m" 2>/dev/null || true
     done
     i=0
-    while [ "$i" -lt "${AOUATEOS_FIND_TRIES:-30}" ]; do
+    while [ "$i" -lt "${AOUATEOS_FIND_TRIES:-45}" ]; do
         scan_once && return 0
         i=$((i + 1))
         [ "$i" = 1 ] && log "looking for aouateos-install.conf on the install medium..."
@@ -261,12 +251,8 @@ printf '%s\n' "$USERNAME_" > "$AUTODIR/aouateos-auto-user"
 [ "$FORCEPW" = yes ] && : > "$AUTODIR/aouateos-auto-chage"
 "$SETONE" debconf/priority critical >/dev/null 2>&1 || true
 log "unattended install: erasing $DISK, installing $DESKTOP desktop, user $USERNAME_"
-# CI: keep reporting the installer's priority and our answers, to see who changes them.
+# CI: report what the installer now holds for the main answers.
 if [ -n "$DEBUGTTY" ]; then
-    n=0
-    while [ "$n" -lt 40 ]; do
-        { echo "AOUATEOS-AUTO: t=$n priority=$(debconf-get debconf/priority 2>&1) auto=$(debconf-get auto-install/enable 2>&1) user=$(debconf-get passwd/username 2>&1) make-user=$(debconf-get passwd/make-user 2>&1) disk=$(debconf-get partman-auto/disk 2>&1)"; } > "$DEBUGTTY" 2>/dev/null
-        n=$((n + 1)); sleep 3
-    done &
+    { echo "AOUATEOS-AUTO: installer holds: priority=$(debconf-get debconf/priority 2>&1) user=$(debconf-get passwd/username 2>&1) disk=$(debconf-get partman-auto/disk 2>&1)"; } > "$DEBUGTTY" 2>/dev/null
 fi
 exit 0
