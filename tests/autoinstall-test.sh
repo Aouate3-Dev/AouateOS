@@ -58,7 +58,7 @@ grep -qF 'user-password-crypted password $6$abc$Zx0/9.def' "$S" && ok "password 
 grep -qx 'aouateos aouateos/toolkits multiselect tablet, devtools' "$S" && grep -qx 'aouateos aouateos/brandcode string potato' "$S" && ok "toolkits and branding code" || bad "toolkits/brand"
 grep -qx 'd-i debian-installer/exit/poweroff boolean true' "$S" && ok "poweroff after install" || bad "poweroff"
 [ -f "$t/auto/aouateos-auto-chage" ] && [ "$(cat "$t/auto/aouateos-auto-user")" = chris ] && ok "forced password change recorded" || bad "chage flag"
-[ ! -e "$t/out/set" ] && ok "installer priority untouched on success" || bad "priority changed"
+grep -q "debconf/priority critical" "$t/out/set" 2>/dev/null && ! grep -q "priority high" "$t/out/set" && ok "installer priority forced to critical on success" || bad "priority changed"
 
 # --- plain password with odd characters, CRLF, quotes ---
 printf 'AUTOINSTALL=yes\r\nERASE_DISK=yes\r\nDISK=auto\r\nUSERNAME=u1\r\nPASSWORD="p@ss w0rd#$x"\r\n' > "$t/c.conf"

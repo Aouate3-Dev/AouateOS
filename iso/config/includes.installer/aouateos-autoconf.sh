@@ -259,5 +259,14 @@ rm -f "$AUTODIR/aouateos-auto.sel"
 # For the late_command: force a new password at first login; remember the user.
 printf '%s\n' "$USERNAME_" > "$AUTODIR/aouateos-auto-user"
 [ "$FORCEPW" = yes ] && : > "$AUTODIR/aouateos-auto-chage"
+"$SETONE" debconf/priority critical >/dev/null 2>&1 || true
 log "unattended install: erasing $DISK, installing $DESKTOP desktop, user $USERNAME_"
+# CI: keep reporting the installer's priority and our answers, to see who changes them.
+if [ -n "$DEBUGTTY" ]; then
+    n=0
+    while [ "$n" -lt 40 ]; do
+        { echo "AOUATEOS-AUTO: t=$n priority=$(debconf-get debconf/priority 2>&1) auto=$(debconf-get auto-install/enable 2>&1) user=$(debconf-get passwd/username 2>&1) make-user=$(debconf-get passwd/make-user 2>&1) disk=$(debconf-get partman-auto/disk 2>&1)"; } > "$DEBUGTTY" 2>/dev/null
+        n=$((n + 1)); sleep 3
+    done &
+fi
 exit 0
