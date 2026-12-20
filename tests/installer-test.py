@@ -193,6 +193,18 @@ for prof in ("desktop", "headless"):
 hook = open(os.path.join(ROOT, "iso/config/hooks/normal/9020-aouateos-brand.hook.binary")).read()
 check("set timeout=" in hook and "[Tt][Ii][Mm][Ee][Oo][Uu][Tt]" in hook, "boot menus must time out and start the graphical installer on their own")
 
+ls_ = open(os.path.join(PKG, "usr/lib/aouateos/live-session")).read()
+check("onboard" in ls_ and "docking-edge" in ls_ and "aouateos.osk" in ls_ and "aouateos.noosk" in ls_, "live session shows an on-screen keyboard on touchscreens")
+check("onboard" in open(os.path.join(PKG, "DEBIAN/control")).read(), "installer package depends on onboard")
+pre = open(os.path.join(ROOT, "iso/config/includes.installer/preseed.cfg")).read()
+check("preseed/early_command string sh /aouateos-autoconf.sh" in pre, "installer runs the unattended-install reader")
+check("aouateos.auto=1" in hook and "aouateos-autoinstalled" in hook and "aouateos-auto.cfg" in hook, "boot menu has the unattended install entry and re-install guard")
+check("aouateos-autoinstalled" in ch and "chage -d 0" in ch, "unattended install marks the machine and can force a password change")
+check(os.path.isfile(os.path.join(ROOT, "scripts/make-unattended-iso.sh")) and os.path.isfile(os.path.join(ROOT, "iso/aouateos-install.conf.example")), "unattended ISO tool and example settings file")
+ex = open(os.path.join(ROOT, "iso/aouateos-install.conf.example")).read()
+firstset = [l for l in ex.splitlines() if l.strip() and not l.lstrip().startswith("#")][0]
+check(firstset == "AUTOINSTALL=no", "example settings file ships switched off, with the on/off bit first")
+
 if fails:
     print("\n".join("FAIL: " + f for f in fails))
     sys.exit(1)

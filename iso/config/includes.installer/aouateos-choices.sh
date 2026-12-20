@@ -177,4 +177,17 @@ CONF
 if [ -n "$brand" ] && [ "$brand" != aouateos ]; then
     in-target /usr/sbin/aouateos-brand apply "$brand" --quiet || true
 fi
+# Unattended install extras (aouateos-autoconf.sh left notes in /tmp).
+if [ -f /tmp/aouateos-auto-user ]; then
+    autouser=$(cat /tmp/aouateos-auto-user)
+    if [ -f /tmp/aouateos-auto-chage ]; then
+        # The password in the config file is on the USB stick: make the user replace it.
+        in-target chage -d 0 "$autouser" || true
+    fi
+    # Tell the boot menu this machine is done, so a stick left in does not install again.
+    if [ -d /target/boot/efi/EFI ]; then
+        date -u +%FT%TZ > /target/boot/efi/EFI/aouateos-autoinstalled || true
+    fi
+    rm -f /tmp/aouateos-auto-user /tmp/aouateos-auto-chage /tmp/aouateos-install.conf
+fi
 exit 0

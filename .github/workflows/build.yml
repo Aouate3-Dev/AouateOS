@@ -81,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [headless, desktop]
+        profile: [headless, desktop, auto]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

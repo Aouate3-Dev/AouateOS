@@ -58,6 +58,44 @@ for d in "$BIN/boot/grub/live-theme" "$BIN/boot/grub/theme"; do
     [ -f "$d/theme.txt" ] && sed -i -e 's/^\(title-text:\).*/\1 ""/' "$d/theme.txt"
 done
 
+
+# ---- Unattended install entry (reads aouateos-install.conf from this stick) ----
+# Always listed; it only installs by itself when scripts/make-unattended-iso.sh added the
+# switch file boot/grub/aouateos-auto.cfg (AUTOINSTALL=yes in the config). Even then the
+# installer refuses unless the config is valid and says ERASE_DISK=yes, and a machine that
+# was already installed this way (marker on its EFI partition) boots the menu normally.
+KERN=$(cd "$BIN" && ls install/vmlinuz install/vmlinuz* 2>/dev/null | head -n 1)
+INITRD=$(cd "$BIN" && ls install/initrd.gz install/initrd* 2>/dev/null | head -n 1)
+if [ -n "$KERN" ] && [ -n "$INITRD" ] && [ -f "$BIN/boot/grub/grub.cfg" ]; then
+    cat >> "$BIN/boot/grub/grub.cfg" <<GRUBAUTO
+
+# AouateOS unattended install
+if [ -f /boot/grub/aouateos-auto.cfg ]; then source /boot/grub/aouateos-auto.cfg; fi
+menuentry --id aouateos-auto "$DISTRO_NAME unattended install (reads aouateos-install.conf)" {
+    linux /$KERN auto=true priority=critical aouateos.auto=1 --- quiet
+    initrd /$INITRD
+}
+if [ "\$aouateos_auto" = 1 ]; then
+    if search --no-floppy --file --set=aouateos_done /EFI/aouateos-autoinstalled; then
+        echo "This computer was already installed unattended; showing the normal menu."
+    else
+        set default=aouateos-auto
+        set timeout=5
+    fi
+fi
+GRUBAUTO
+    echo "brand: added the unattended install entry ($KERN, $INITRD)"
+fi
+if [ -n "$KERN" ] && [ -n "$INITRD" ] && [ -f "$BIN/isolinux/install.cfg" ]; then
+    cat >> "$BIN/isolinux/install.cfg" <<ISOAUTO
+
+label aouateos-auto
+    menu label Unattended install (reads aouateos-install.conf)
+    kernel /$KERN
+    append auto=true priority=critical aouateos.auto=1 initrd=/$INITRD --- quiet
+ISOAUTO
+fi
+
 echo "brand: boot menus after:"
 grep -rnE '^\s*(menuentry|[Mm][Ee][Nn][Uu] [Tt][Ii][Tt][Ll][Ee]|[Mm][Ee][Nn][Uu] [Ll][Aa][Bb][Ee][Ll])' \
     "$BIN/boot/grub" "$BIN/isolinux" 2>/dev/null | head -40

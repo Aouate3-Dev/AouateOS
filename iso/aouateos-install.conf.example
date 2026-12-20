@@ -1,0 +1,54 @@
+# AouateOS unattended install settings.
+#
+# The VERY FIRST setting below turns unattended install on or off. Leave it "no"
+# and the installer asks its questions as usual.
+AUTOINSTALL=no
+
+# ---- the disk (the whole disk is erased!) ---------------------------------------
+# You must say yes here, or the installer asks normally instead.
+ERASE_DISK=no
+# auto = use the one internal disk (refused if there are zero or several).
+# Or name it: /dev/nvme0n1, /dev/sda, /dev/disk/by-id/... (see: lsblk)
+DISK=auto
+
+# ---- the machine -----------------------------------------------------------------
+HOSTNAME=aouateos
+DOMAIN=lan
+LOCALE=en_US.UTF-8
+KEYMAP=us
+TIMEZONE=America/Los_Angeles
+
+# ---- the admin account (it gets sudo; there is no root password) --------------------
+USERNAME=admin
+FULLNAME=Administrator
+# Either a password (readable by anyone holding this USB stick!) ...
+PASSWORD=
+# ... or a hash, made with:  openssl passwd -6
+PASSWORD_HASH=
+# Make the user choose a new password at first login (recommended with PASSWORD=)
+FORCE_PASSWORD_CHANGE=yes
+
+# ---- software (installed on first boot; needs internet) -------------------------------
+# DESKTOP: xfce, kde, cinnamon or none (headless server)
+DESKTOP=xfce
+# EXTRAS: steam, sunshine, headless, nvidia, desktop-apps, rdp, touch, homeassistant, jellyfin, arr
+EXTRAS=desktop-apps, rdp, touch
+# TOOLKITS: pentest, wireless, webtest, recon, exploit, forensics, netmon, hardening, devtools,
+#   embedded, adminutils, vscode, android-studio, emulation, gaming, dictation, trillian, discord,
+#   claude, brenduhnet, windows, makers, fabrication, repair, kicad-3d, printserver, automotive, tablet
+TOOLKITS=
+# standard or xanmod
+KERNEL=standard
+GAMER_AUTOLOGIN=no
+NOTIFY=no
+
+# ---- look and network ------------------------------------------------------------------
+# A branding code (see "Branding codes" in the README), or empty
+BRAND_CODE=
+# Wi-Fi to join on first boot (used when there is no cable), or empty
+WIFI_SSID=
+WIFI_PASS=
+
+# ---- when it is done ---------------------------------------------------------------
+# reboot or poweroff. Take the USB stick out as soon as it restarts.
+AFTER_INSTALL=reboot

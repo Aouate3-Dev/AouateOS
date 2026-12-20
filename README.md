@@ -329,6 +329,41 @@ These helpers are tested against stub modems and readers, not on real hardware. 
 
 No BMW or Toyota software is included; you supply it. The Wine and VM routes are untested here, and coding a car can brick a module, so keep a battery charger on the car and back up the original coding first.
 
+## Unattended install
+
+Install with no questions: put your choices in a text file, `aouateos-install.conf`
+(a documented template is `iso/aouateos-install.conf.example`). **The first setting,
+`AUTOINSTALL=yes|no`, switches it on or off**; below it are the disk, host name, user,
+password, desktop, extras, toolkits, kernel, branding code, Wi-Fi and what to do afterwards.
+
+Two ways to use it:
+
+1. **Built into the ISO** (starts by itself, 5 seconds after boot):
+
+       scripts/make-unattended-iso.sh aouateos.iso aouateos-install.conf aouateos-auto.iso
+
+   Needs `xorriso`. It checks the file first, so a typo shows up here, not at the machine.
+2. **On a second USB stick or drive**: a stick written from the ISO is read-only, but the
+   installer looks on every removable drive, so put `aouateos-install.conf` in the top folder
+   of any FAT32 stick, plug it in as well (a hub helps on a one-port tablet), and choose
+   "unattended install" in the boot menu. (Ventoy sticks also work: the file goes next to the ISO.)
+
+Safety rules, because this erases a disk without asking:
+
+- `ERASE_DISK=yes` is required, and `DISK=auto` only works when there is exactly one
+  internal disk (USB sticks are never chosen). Otherwise name the disk, e.g. `/dev/nvme0n1`.
+- Anything wrong or missing (bad value, no password, unknown toolkit...) makes the installer
+  say so on the console and **ask its normal questions instead** of guessing.
+- After an unattended install a marker is left on the machine's EFI partition, so a stick
+  left in the port does not install again; the normal boot menu appears instead.
+- The password is in the file, and anyone with the stick can read it. Use `PASSWORD_HASH`
+  (made with `openssl passwd -6`) or `FORCE_PASSWORD_CHANGE=yes` so the user must pick a new
+  one at first login. There is no disk encryption in this mode (use `aouateos-disk` later).
+- The machine needs internet during the install (software is downloaded).
+
+On a tablet with a touchscreen the live installer shows an on-screen keyboard at the bottom
+(`aouateos.osk` on the kernel line forces it on, `aouateos.noosk` off).
+
 ## Branding codes
 
 A branding code re-skins the whole system with another name and look, without changing anything underneath

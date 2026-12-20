@@ -11,6 +11,39 @@ tint2 >/dev/null 2>&1 &
 nm-applet >/dev/null 2>&1 &
 sleep 1
 
+# On-screen keyboard on touchscreens (a tablet with no keyboard still has to type a
+# user name and password). It docks at the bottom and the installer window fits above it.
+# aouateos.osk forces it on, aouateos.noosk off.
+touch=0
+for d in /sys/class/input/input*; do
+    p=$(cat "$d/properties" 2>/dev/null) || continue
+    a=$(cat "$d/capabilities/abs" 2>/dev/null) || continue
+    [ "$a" != 0 ] || continue
+    if [ $(( 0x${p##* } & 2 )) -ne 0 ]; then touch=1; break; fi
+done
+grep -qw aouateos.osk /proc/cmdline && touch=1
+grep -qw aouateos.noosk /proc/cmdline && touch=0
+if [ "$touch" = 1 ] && command -v onboard >/dev/null 2>&1; then
+    # Plain files for the settings (no dconf service in this session).
+    cfg="${XDG_CONFIG_HOME:-$HOME/.config}/glib-2.0/settings"
+    mkdir -p "$cfg"
+    cat > "$cfg/keyfile" <<KEYS
+[org/onboard/window]
+docking-enabled=true
+docking-edge='bottom'
+force-to-top=true
+
+[org/onboard/auto-show]
+enabled=true
+
+[org/onboard/icon-palette]
+in-use=false
+KEYS
+    GSETTINGS_BACKEND=keyfile onboard >/dev/null 2>&1 &
+    sleep 2
+    say "on-screen keyboard started"
+fi
+
 # Optional branding code: it re-skins the installer and the installed system.
 # (aouateos.nobrand on the kernel command line skips the question.)
 brandcode=""

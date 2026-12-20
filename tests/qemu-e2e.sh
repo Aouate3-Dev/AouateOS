@@ -14,7 +14,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROFILE=${1:-headless}
 ISO=${2:-$(ls -1t "$ROOT"/build/*.iso 2>/dev/null | head -n1 || true)}
 [ -f "$ISO" ] || { echo "no ISO found; run: make iso" >&2; exit 1; }
-[ -f "$ROOT/tests/preseed/$PROFILE.cfg" ] || { echo "unknown profile $PROFILE" >&2; exit 1; }
+[ -f "$ROOT/tests/preseed/$PROFILE.cfg" ] || [ "$PROFILE" = auto ] || { echo "unknown profile $PROFILE" >&2; exit 1; }
 
 OUT="$ROOT/build/e2e-$PROFILE"
 rm -rf "$OUT"; mkdir -p "$OUT"
@@ -45,6 +45,36 @@ log "installer: $(basename "$KERNEL"), $(basename "$INITRD")"
 
 qemu-img create -q -f qcow2 "$OUT/disk.qcow2" 40G
 
+# The "auto" profile installs from aouateos-install.conf on the ISO, the way a stick would:
+# no preseed URL, no answers on the command line, just the unattended boot entry's options.
+APPEND="auto=true priority=critical locale=en_US.UTF-8 keymap=us hostname=aouateos-test domain=lan url=http://10.0.2.2:$HTTPP/$PROFILE.cfg console=ttyS0,115200n8 ---"
+if [ "$PROFILE" = auto ]; then
+    cat > "$OUT/aouateos-install.conf" <<CONF
+AUTOINSTALL=yes
+ERASE_DISK=yes
+DISK=auto
+HOSTNAME=aouateos-test
+DOMAIN=lan
+USERNAME=tester
+FULLNAME=AouateOS Tester
+PASSWORD=$PW
+TIMEZONE=America/Los_Angeles
+DESKTOP=none
+KERNEL=standard
+BRAND_CODE=potato
+AFTER_INSTALL=poweroff
+CONF
+    "$ROOT/scripts/make-unattended-iso.sh" "$ISO" "$OUT/aouateos-install.conf" "$OUT/unattended.iso" >"$OUT/make-iso.log" 2>&1 \
+        || { cat "$OUT/make-iso.log"; die "make-unattended-iso.sh failed"; }
+    xorriso -osirrox on -indev "$OUT/unattended.iso" -extract /boot/grub/aouateos-auto.cfg "$OUT/auto.cfg" >/dev/null 2>&1 \
+        && grep -q 'aouateos_auto=1' "$OUT/auto.cfg" || die "the unattended ISO has no auto-start switch"
+    xorriso -osirrox on -indev "$OUT/unattended.iso" -extract /boot/grub/grub.cfg "$OUT/grub.cfg" >/dev/null 2>&1 \
+        && grep -q 'aouateos.auto=1' "$OUT/grub.cfg" || die "the boot menu has no unattended entry"
+    log "unattended ISO built, boot entry and switch present"
+    ISO=$OUT/unattended.iso
+    APPEND="auto=true priority=critical aouateos.auto=1 console=ttyS0,115200n8 ---"
+fi
+
 # Serve the test preseeds to the installer (QEMU user-net host = 10.0.2.2).
 ( cd "$ROOT/tests/preseed" && exec python3 -m http.server "$HTTPP" --bind 127.0.0.1 ) \
     >"$OUT/http.log" 2>&1 &
@@ -63,7 +93,7 @@ timeout 40m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "
     -drive "file=$OUT/disk.qcow2,if=virtio,format=qcow2" \
     -drive "file=$ISO,media=cdrom,readonly=on" \
     -kernel "$KERNEL" -initrd "$INITRD" \
-    -append "auto=true priority=critical locale=en_US.UTF-8 keymap=us hostname=aouateos-test domain=lan url=http://10.0.2.2:$HTTPP/$PROFILE.cfg console=ttyS0,115200n8 ---" \
+    -append "$APPEND" \
     -nic "user,model=virtio-net-pci" \
     -display none -serial "file:$OUT/install-serial.log" -no-reboot \
     || { log "---- installer console (last 60 lines) ----"; tail -n 60 "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-200; die "installer did not finish (timeout or QEMU error)"; }
@@ -200,7 +230,7 @@ check "Health watch timer enabled"   "systemctl is-enabled aouateos-health.timer
 check "Tailscale tool reports state" "aouateos-tailscale status | grep -q '^installed='"
 check "Disk tool refuses the system disk" "! aouateos-disk encrypt /dev/vda e2e-test --wipe"
 check "Disk tool refuses bad input" "! aouateos-disk encrypt /dev/vda1 x && ! aouateos-disk encrypt sda x"
-if [ "$PROFILE" = headless ]; then
+if [ "$PROFILE" = headless ] || [ "$PROFILE" = auto ]; then
     # The headless install was given the branding code "potato": BrenduhNet look, same system underneath.
     check "os-release says BrenduhNet OS" "grep -q '^ID=aouateos' /etc/os-release && grep -q '^NAME=\"BrenduhNet OS\"' /etc/os-release && grep -q '^VARIANT_ID=brenduhnet' /etc/os-release"
     check "Brand recorded"               "test \"\$(cat /etc/aouateos/brand)\" = brenduhnet && aouateos-brand status | grep -q brenduhnet"
@@ -213,6 +243,12 @@ else
     check "Boot menu says AouateOS"      "grep -q AouateOS /boot/grub/grub.cfg && ! grep -q '^menuentry .Debian' /boot/grub/grub.cfg"
     check "Boot splash theme set"        "grep -q '^Theme=aouateos' /etc/plymouth/plymouthd.conf && test -e /usr/share/plymouth/themes/aouateos/aouateos.script"
     check "Console banner is AouateOS"   "grep -q AouateOS /etc/issue && ! grep -qi debian /etc/issue"
+fi
+if [ "$PROFILE" = auto ]; then
+    check "Unattended: host name from the file" "test \"\$(hostname)\" = aouateos-test"
+    check "Unattended: user from the file"      "id tester >/dev/null"
+    check "Unattended: no desktop (DESKTOP=none)" "! dpkg -s lightdm >/dev/null 2>&1"
+    check "Unattended: marker on the EFI partition" "test -e /boot/efi/EFI/aouateos-autoinstalled"
 fi
 check "SSH root login disabled"      "sshd -T | grep -q '^permitrootlogin no'"
 check "aouateos-check has no FAIL"   "aouateos-check; test \$? -lt 2"

@@ -31,7 +31,7 @@ qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp 2 -m 4096 \
     -drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=raw,file=$OUT/vars.fd" \
     -drive "file=$ISO,media=cdrom,readonly=on" \
     -kernel "$OUT/vmlinuz" -initrd "$OUT/initrd" \
-    -append "boot=live components hostname=aouateos console=ttyS0,115200n8 systemd.journald.forward_to_console=1 systemd.show_status=0" \
+    -append "boot=live components hostname=aouateos aouateos.osk console=ttyS0,115200n8 systemd.journald.forward_to_console=1 systemd.show_status=0" \
     -nic user,model=virtio-net-pci -vga std -display none \
     -serial "file:$OUT/serial.log" -monitor "unix:$OUT/mon.sock,server,nowait" &
 QEMU=$!
@@ -69,6 +69,7 @@ grep -q 'AOUATEOS-LIVE: calamares is running' "$OUT/serial.log" || die "no Calam
 [ "$typed" = 1 ] || die "the branding code prompt never appeared"
 grep -q 'AOUATEOS-LIVE: brand code accepted: brenduhnet' "$OUT/serial.log" || die "the code potato was not accepted"
 grep -q 'AOUATEOS-LIVE: brand brenduhnet' "$OUT/serial.log" || die "the installer did not switch to the BrenduhNet branding"
+grep -q 'AOUATEOS-LIVE: on-screen keyboard started' "$OUT/serial.log" || die "the on-screen keyboard did not start (aouateos.osk)"
 log "Calamares is running with the BrenduhNet branding; taking a screenshot"
 sleep 5
 

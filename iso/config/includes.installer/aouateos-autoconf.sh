@@ -1,0 +1,212 @@
+#!/bin/sh
+# Unattended install from aouateos-install.conf (runs as the installer's early_command).
+#
+#   - Only acts when the kernel command line has aouateos.auto=1 (the boot menu's
+#     "Unattended install" entry); otherwise it does nothing.
+#   - Looks for aouateos-install.conf on the install medium, checks every value, and turns
+#     it into installer answers. The first setting must be AUTOINSTALL=yes.
+#   - It refuses (and falls back to the normal, asking installer) when anything is wrong,
+#     and never touches a disk it was not told about: ERASE_DISK=yes is required, and
+#     DISK=auto only works when there is exactly one internal disk.
+#
+#   aouateos-autoconf.sh --check FILE     validate FILE and print what it would do
+#
+# Test hooks (environment): AOUATEOS_CMDLINE, AOUATEOS_CONF_FILE, AOUATEOS_SYS (/sys/block),
+# AOUATEOS_TEMPLATES, DEBCONF_SET_SELECTIONS, DEBCONF_SET, AOUATEOS_AUTO_DIR.
+CMDLINE=${AOUATEOS_CMDLINE:-/proc/cmdline}
+SYSBLOCK=${AOUATEOS_SYS:-/sys/block}
+TEMPLATES=${AOUATEOS_TEMPLATES:-/aouateos.templates}
+SETSEL=${DEBCONF_SET_SELECTIONS:-debconf-set-selections}
+SETONE=${DEBCONF_SET:-debconf-set}
+AUTODIR=${AOUATEOS_AUTO_DIR:-/tmp}
+CONF=${AOUATEOS_CONF_FILE:-}
+CHECK=0
+[ "${1:-}" = --check ] && { CHECK=1; CONF=${2:?usage: --check FILE}; }
+
+log() { echo "AOUATEOS-AUTO: $*" >&2; logger -t aouateos-auto "$*" 2>/dev/null || true; }
+# Fall back to the normal installer: ask questions again.
+# (Exit status 3 also works from inside $( ), where a plain exit 0 would let the script go on.)
+bail() {
+    log "NOT installing unattended: $*"
+    if [ "$CHECK" = 1 ]; then exit 1; fi
+    "$SETONE" debconf/priority high >/dev/null 2>&1 || true
+    exit 3
+}
+rc=0
+trap 'rc=$?; [ "$rc" = 3 ] && exit 0' EXIT
+
+if [ "$CHECK" = 0 ]; then
+    grep -qw 'aouateos.auto=1' "$CMDLINE" 2>/dev/null || exit 0
+fi
+
+# ---- find the file on the install medium (the installer has not mounted it yet) ----
+MEDIUM_DEV=""
+find_conf() {
+    [ -n "$CONF" ] && return 0
+    mkdir -p /tmp/aconf
+    for dev in /dev/sr* /dev/sd* /dev/vd* /dev/nvme*n* /dev/mmcblk*; do
+        [ -b "$dev" ] || continue
+        b=${dev#/dev/}; base=$b
+        case "$b" in nvme*p[0-9]*|mmcblk*p[0-9]*) base=${b%p[0-9]*} ;; sr*) ;; *) base=$(echo "$b" | sed 's/[0-9]*$//') ;; esac
+        # Only removable media: a USB stick or optical drive, never the internal disks.
+        case "$base" in sr*) ;; *)
+            [ "$(cat "$SYSBLOCK/$base/removable" 2>/dev/null)" = 1 ] \
+                || readlink -f "$SYSBLOCK/$base" 2>/dev/null | grep -q /usb || continue ;;
+        esac
+        if mount -o ro "$dev" /tmp/aconf 2>/dev/null; then
+            if [ -f /tmp/aconf/aouateos-install.conf ]; then
+                cp /tmp/aconf/aouateos-install.conf /tmp/aouateos-install.conf
+                MEDIUM_DEV=$base
+                umount /tmp/aconf 2>/dev/null
+                CONF=/tmp/aouateos-install.conf
+                return 0
+            fi
+            umount /tmp/aconf 2>/dev/null
+        fi
+    done
+    return 1
+}
+find_conf || bail "aouateos-install.conf not found on the install medium"
+[ -r "$CONF" ] || bail "cannot read $CONF"
+
+# ---- read settings: KEY=value lines, # comments, optional "quotes" ----
+get() { # key default
+    v=$(sed -e 's/\r$//' "$CONF" | sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" | tail -n 1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
+    [ -n "$v" ] && printf '%s' "$v" || printf '%s' "${2:-}"
+}
+lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
+yes() { case "$(lower "$1")" in yes|true|on|1) return 0 ;; *) return 1 ;; esac; }
+
+# The very first setting decides everything.
+first=$(sed -e 's/\r$//' "$CONF" | grep -v '^[[:space:]]*\(#\|$\)' | head -n 1 | sed 's/[[:space:]]//g')
+case "$(lower "$first")" in
+autoinstall=yes|autoinstall=true|autoinstall=on|autoinstall=1) ;;
+autoinstall=*) bail "AUTOINSTALL is off in aouateos-install.conf (installing normally)" ;;
+*) bail "the first setting in aouateos-install.conf must be AUTOINSTALL=yes or AUTOINSTALL=no" ;;
+esac
+
+# ---- every value is checked before it is used ----
+need() { # value regex what
+    printf '%s' "$1" | grep -Eq "$2" || bail "$3 is not valid: '$1'"
+}
+nocontrol() { printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]' && bail "$2 contains control characters"; return 0; }
+
+yes "$(get ERASE_DISK no)" || bail "ERASE_DISK=yes is required (the install erases the whole disk)"
+
+HOSTNAME_=$(get HOSTNAME aouateos);   need "$HOSTNAME_" '^[A-Za-z0-9][A-Za-z0-9-]{0,62}$' HOSTNAME
+DOMAIN=$(get DOMAIN lan);             need "$DOMAIN" '^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$' DOMAIN
+USERNAME_=$(get USERNAME admin);      need "$USERNAME_" '^[a-z][a-z0-9_-]{0,31}$' USERNAME
+case "$USERNAME_" in root|daemon|bin|sys|nobody|www-data) bail "USERNAME '$USERNAME_' is reserved" ;; esac
+FULLNAME=$(get FULLNAME Administrator); nocontrol "$FULLNAME" FULLNAME
+PASSWORD=$(get PASSWORD ""); HASH=$(get PASSWORD_HASH "")
+[ -n "$PASSWORD" ] || [ -n "$HASH" ] || bail "set PASSWORD or PASSWORD_HASH (an install nobody can log in to is not useful)"
+nocontrol "$PASSWORD" PASSWORD
+[ -z "$HASH" ] || need "$HASH" '^\$[0-9a-z]+\$[./A-Za-z0-9$,=+-]+$' PASSWORD_HASH
+LOCALE=$(get LOCALE en_US.UTF-8);     need "$LOCALE" '^[a-z]{2,3}_[A-Z]{2}(\.UTF-8)?$' LOCALE
+KEYMAP=$(get KEYMAP us);              need "$KEYMAP" '^[a-z0-9_-]{1,20}$' KEYMAP
+TZ_=$(get TIMEZONE UTC);              need "$TZ_" '^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$' TIMEZONE
+DESKTOP=$(lower "$(get DESKTOP xfce)")
+case "$DESKTOP" in xfce|kde|cinnamon|none) ;; *) bail "DESKTOP must be xfce, kde, cinnamon or none" ;; esac
+KERNEL=$(lower "$(get KERNEL standard)")
+case "$KERNEL" in standard|xanmod) ;; *) bail "KERNEL must be standard or xanmod" ;; esac
+AFTER=$(lower "$(get AFTER_INSTALL reboot)")
+case "$AFTER" in reboot|poweroff) ;; *) bail "AFTER_INSTALL must be reboot or poweroff" ;; esac
+
+# Choice lists come from the installer's own questions, so they cannot drift apart.
+choices() { sed -n "/^Template: aouateos\\/$1\$/,/^\$/p" "$TEMPLATES" 2>/dev/null | sed -n 's/^Choices-C: //p' | tr -d ' ' | tr ',' ' '; }
+list_ok() { # name key  -> prints "a, b, c" from a comma/space separated value
+    raw=$(get "$2" "$3"); out=""
+    for w in $(printf '%s' "$raw" | tr ',' ' '); do
+        w=$(lower "$w"); okw=0
+        for c in $(choices "$1"); do [ "$c" = "$w" ] && okw=1; done
+        [ "$okw" = 1 ] || bail "$2: '$w' is not one of: $(choices "$1")"
+        out="${out:+$out, }$w"
+    done
+    printf '%s' "$out"
+}
+EXTRAS=$(list_ok extras EXTRAS "steam, desktop-apps, rdp") || exit $?
+TOOLKITS=$(list_ok toolkits TOOLKITS "") || exit $?
+NOTIFY=false; yes "$(get NOTIFY no)" && NOTIFY=true
+GAMER=false;  yes "$(get GAMER_AUTOLOGIN no)" && GAMER=true
+BRAND=$(get BRAND_CODE ""); nocontrol "$BRAND" BRAND_CODE
+WSSID=$(get WIFI_SSID ""); WPASS=$(get WIFI_PASS ""); nocontrol "$WSSID" WIFI_SSID; nocontrol "$WPASS" WIFI_PASS
+FORCEPW=no; yes "$(get FORCE_PASSWORD_CHANGE no)" && FORCEPW=yes
+
+# ---- which disk ----
+DISK=$(get DISK "")
+[ -n "$DISK" ] || bail "DISK is required: auto, or a device such as /dev/nvme0n1"
+internal_disks() {
+    for d in "$SYSBLOCK"/*; do
+        n=${d##*/}
+        case "$n" in loop*|ram*|sr*|fd*|dm-*|md*|zram*|nbd*) continue ;; esac
+        [ "$(cat "$d/removable" 2>/dev/null)" = 0 ] || continue          # USB sticks and SD cards are removable
+        readlink -f "$d" 2>/dev/null | grep -q /usb && continue          # USB disks too
+        [ "$n" = "$MEDIUM_DEV" ] && continue
+        sz=$(cat "$d/size" 2>/dev/null || echo 0); [ "$sz" -gt 0 ] || continue
+        echo "$n"
+    done
+}
+if [ "$(lower "$DISK")" = auto ] && [ "$CHECK" = 1 ]; then
+    DISK="the one internal disk (checked at install time)"
+elif [ "$(lower "$DISK")" = auto ]; then
+    cands=$(internal_disks); count=$(printf '%s\n' "$cands" | grep -c .)
+    [ "$count" = 1 ] || bail "DISK=auto needs exactly one internal disk, found $count ($(echo $cands)); name the disk in DISK="
+    DISK=/dev/$cands
+else
+    need "$DISK" '^/dev/[A-Za-z0-9/_.-]+$' DISK
+    [ "$CHECK" = 1 ] || [ -b "$DISK" ] || bail "DISK $DISK does not exist"
+    [ "${DISK#/dev/}" != "$MEDIUM_DEV" ] || bail "DISK $DISK is the install medium itself"
+fi
+
+# ---- all good: hand the answers to the installer ----
+if [ "$CHECK" = 1 ]; then
+    echo "OK: would erase $DISK and install as $USERNAME_@$HOSTNAME_.$DOMAIN, desktop=$DESKTOP, kernel=$KERNEL"
+    echo "    extras: ${EXTRAS:-none}; toolkits: ${TOOLKITS:-none}; after install: $AFTER${BRAND:+; branding code set}"
+    exit 0
+fi
+{
+    echo "d-i debian-installer/locale string $LOCALE"
+    echo "d-i keyboard-configuration/xkb-keymap select $KEYMAP"
+    echo "d-i netcfg/get_hostname string $HOSTNAME_"
+    echo "d-i netcfg/get_domain string $DOMAIN"
+    echo "d-i time/zone string $TZ_"
+    echo "d-i passwd/user-fullname string $FULLNAME"
+    echo "d-i passwd/username string $USERNAME_"
+    if [ -n "$HASH" ]; then
+        echo "d-i passwd/user-password-crypted password $HASH"
+    else
+        echo "d-i passwd/user-password password $PASSWORD"
+        echo "d-i passwd/user-password-again password $PASSWORD"
+    fi
+    echo "d-i user-setup/allow-password-weak boolean true"
+    echo "d-i partman-auto/disk string $DISK"
+    echo "d-i partman-auto/method string regular"
+    echo "d-i partman-auto/choose_recipe select atomic"
+    echo "d-i partman-partitioning/confirm_write_new_label boolean true"
+    echo "d-i partman/choose_partition select finish"
+    echo "d-i partman/confirm boolean true"
+    echo "d-i partman/confirm_nooverwrite boolean true"
+    echo "d-i partman-efi/non_efi_system boolean true"
+    echo "d-i grub-installer/bootdev string $DISK"
+    echo "d-i finish-install/reboot_in_progress note"
+    [ "$AFTER" = poweroff ] && echo "d-i debian-installer/exit/poweroff boolean true"
+    echo "aouateos aouateos/desktop select $DESKTOP"
+    echo "aouateos aouateos/extras multiselect $EXTRAS"
+    echo "aouateos aouateos/toolkits multiselect $TOOLKITS"
+    echo "aouateos aouateos/gamer-autologin boolean $GAMER"
+    echo "aouateos aouateos/kernel select $KERNEL"
+    echo "aouateos aouateos/notify boolean $NOTIFY"
+    echo "aouateos aouateos/brandcode string $BRAND"
+    echo "aouateos aouateos/wifi-ssid string $WSSID"
+    echo "aouateos aouateos/wifi-pass password $WPASS"
+} > "$AUTODIR/aouateos-auto.sel"
+chmod 600 "$AUTODIR/aouateos-auto.sel"
+# The questions must exist before they can be answered.
+[ "${AOUATEOS_NO_LOADTEMPLATE:-}" = 1 ] || debconf-loadtemplate aouateos "$TEMPLATES" 2>/dev/null || true
+"$SETSEL" < "$AUTODIR/aouateos-auto.sel" || bail "the installer rejected the answers"
+rm -f "$AUTODIR/aouateos-auto.sel"
+# For the late_command: force a new password at first login; remember the user.
+printf '%s\n' "$USERNAME_" > "$AUTODIR/aouateos-auto-user"
+[ "$FORCEPW" = yes ] && : > "$AUTODIR/aouateos-auto-chage"
+log "unattended install: erasing $DISK, installing $DESKTOP desktop, user $USERNAME_"
+exit 0
