@@ -244,17 +244,10 @@ fi
 chmod 600 "$AUTODIR/aouateos-auto.sel"
 # The questions must exist before they can be answered.
 [ "${AOUATEOS_NO_LOADTEMPLATE:-}" = 1 ] || debconf-loadtemplate aouateos "$TEMPLATES" 2>/dev/null || true
-SETERR=$("$SETSEL" < "$AUTODIR/aouateos-auto.sel" 2>&1) || bail "the installer rejected the answers: $SETERR"
+# The installer's debconf-set-selections takes the FILE as an argument (reading standard
+# input does not work there: it complained "grep: : No such file or directory").
+SETERR=$("$SETSEL" "$AUTODIR/aouateos-auto.sel" 2>&1) || bail "the installer rejected the answers: $SETERR"
 [ -z "$SETERR" ] || log "debconf-set-selections said: $SETERR"
-# Check that the answers really arrived. If not, set them one at a time.
-if [ "${AOUATEOS_NO_VERIFY:-}" != 1 ] && [ "$(debconf-get aouateos/desktop 2>/dev/null)" != "$DESKTOP" ]; then
-    log "answers did not arrive with debconf-set-selections; setting them one by one"
-    while read -r owner question _type value; do
-        case "$owner" in d-i|aouateos) ;; *) continue ;; esac
-        "$SETONE" "$question" "$value" 2>&1 | while read -r l; do log "debconf-set $question: $l"; done
-    done < "$AUTODIR/aouateos-auto.sel"
-    log "after retry: desktop=$(debconf-get aouateos/desktop 2>&1) user=$(debconf-get passwd/username 2>&1)"
-fi
 rm -f "$AUTODIR/aouateos-auto.sel"
 # For the late_command: force a new password at first login; remember the user.
 printf '%s\n' "$USERNAME_" > "$AUTODIR/aouateos-auto-user"

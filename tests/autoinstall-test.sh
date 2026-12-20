@@ -17,7 +17,7 @@ echo 0 > "$t/sys/nvme0n1/removable"; echo 1000000 > "$t/sys/nvme0n1/size"
 echo 1 > "$t/sys/sdb/removable";     echo 1000000 > "$t/sys/sdb/size"
 echo 0 > "$t/sys/loop0/removable";   echo 100 > "$t/sys/loop0/size"
 echo "auto=true priority=critical aouateos.auto=1 ---" > "$t/cmdline"
-printf '#!/bin/sh\ncat > "$AOUATEOS_TEST_OUT/selections"\n' > "$t/bin/setsel"
+printf '#!/bin/sh\ncat "$1" > "$AOUATEOS_TEST_OUT/selections"\n' > "$t/bin/setsel"
 printf '#!/bin/sh\necho "$*" >> "$AOUATEOS_TEST_OUT/set"\n' > "$t/bin/setone"
 chmod +x "$t/bin/setsel" "$t/bin/setone"
 
