@@ -41,8 +41,12 @@ fi
 
 # ---- find the file on the install medium (the installer has not mounted it yet) ----
 MEDIUM_DEV=""
-find_conf() {
-    [ -n "$CONF" ] && return 0
+m=""; i=0
+scan_once() {
+    # The medium may already be mounted by the installer.
+    if [ -f /cdrom/aouateos-install.conf ]; then
+        cp /cdrom/aouateos-install.conf /tmp/aouateos-install.conf && CONF=/tmp/aouateos-install.conf && return 0
+    fi
     mkdir -p /tmp/aconf
     for dev in /dev/sr* /dev/sd* /dev/vd* /dev/nvme*n* /dev/mmcblk*; do
         [ -b "$dev" ] || continue
@@ -63,6 +67,23 @@ find_conf() {
             fi
             umount /tmp/aconf 2>/dev/null
         fi
+    done
+    return 1
+}
+find_conf() {
+    [ -n "$CONF" ] && return 0
+    # This runs very early in the installer: the USB and file system drivers may not be
+    # loaded yet, and a USB stick takes a few seconds to appear. Load them and keep looking.
+    for m in usb-storage uas sd_mod sr_mod isofs udf vfat ext4 nls_utf8 nls_cp437 nls_iso8859-1; do
+        modprobe -q "$m" 2>/dev/null || true
+    done
+    i=0
+    while [ "$i" -lt "${AOUATEOS_FIND_TRIES:-30}" ]; do
+        scan_once && return 0
+        i=$((i + 1))
+        [ "$i" = 1 ] && log "looking for aouateos-install.conf on the install medium..."
+        udevadm settle -t 2 2>/dev/null || sleep 1
+        sleep 1
     done
     return 1
 }

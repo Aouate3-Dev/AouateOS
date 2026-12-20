@@ -101,6 +101,12 @@ echo "$good" | conf
 [ "$(run "$t/c.conf")" = 0 ] && [ ! -e "$t/out/selections" ] && [ ! -e "$t/out/set" ] && ok "does nothing without aouateos.auto=1" || bad "ran without the boot flag"
 echo "auto=true aouateos.auto=1 ---" > "$t/cmdline"
 
+# --- no settings file on any medium: look (and retry), then fall back to asking ---
+rm -f "$t/out/"*; mkdir -p "$t/auto"
+env AOUATEOS_TEST_OUT="$t/out" AOUATEOS_CMDLINE="$t/cmdline" AOUATEOS_SYS="$t/sys" AOUATEOS_TEMPLATES="$TPL" AOUATEOS_NO_LOADTEMPLATE=1 \
+    AOUATEOS_FIND_TRIES=2 DEBCONF_SET_SELECTIONS="$t/bin/setsel" DEBCONF_SET="$t/bin/setone" AOUATEOS_AUTO_DIR="$t/auto" sh "$SCRIPT" >"$t/out.log" 2>&1
+if [ ! -e "$t/out/selections" ] && grep -q 'debconf/priority high' "$t/out/set" 2>/dev/null && grep -q 'not found on the install medium' "$t/out.log"; then ok "no settings file on the medium: falls back to the normal installer"; else bad "missing medium: $(tail -2 "$t/out.log")"; fi
+
 # --- the --check mode used by make-unattended-iso.sh ---
 echo "$good" | conf
 out=$(sh "$SCRIPT" --check "$t/c.conf" 2>&1); rc=$?
