@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the graphical installer (Calamares) files: config syntax, the job module's
 logic with a fake libcalamares, and the live-session pieces."""
-import os
+import os, re
 import sys
 import tempfile
 import types
@@ -197,7 +197,8 @@ ls_ = open(os.path.join(PKG, "usr/lib/aouateos/live-session")).read()
 check("onboard" in ls_ and "docking-edge" in ls_ and "aouateos.osk" in ls_ and "aouateos.noosk" in ls_, "live session shows an on-screen keyboard on touchscreens")
 check("onboard" in open(os.path.join(PKG, "DEBIAN/control")).read(), "installer package depends on onboard")
 pre = open(os.path.join(ROOT, "iso/config/includes.installer/preseed.cfg")).read()
-check("preseed/early_command string sh /aouateos-autoconf.sh" in pre, "installer runs the unattended-install reader")
+check(not re.search(r"(?m)^d-i preseed/early_command", pre), "the initrd preseed does not start the unattended reader before the medium is mounted")
+check("file=/cdrom/aouateos-auto.preseed" in hook and "preseed/early_command string sh /aouateos-autoconf.sh" in hook, "unattended entries load a preseed from the medium, which runs the reader")
 check("aouateos.auto=1" in hook and "aouateos-autoinstalled" in hook and "aouateos-auto.cfg" in hook, "boot menu has the unattended install entry and re-install guard")
 check("aouateos-autoinstalled" in ch and "chage -d 0" in ch, "unattended install marks the machine and can force a password change")
 check(os.path.isfile(os.path.join(ROOT, "scripts/make-unattended-iso.sh")) and os.path.isfile(os.path.join(ROOT, "iso/aouateos-install.conf.example")), "unattended ISO tool and example settings file")

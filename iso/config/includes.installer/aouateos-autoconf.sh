@@ -21,9 +21,14 @@ SETONE=${DEBCONF_SET:-debconf-set}
 AUTODIR=${AOUATEOS_AUTO_DIR:-/tmp}
 CONF=${AOUATEOS_CONF_FILE:-}
 CHECK=0
-[ "${1:-}" = --check ] && { CHECK=1; CONF=${2:?usage: --check FILE}; }
+[ "${1:-}" = --check ] && { CHECK=1; CONF=${2:?usage: --check FILE}; AOUATEOS_NO_CONSOLE=1; }
 
-log() { echo "AOUATEOS-AUTO: $*" >&2; logger -t aouateos-auto "$*" 2>/dev/null || true; }
+log() {
+    echo "AOUATEOS-AUTO: $*" >&2
+    logger -t aouateos-auto "$*" 2>/dev/null || true
+    # Also on the console (the serial log in the CI tests shows it there).
+    [ -n "${AOUATEOS_NO_CONSOLE:-}" ] || { echo "AOUATEOS-AUTO: $*" > /dev/console; } 2>/dev/null || true
+}
 # Fall back to the normal installer: ask questions again.
 # (Exit status 3 also works from inside $( ), where a plain exit 0 would let the script go on.)
 bail() {

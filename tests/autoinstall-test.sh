@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.." || exit 1
 SCRIPT=$PWD/iso/config/includes.installer/aouateos-autoconf.sh
 TPL=$PWD/iso/config/includes.installer/aouateos.templates
 fail=0
-export AOUATEOS_TEMPLATES=$TPL
+export AOUATEOS_TEMPLATES=$TPL AOUATEOS_NO_CONSOLE=1
 ok()  { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT

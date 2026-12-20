@@ -88,7 +88,7 @@ CONF
         && grep -q 'aouateos.auto=1' "$OUT/grub.cfg" || die "the boot menu has no unattended entry"
     log "unattended ISO built, boot entry and switch present"
     ISO=$OUT/unattended.iso
-    APPEND="auto=true priority=critical aouateos.auto=1 console=ttyS0,115200n8 ---"
+    APPEND="auto=true priority=critical aouateos.auto=1 file=/cdrom/aouateos-auto.preseed console=ttyS0,115200n8 ---"
 fi
 
 # Serve the test preseeds to the installer (QEMU user-net host = 10.0.2.2).
@@ -105,6 +105,20 @@ sleep 1
 
 # --- 1. unattended install ---------------------------------------------------
 log "installing ($PROFILE) — serial log: $OUT/install-serial.log"
+WATCH_PID=""
+if [ "$PROFILE" = auto ] || [ "$PROFILE" = offline ]; then
+    # An unattended install must never ask who the user is: if that screen appears, the
+    # settings were not applied. Stop at once instead of waiting 40 minutes.
+    ( sleep 60
+      while sleep 15; do
+          if grep -aq 'Set up users and passwords' "$OUT/install-serial.log" 2>/dev/null; then
+              log "the installer is asking questions: the unattended settings were not applied"
+              pkill -f "qemu-system-x86_64.*$OUT/disk.qcow2" || true
+              exit 0
+          fi
+      done ) &
+    WATCH_PID=$!
+fi
 timeout 40m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "${FW[@]}" \
     -drive "file=$OUT/disk.qcow2,if=virtio,format=qcow2" \
     -drive "file=$ISO,media=cdrom,readonly=on" \
@@ -112,7 +126,7 @@ timeout 40m qemu-system-x86_64 -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m 6144 "
     -append "$APPEND" \
     -nic "$INSTALL_NIC" \
     -display none -serial "file:$OUT/install-serial.log" -no-reboot \
-    || { log "---- installer console (last 60 lines) ----"; tail -n 60 "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-200; die "installer did not finish (timeout or QEMU error)"; }
+    || { [ -z "$WATCH_PID" ] || kill "$WATCH_PID" 2>/dev/null; log "---- what the unattended reader said ----"; grep -a "AOUATEOS-AUTO" "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-240 | tail -n 20 || true; log "---- installer console (last 60 lines) ----"; tail -n 60 "$OUT/install-serial.log" | tr -d "\r" | sed "s/\x1b\[[0-9;?]*[A-Za-z]//g" | cut -c1-200; die "installer did not finish (timeout or QEMU error)"; }
 grep -qiE 'aouateos-choices|late_command' "$OUT/install-serial.log" || true
 log "install finished"
 
