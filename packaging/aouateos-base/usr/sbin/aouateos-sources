@@ -155,8 +155,10 @@ def backup():
     if os.path.isdir(d_dir()):
         shutil.copytree(d_dir(), d)
     try:
-        old = sorted(os.listdir(BACKUPS))
-        for n in old[:-10]:
+        # Keep the newest 10, and never the one just made (names that share a second sort by a
+        # random suffix, so the newest copy could otherwise be the one removed).
+        old = sorted(n for n in os.listdir(BACKUPS) if n != os.path.basename(dest))
+        for n in old[:-9]:
             shutil.rmtree(os.path.join(BACKUPS, n), ignore_errors=True)
     except OSError:
         pass

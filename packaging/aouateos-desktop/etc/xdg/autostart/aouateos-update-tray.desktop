@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS update notifier
+Comment=Checks for AouateOS updates and asks before installing them
+Exec=/usr/bin/aouateos-update-tray
+Icon=system-software-update
+X-GNOME-Autostart-Delay=15
+NoDisplay=true

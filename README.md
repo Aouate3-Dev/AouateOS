@@ -182,6 +182,17 @@ the one already installed. `aouateos-autoupdate status`, `check` and `now` show 
 The stable channel needs the public update key at `/etc/aouateos/update-key.pem`
 (an RSA public key; it is included).
 
+**Update notifier (panel icon).** On a desktop, administrators get a small icon in the panel
+(`aouateos-update-tray`, started at login). About 90 seconds after login and every 6 hours
+(`INTERVAL_H` in `~/.config/aouateos/update-tray.conf`) it runs `aouateos-autoupdate check`.
+When there is something new it asks: **Install now**, **Later** or **Skip this version**.
+Installing asks for your administrator password, shows the progress, takes the restore point
+first like any update, and offers a restart at the end. Clicking the icon checks right away; the
+right-click menu also changes the update channel. If the channel is off it asks once which one
+to use. The icon is a classic tray icon: it shows on XFCE, Cinnamon and Plasma on X11. The
+nightly timer still installs by itself when a channel is set; to be asked first instead, turn
+it off with `sudo systemctl disable --now aouateos-autoupdate.timer`.
+
 ## Desktop Settings
 
 On the XFCE desktop, **AouateOS Settings** (Applications menu, Settings) is the control

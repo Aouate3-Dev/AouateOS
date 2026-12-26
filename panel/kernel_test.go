@@ -33,7 +33,15 @@ func TestKernelAPI(t *testing.T) {
 	if !strings.Contains(snap(calls), kernelTool+" set standard") {
 		t.Errorf("tool not run:\n%s", snap(calls))
 	}
-	if w := do(h, "POST", "/api/kernel", `{"flavour":"xanmod"}`, hdr, c); w.Code != 200 {
+	// The first job is recorded as running until it finishes; give it a moment before the next one.
+	for i := 0; i < 100; i++ {
+		w = do(h, "POST", "/api/kernel", `{"flavour":"xanmod"}`, hdr, c)
+		if w.Code != 409 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if w.Code != 200 {
 		t.Errorf("xanmod: %d %s", w.Code, w.Body)
 	}
 	for _, b := range []string{`{"flavour":"x;y"}`, `{"flavour":""}`} {

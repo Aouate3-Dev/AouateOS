@@ -146,6 +146,7 @@ if out=$(timeout 30 tests/bmw-test.sh 2>&1); then pass "BMW cable and Wine helpe
 if out=$(timeout 60 tests/preflight-test.sh 2>&1); then pass "ISO build preflight"; else bad "ISO build preflight: $out"; fi
 if out=$(timeout 60 tests/tablet-test.sh 2>&1); then pass "tablet LTE, RFID and rotation helpers"; else bad "tablet helpers: $out"; fi
 if out=$(timeout 60 python3 tests/touch-osk-test.py 2>&1); then pass "touch long-press, keyboard button"; else bad "touch long-press, keyboard button: $out"; fi
+if out=$(timeout 60 tests/update-tray-test.sh 2>&1); then pass "update notifier"; else bad "update notifier: $out"; fi
 if out=$(timeout 60 tests/brand-test.sh 2>&1); then pass "branding codes and brands"; else bad "branding codes: $out"; fi
 if out=$(timeout 120 tests/autoinstall-test.sh 2>&1); then pass "unattended install config"; else bad "unattended install config: $out"; fi
 if out=$(timeout 120 tests/wizard-test.sh 2>&1); then pass "ISO builder wizard"; else bad "ISO builder wizard: $out"; fi
