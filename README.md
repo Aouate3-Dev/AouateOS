@@ -228,6 +228,17 @@ desktop through libinput; the touch option adds:
   when you tap a text field, with a floating button to open it by hand.
   Cinnamon's built-in keyboard and Plasma's Maliit keyboard (Wayland) are set
   up too. Uses the trixie-backports Onboard, which fixes Debian 13's build.
+  It starts at every login and stays hidden until a text field is tapped;
+  on XFCE a **keyboard button on the panel** (next to the clock) shows or hides
+  it, and `aouateos-osk toggle|show|hide` does the same from a shell or a key.
+- **Long press = right-click**: hold a finger still for 0.6 s and the touch
+  becomes a right-click (X11 and Wayland, every desktop). A tap, a drag, a
+  scroll or a two-finger gesture is unaffected; only the very start of a touch
+  is held back until it is clear which one it is. Settings in
+  `/etc/aouateos/longpress.conf` (`ENABLED`, `HOLD_MS`, `MOVE_PERCENT`); the
+  service is `aouateos-longpress.service`. Holding a key on the on-screen
+  keyboard also right-clicks it, so Onboard's own press-and-hold popups do not
+  open (set `ENABLED=no` if you rely on them).
 - **Login screen keyboard**: LightDM (accessibility menu), Slick greeter, and
   SDDM's Qt virtual keyboard on KDE.
 - **Calibration**: "Touchscreen calibration" in the menu (or

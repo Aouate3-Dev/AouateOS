@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=On-screen keyboard
+Comment=Show or hide the on-screen keyboard
+Exec=/usr/bin/aouateos-osk toggle
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;Accessibility;

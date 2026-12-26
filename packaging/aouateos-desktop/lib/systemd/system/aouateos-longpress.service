@@ -1,0 +1,18 @@
+[Unit]
+Description=AouateOS touchscreen long-press = right-click
+Documentation=file:///usr/lib/aouateos/longpress.py
+ConditionPathExists=/etc/aouateos/touch-kit
+ConditionPathExists=/usr/lib/aouateos/longpress.py
+
+[Service]
+ExecStartPre=-/sbin/modprobe uinput
+ExecStart=/usr/bin/python3 /usr/lib/aouateos/longpress.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

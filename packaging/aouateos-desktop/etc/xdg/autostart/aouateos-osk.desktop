@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS on-screen keyboard
+Comment=Keeps the on-screen keyboard ready on touchscreen installs
+Exec=/usr/lib/aouateos/osk-autostart.sh
+X-GNOME-Autostart-Delay=2
+NoDisplay=true

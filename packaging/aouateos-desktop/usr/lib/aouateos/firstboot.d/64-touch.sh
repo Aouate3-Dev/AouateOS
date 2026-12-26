@@ -18,7 +18,8 @@ fi
 # xinput applies calibration live on X11; iio-sensor-proxy reads tablet
 # rotation sensors (KDE rotates automatically with it).
 apt_install xserver-xorg-input-libinput xserver-xorg-input-wacom libinput-tools \
-    xinput x11-xserver-utils python3-tk iio-sensor-proxy at-spi2-core libglib2.0-bin
+    xinput x11-xserver-utils python3-tk iio-sensor-proxy at-spi2-core libglib2.0-bin \
+    python3-evdev
 
 # Onboard (XFCE, Cinnamon, KDE on X11). Debian 13's own build has known
 # problems (no keyboard on the LightDM login screen, crashes without the
@@ -113,6 +114,26 @@ EOF
         fi
         ;;
 esac
+
+# This is a touchscreen install: switches on the keyboard at every login (and the XFCE panel
+# button for it) and the long-press = right-click service. Both look for this file.
+install -d /etc/aouateos
+: > /etc/aouateos/touch-kit
+if [ ! -e /etc/aouateos/longpress.conf ]; then
+    cat > /etc/aouateos/longpress.conf <<'EOF'
+# Hold a finger still on the touchscreen to right-click.
+ENABLED=yes
+# How long to hold, in milliseconds.
+HOLD_MS=600
+# How far the finger may wander and still count as holding (percent of the screen size).
+MOVE_PERCENT=1.5
+EOF
+fi
+systemctl daemon-reload 2>/dev/null || true
+systemctl enable aouateos-longpress.service 2>/dev/null || true
+systemctl restart aouateos-longpress.service 2>/dev/null || true
+install -D -m 0644 /usr/share/aouateos/touch/aouateos-keyboard.desktop \
+    /usr/local/share/applications/aouateos-keyboard.desktop
 
 # Show "Touchscreen calibration" in the menu only on touch installs.
 install -D -m 0644 /usr/share/aouateos/touch/aouateos-touch-calibrate.desktop \

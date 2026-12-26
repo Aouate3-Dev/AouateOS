@@ -1,0 +1,32 @@
+#!/bin/sh
+# aouateos-osk [toggle|show|hide|start]
+# Show, hide or toggle the on-screen keyboard (Onboard), starting it first if it is not
+# running. This is what the keyboard button on the panel runs; "start" just makes sure it is
+# running (hidden until a text field is tapped).
+cmd=${1:-toggle}
+DEST=org.onboard.Onboard
+OBJ=/org/onboard/Onboard/Keyboard
+IFACE=org.onboard.Onboard.Keyboard
+case "$cmd" in toggle | show | hide | start) ;; *) sed -n 2,5p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+command -v onboard >/dev/null 2>&1 || { echo "the on-screen keyboard (onboard) is not installed" >&2; exit 1; }
+call() { dbus-send --type=method_call --dest="$DEST" "$OBJ" "$IFACE.$1" >/dev/null 2>&1; }
+
+if ! pgrep -u "$(id -u)" -x onboard >/dev/null 2>&1; then
+    onboard >/dev/null 2>&1 &
+    # Wait (up to ~10 s) until it answers on the session bus.
+    i=0
+    while [ "$i" -lt "${AOUATEOS_OSK_TRIES:-50}" ]; do
+        dbus-send --print-reply --dest="$DEST" "$OBJ" org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1 && break
+        i=$((i + 1)); sleep 0.2
+    done
+    case "$cmd" in start | hide) exit 0 ;; esac
+    call Show
+    exit 0
+fi
+case "$cmd" in
+    start) ;;
+    show) call Show ;;
+    hide) call Hide ;;
+    toggle) call ToggleVisible ;;
+esac
+exit 0

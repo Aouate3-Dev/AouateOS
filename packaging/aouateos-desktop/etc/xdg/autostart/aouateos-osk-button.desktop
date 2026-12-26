@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS keyboard button
+Comment=Adds a keyboard button to the XFCE panel on touchscreen installs
+Exec=/usr/lib/aouateos/osk-button.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-Delay=5
+NoDisplay=true
