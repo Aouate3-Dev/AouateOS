@@ -298,7 +298,7 @@ if [ "$PROFILE" = offline ]; then
     check "Offline: plex step deferred, not failed"  "grep -q '40-plex deferred' /var/log/aouateos-firstboot.log && ! grep -q 'FAILED' /var/log/aouateos-firstboot.log"
 fi
 if [ "$PROFILE" = auto ] || [ "$PROFILE" = offline ]; then
-    check "Unattended: host name from the file" "test \"\$(hostname)\" = aouateos-test"
+    check "Unattended: host name from the file" "h=\$(hostname); f=\$(cat /etc/hostname); [ \"\$h\" = aouateos-test ] || { echo \"hostname=\$h /etc/hostname=\$f\" >&2; hostnamectl 2>&1 | head -8 >&2; false; }"
     check "Unattended: user from the file"      "id tester >/dev/null"
     check "Unattended: no desktop (DESKTOP=none)" "! dpkg -s lightdm >/dev/null 2>&1"
     check "Unattended: marker on the EFI partition" "test -e /boot/efi/EFI/aouateos-autoinstalled"
