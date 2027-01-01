@@ -182,6 +182,12 @@ the one already installed. `aouateos-autoupdate status`, `check` and `now` show 
 The stable channel needs the public update key at `/etc/aouateos/update-key.pem`
 (an RSA public key; it is included).
 
+**Bring an older install up to date in one go** (panel fixes, update icon, touch kit and anything else added since it was installed; test machines only, it follows the unsigned `main` channel):
+
+```
+curl -fsSL https://raw.githubusercontent.com/Aouate3-Dev/AouateOS/main/scripts/upgrade-this-machine.sh | sudo bash
+```
+
 **Update notifier (panel icon).** On a desktop, administrators get a small icon in the panel
 (`aouateos-update-tray`, started at login). About 90 seconds after login and every 30 minutes
 (`INTERVAL_MIN` in `~/.config/aouateos/update-tray.conf`) it runs `aouateos-autoupdate check`.
