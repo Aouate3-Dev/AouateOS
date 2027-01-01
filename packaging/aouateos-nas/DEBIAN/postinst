@@ -36,6 +36,9 @@ NFS
         done
     fi
 
+    # Fence Samba in with AppArmor, starting in log-only mode (see: aouateos-apparmor help).
+    /usr/sbin/aouateos-apparmor sync smbd >/dev/null 2>&1 || true
+
     systemctl enable smbd.service wsdd2.service avahi-daemon.service smartmontools.service >/dev/null 2>&1 || true
     if [ -d /run/systemd/system ]; then
         systemctl reload-or-restart smbd.service || true

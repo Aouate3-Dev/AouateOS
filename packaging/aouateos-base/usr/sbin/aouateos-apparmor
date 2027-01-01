@@ -1,0 +1,358 @@
+#!/usr/bin/python3
+"""aouateos-apparmor: fence in services with AppArmor, safely.
+
+  aouateos-apparmor status              which services are fenced in, and how
+  aouateos-apparmor mode NAME MODE      MODE = complain | enforce | off
+  aouateos-apparmor sync [NAME]         (re)install and load the profile(s); runs by itself when Samba starts
+  aouateos-apparmor denials [NAME]      what the profile logged or refused lately
+  aouateos-apparmor gui                 the settings window (also in the menu)
+
+A new profile starts in "complain" mode: nothing is refused, it only logs what it would have
+refused. Use the service normally for a while, look at "denials", and switch to "enforce" once
+the list holds nothing you need. If enforcing ever breaks something, "mode NAME complain" undoes it."""
+import json
+import os
+import re
+import subprocess
+import sys
+
+ETC = os.environ.get("AOUATEOS_AA_ETC", "/etc")
+SHARE = os.environ.get("AOUATEOS_AA_SHARE", "/usr/share/aouateos/apparmor")
+NOLOAD = os.environ.get("AOUATEOS_AA_NOLOAD") == "1"
+ROOT_BIN = os.environ.get("AOUATEOS_AA_ROOT", "")     # tests: a fake filesystem root for the binaries
+KERNEL_PROFILES = os.environ.get("AOUATEOS_AA_KERNEL", "/sys/kernel/security/apparmor/profiles")
+MODES = ("complain", "enforce", "off")
+
+PROFILES = {
+    "smbd": {
+        "binary": "/usr/sbin/smbd",
+        "other": "usr.sbin.smbd",                  # a profile Debian or the admin already ships: we step aside
+        "shares": "samba/aouateos-shares.conf",
+        "title": "File sharing (Samba)",
+    },
+}
+
+
+def conf_path():
+    return os.path.join(ETC, "aouateos", "apparmor.conf")
+
+
+def profile_file(name):
+    return os.path.join(ETC, "apparmor.d", f"aouateos-{name}")
+
+
+def shares_include(name):
+    return os.path.join(ETC, "apparmor.d", "aouateos", f"{name}-shares")
+
+
+def read_modes():
+    modes = {}
+    try:
+        with open(conf_path()) as fh:
+            for ln in fh:
+                m = re.fullmatch(r"\s*([a-z0-9_-]+)\s*=\s*(complain|enforce|off)\s*", ln)
+                if m:
+                    modes[m.group(1)] = m.group(2)
+    except OSError:
+        pass
+    return modes
+
+
+def write_modes(modes):
+    os.makedirs(os.path.dirname(conf_path()), exist_ok=True)
+    tmp = conf_path() + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write("# managed-by: aouateos-apparmor (use: aouateos-apparmor mode NAME complain|enforce|off)\n")
+        for k in sorted(modes):
+            fh.write(f"{k}={modes[k]}\n")
+    os.replace(tmp, conf_path())
+
+
+def share_paths(conf_text):
+    """Folders named by 'path =' lines. Only plain absolute paths: a path with AppArmor's own
+    pattern characters is skipped (it could widen the rules) and reported."""
+    good, skipped = [], []
+    for ln in conf_text.splitlines():
+        m = re.match(r"\s*path\s*=\s*(.+?)\s*$", ln, re.I)
+        if not m:
+            continue
+        p = m.group(1).rstrip("/") or "/"
+        if p.startswith("/") and p != "/" and ".." not in p.split("/") and re.fullmatch(r"[A-Za-z0-9 ._+,:@%=~/-]+", p):
+            if p not in good:
+                good.append(p)
+        else:
+            skipped.append(p)
+    return good, skipped
+
+
+def share_rules(paths):
+    out = ["# managed-by: aouateos-apparmor - rebuilt from the Samba shares; edit local/aouateos-smbd instead"]
+    for p in paths:
+        out.append(f'"{p}" r,')
+        out.append(f'"{p}/" r,')
+        out.append(f'"{p}/**" rwkl,')
+    return "\n".join(out) + "\n"
+
+
+def render(template, mode):
+    return template.replace("@FLAGS@", "flags=(complain)" if mode == "complain" else "")
+
+
+def aa_enabled():
+    if NOLOAD:
+        return False
+    return subprocess.run(["aa-enabled", "-q"], capture_output=True, check=False).returncode == 0
+
+
+def parser(args):
+    r = subprocess.run(["apparmor_parser"] + args, capture_output=True, text=True, check=False)
+    return r.returncode == 0, (r.stderr or r.stdout).strip()
+
+
+def sync(name):
+    info = PROFILES[name]
+    if not os.path.exists(ROOT_BIN + info["binary"]):
+        print(f"{name}: {info['binary']} is not installed, nothing to fence in")
+        return 0
+    if os.path.exists(os.path.join(ETC, "apparmor.d", info["other"])):
+        print(f"{name}: {info['other']} already exists, leaving that profile in charge")
+        return 0
+    modes = read_modes()
+    mode = modes.get(name, "complain")
+    pf = profile_file(name)
+    if mode == "off":
+        for f in (pf, shares_include(name)):
+            if os.path.exists(f):
+                if aa_enabled() and f == pf:
+                    parser(["-R", f])
+                os.remove(f)
+        print(f"{name}: off")
+        return 0
+    try:
+        with open(os.path.join(SHARE, f"{name}.tpl")) as fh:
+            tpl = fh.read()
+    except OSError as e:
+        print(f"{name}: no profile template ({e})", file=sys.stderr)
+        return 1
+    paths, skipped = [], []
+    if info.get("shares"):
+        try:
+            with open(os.path.join(ETC, info["shares"])) as fh:
+                paths, skipped = share_paths(fh.read())
+        except OSError:
+            pass
+        for s in skipped:
+            print(f"{name}: share folder '{s}' has unusual characters; not added to the profile", file=sys.stderr)
+    inc = shares_include(name)
+    os.makedirs(os.path.dirname(inc), exist_ok=True)
+    os.makedirs(os.path.dirname(pf), exist_ok=True)
+    with open(inc, "w") as fh:
+        fh.write(share_rules(paths))
+    new = pf + ".new"
+    with open(new, "w") as fh:
+        fh.write(render(tpl, mode))
+    if not NOLOAD:
+        ok, err = parser(["-Q", "-K", new])          # does it parse? (nothing is loaded yet)
+        if not ok:
+            os.remove(new)
+            print(f"{name}: the profile did not parse, keeping what was there: {err}", file=sys.stderr)
+            return 1
+    os.replace(new, pf)
+    if aa_enabled():
+        ok, err = parser(["-r", pf])
+        if not ok:
+            print(f"{name}: could not load the profile: {err}", file=sys.stderr)
+            return 1
+    print(f"{name}: {mode}")
+    return 0
+
+
+def loaded_modes():
+    """Profile name -> mode as the kernel has it (needs root)."""
+    res = {}
+    try:
+        with open(KERNEL_PROFILES) as fh:
+            for ln in fh:
+                m = re.match(r"(\S+) \((\w+)\)", ln)
+                if m:
+                    res[m.group(1)] = m.group(2)
+    except OSError:
+        pass
+    return res
+
+
+def status_rows():
+    modes = read_modes()
+    kern = loaded_modes()
+    rows = []
+    for name, info in PROFILES.items():
+        installed = os.path.exists(ROOT_BIN + info["binary"])
+        other = os.path.exists(os.path.join(ETC, "apparmor.d", info["other"]))
+        want = modes.get(name, "complain")
+        live = kern.get(f"aouateos-{name}")
+        rows.append({"name": name, "title": info["title"], "installed": installed, "other": other,
+                     "want": want, "live": live})
+    return rows
+
+
+def status_text(row):
+    if not row["installed"]:
+        return "not installed"
+    if row["other"]:
+        return "another profile is in charge"
+    if row["want"] == "off":
+        return "off"
+    if row["live"]:
+        return {"complain": "log only (nothing is refused)", "enforce": "enforced"}.get(row["live"], row["live"])
+    return f"{row['want']} (not loaded yet: run 'sudo aouateos-apparmor sync {row['name']}')"
+
+
+def parse_denials(text, name=None):
+    """Count lines like: apparmor="DENIED" operation="open" profile="aouateos-smbd" name="/x" ..."""
+    counts = {}
+    for ln in text.splitlines():
+        if 'apparmor="' not in ln:
+            continue
+        kv = dict(re.findall(r'(\w+)="([^"]*)"', ln))
+        if kv.get("apparmor") not in ("ALLOWED", "DENIED", "AUDIT"):
+            continue
+        prof = kv.get("profile", "")
+        if not prof.startswith("aouateos-") or (name and prof != f"aouateos-{name}"):
+            continue
+        key = (prof, kv["apparmor"], kv.get("operation", "?"), kv.get("name") or kv.get("requested_mask") or "?")
+        counts[key] = counts.get(key, 0) + 1
+    return sorted(counts.items(), key=lambda kv: -kv[1])
+
+
+def denials_text(name=None, limit=40):
+    r = subprocess.run(["journalctl", "-k", "-o", "cat", "--no-pager", "-n", "5000"], capture_output=True, text=True, check=False)
+    items = parse_denials(r.stdout, name)
+    if not items:
+        return "Nothing logged: the profile has not refused (or wanted to refuse) anything lately."
+    lines = []
+    for (prof, verdict, op, target), n in items[:limit]:
+        lines.append(f"{n:5}x  {'would refuse' if verdict == 'ALLOWED' else 'refused'}  {op}  {target}   [{prof[9:]}]")
+    return "\n".join(lines)
+
+
+def set_mode(name, mode):
+    modes = read_modes()
+    modes[name] = mode
+    write_modes(modes)
+    return sync(name)
+
+
+def gui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    win = Gtk.Window(title="Confinement (AppArmor)")
+    win.set_default_size(640, 420)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
+    win.add(box)
+    box.pack_start(Gtk.Label(xalign=0, wrap=True, label=(
+        "AppArmor fences a service in, so if it is ever hacked it can only reach what it needs. "
+        "New fences start as 'log only': nothing is refused, it just notes what it would refuse. "
+        "Use the service as usual for a few days, check the list below, then choose 'Enforce'. "
+        "If something stops working after that, put it back to 'Log only'.")), False, False, 0)
+    rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    box.pack_start(rows_box, False, False, 0)
+    msg = Gtk.Label(xalign=0, wrap=True)
+    box.pack_start(msg, False, False, 0)
+    view = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+    sw = Gtk.ScrolledWindow()
+    sw.add(view)
+    sw.set_min_content_height(150)
+    box.pack_start(sw, True, True, 0)
+
+    def privileged(args):
+        cmd = ["/usr/sbin/aouateos-apparmor"] + args
+        if os.geteuid() != 0:
+            cmd = ["pkexec"] + cmd
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()
+
+    def refresh():
+        for ch in rows_box.get_children():
+            rows_box.remove(ch)
+        for row in status_rows():
+            line = Gtk.Box(spacing=8)
+            line.pack_start(Gtk.Label(label=row["title"], xalign=0, width_chars=24), False, False, 0)
+            st = Gtk.Label(label=status_text(row), xalign=0)
+            line.pack_start(st, True, True, 0)
+            if row["installed"] and not row["other"]:
+                for label, mode in (("Log only", "complain"), ("Enforce", "enforce"), ("Off", "off")):
+                    b = Gtk.Button(label=label)
+                    b.connect("clicked", lambda _b, n=row["name"], m=mode: apply(n, m))
+                    line.pack_start(b, False, False, 0)
+            rows_box.pack_start(line, False, False, 0)
+        rows_box.show_all()
+
+    def apply(name, mode):
+        ok, out = privileged(["mode", name, mode])
+        msg.set_text(f"Now: {mode}." if ok else "That did not work: " + (out.splitlines() or [""])[-1])
+        refresh()
+
+    def show_denials(_b):
+        ok, out = privileged(["denials"])
+        view.get_buffer().set_text(out if ok else "Could not read the log: " + out)
+
+    bar = Gtk.Box(spacing=8)
+    dn = Gtk.Button(label="Show what it logged or refused")
+    dn.connect("clicked", show_denials)
+    close = Gtk.Button(label="Close")
+    close.connect("clicked", lambda *_: Gtk.main_quit())
+    bar.pack_start(dn, False, False, 0)
+    bar.pack_end(close, False, False, 0)
+    box.pack_start(bar, False, False, 0)
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    refresh()
+    win.show_all()
+    Gtk.main()
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    if cmd == "status":
+        for row in status_rows():
+            print(f"{row['name']:8} {status_text(row)}")
+        return 0
+    if cmd == "gui":
+        try:
+            gui()
+        except ImportError:
+            print("The settings window needs a desktop (python3-gi). Use: aouateos-apparmor status | mode | denials", file=sys.stderr)
+            return 1
+        return 0
+    if os.geteuid() != 0 and not os.environ.get("AOUATEOS_AA_ETC"):
+        print("Run with sudo.", file=sys.stderr)
+        return 1
+    if cmd == "sync":
+        names = argv[2:3] or list(PROFILES)
+        rc = 0
+        for n in names:
+            if n not in PROFILES:
+                print(f"unknown service '{n}' (known: {', '.join(PROFILES)})", file=sys.stderr)
+                return 2
+            rc = max(rc, sync(n))
+        return rc
+    if cmd == "mode":
+        if len(argv) != 4 or argv[2] not in PROFILES or argv[3] not in MODES:
+            print(f"usage: aouateos-apparmor mode {'|'.join(PROFILES)} {'|'.join(MODES)}", file=sys.stderr)
+            return 2
+        return set_mode(argv[2], argv[3])
+    if cmd == "denials":
+        print(denials_text(argv[2] if len(argv) > 2 else None))
+        return 0
+    if cmd == "--json":
+        print(json.dumps(status_rows()))
+        return 0
+    print("unknown command; try: aouateos-apparmor help", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

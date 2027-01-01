@@ -71,7 +71,7 @@ Security is on by default, not left as an option:
 | Brute force | fail2ban bans IPs that keep failing SSH logins (1 h, longer for repeat offenders, up to 1 week) |
 | Identity | The ISO has no SSH host keys or machine-id; each install generates its own |
 | Kernel | Hardened sysctls (no unprivileged eBPF, restricted ptrace/dmesg/kernel pointers, no ICMP redirects or source routing); unused risky protocols (DCCP, SCTP, RDS, TIPC) blocked |
-| Confinement | AppArmor on (Debian profiles for Samba, libvirt and others) |
+| Confinement | AppArmor on (Debian profiles for libvirt and others). Samba gets an AouateOS profile that follows your shares; it starts in log-only mode (see *Confinement (AppArmor)* below) |
 | Samba | SMB2+ only, no NetBIOS, no anonymous or guest access, NTLMv2 only, encryption when the client supports it |
 | Updates | Debian security updates install automatically every day |
 | Secrets | Pi-hole admin password generated per install and stored root-only (mode 600) |
@@ -861,6 +861,26 @@ For Steam streaming the first boot applies what SteamOS tunes: a high
 `vm.max_map_count`, uinput access for remote controllers, GameMode, Gamescope, VA-API
 encoders for AMD and Intel GPUs, an optional virtual monitor (so it works with no
 screen attached) and an optional Sunshine host for Moonlight.
+
+## Confinement (AppArmor)
+
+AppArmor fences a service in, so that if it is ever hacked it can only reach what it needs. Samba (file
+sharing) has an AouateOS profile that adds your share folders by itself. It **starts in log-only mode**:
+nothing is refused, it only notes what it would refuse, so it can't break your sharing.
+
+Open **Confinement (AppArmor)** from the app menu (or run `sudo aouateos-apparmor gui`): buttons for
+*Log only*, *Enforce* and *Off*, and a list of what was logged or refused. The same from the terminal:
+
+```
+aouateos-apparmor status
+sudo aouateos-apparmor denials          # what it logged: use Samba normally for a few days first
+sudo aouateos-apparmor mode smbd enforce
+sudo aouateos-apparmor mode smbd complain   # if something stops working, this undoes it
+```
+
+Extra rules of your own go in `/etc/apparmor.d/local/aouateos-smbd` and are kept. If Debian or you
+already have a profile for Samba (`usr.sbin.smbd`), ours steps aside. `aouateos-check` reminds you
+while the profile is still log-only.
 
 ## Login PIN
 

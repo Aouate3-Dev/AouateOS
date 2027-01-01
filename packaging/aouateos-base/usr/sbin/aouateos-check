@@ -30,6 +30,11 @@ fi
 
 if command -v aa-enabled >/dev/null && aa-enabled -q 2>/dev/null; then ok "AppArmor enabled"
 else warn "AppArmor not enabled"; fi
+if [ -e /etc/apparmor.d/aouateos-smbd ]; then
+    if grep -q 'flags=(complain)' /etc/apparmor.d/aouateos-smbd; then
+        warn "Samba's AppArmor profile only logs; after a few days of normal use: sudo aouateos-apparmor denials, then: sudo aouateos-apparmor mode smbd enforce"
+    else ok "Samba is fenced in (AppArmor enforced)"; fi
+fi
 
 if [ "$(apt-config dump APT::Periodic::Unattended-Upgrade | grep -o '"1"')" = '"1"' ]; then
     ok "automatic security updates on"
