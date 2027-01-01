@@ -16,6 +16,34 @@ die() { echo "upgrade: $*" >&2; exit 1; }
 command -v aouateos-autoupdate >/dev/null 2>&1 || die "this isn't an AouateOS install (no aouateos-autoupdate)"
 command -v git >/dev/null 2>&1 || { apt-get update -q >/dev/null 2>&1; apt-get install -y -q git >/dev/null 2>&1 || die "couldn't install git"; }
 
+say "Checking the Debian package sources"
+# Some early installs ended up with no Debian source at all (only backports and vendor repos), so
+# packages like python3-evdev could not be found. Write the standard ones when they are missing.
+has_main=0
+for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+    [ -f "$f" ] || continue
+    if grep -hsE '^(Suites:|deb )' "$f" | grep -vE 'backports' | grep -qE '(^|[ :])(trixie|stable)([ ]|$)'; then has_main=1; fi
+done
+if [ "$has_main" = 0 ]; then
+    key=/usr/share/keyrings/debian-archive-keyring.pgp
+    [ -e "$key" ] || key=/usr/share/keyrings/debian-archive-keyring.gpg
+    cat > /etc/apt/sources.list.d/debian.sources <<DEB
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie trixie-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: $key
+
+Types: deb
+URIs: http://security.debian.org/debian-security
+Suites: trixie-security
+Components: main contrib non-free non-free-firmware
+Signed-By: $key
+DEB
+    echo "no Debian source was set up: wrote /etc/apt/sources.list.d/debian.sources"
+fi
+apt-get update -q >/dev/null 2>&1 || echo "(couldn't refresh the package lists; continuing)"
+
 say "Following the main channel (every commit, no signature check: test machines only)"
 aouateos-autoupdate channel main || die "couldn't set the channel"
 

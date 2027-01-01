@@ -61,6 +61,13 @@ grep -q 'deb.debian.org' "$R/etc/apt/sources.list" && [ -f "$R/etc/apt/sources.l
 [ ! -e "$R/etc/aouateos/offline" ] && [ ! -d "$R/var/lib/aouateos/offline/repo" ] && ok "flag and local copy removed" || bad "leftovers"
 grep -q Chrome "$R/var/lib/aouateos/offline/not-bundled.txt" && ok "list of what still needs internet is kept" || bad "not-bundled list"
 bash "$S" off 2>&1 | grep -q "not on" && ok "off when not on is harmless" || bad "off twice"
+# a machine whose only "Debian" source is backports still gets the normal sources
+R2=$(mktemp -d); mkdir -p "$R2/etc/apt/sources.list.d"
+printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-backports\nComponents: main\n' > "$R2/etc/apt/sources.list.d/aouateos-backports.sources"
+AOUATEOS_ROOT=$R2 bash "$S" sources >/dev/null 2>&1
+grep -q '^Suites: trixie trixie-updates' "$R2/etc/apt/sources.list.d/debian.sources" 2>/dev/null && ok "backports alone do not count as a Debian source" || bad "backports-only repair"
+AOUATEOS_ROOT=$R2 bash "$S" sources 2>&1 | grep -q wrote && bad "sources written twice" || ok "sources left alone once present"
+rm -rf "$R2"
 unset AOUATEOS_ROOT
 
 # --- the installer copies the repository and the first-boot runner leaves the mode afterwards ---

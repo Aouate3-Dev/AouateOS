@@ -4,6 +4,7 @@
 #
 #   aouateos-offline on     use the local repository (the installer runs this)
 #   aouateos-offline off    go back to the normal Debian sources, delete the local copy
+#   aouateos-offline sources  make sure the normal Debian sources exist (writes them if not)
 #   aouateos-offline status
 #
 # While it is on, the normal package sources are set aside (apt would otherwise fail on
@@ -60,6 +61,55 @@ SRCEOF
     echo "offline mode on: packages come from ${REPO#"$ROOT"}"
 }
 
+# True when some enabled source points at Debian's own suites (a backports-only or
+# third-party-only setup does not count: most packages come from the main suite).
+has_debian_main() {
+    local f
+    for f in "$LIST" "$SRCD"/*.list "$SRCD"/*.sources; do
+        [ -f "$f" ] || continue
+        if grep -hsE '^(Suites:|deb )' "$f" | grep -vE 'backports' | grep -qE '(^|[ :])(trixie|stable)([ ]|$)'; then return 0; fi
+    done
+    return 1
+}
+
+# An install made without any network has no Debian source at all: write the standard one,
+# so the machine can update as soon as it is online.
+ensure_debian_sources() {
+    has_debian_main && return 0
+    local key=/usr/share/keyrings/debian-archive-keyring.pgp
+    [ -e "$ROOT$key" ] || key=/usr/share/keyrings/debian-archive-keyring.gpg
+    mkdir -p "$SRCD"
+    cat > "$SRCD/debian.sources" <<DEB
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie trixie-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: $key
+
+Types: deb
+URIs: http://security.debian.org/debian-security
+Suites: trixie-security
+Components: main contrib non-free non-free-firmware
+Signed-By: $key
+DEB
+    echo "wrote the standard Debian sources ($SRCD/debian.sources)"
+}
+
+cmd_off() {
+    [ -e "$FLAG" ] || { echo "offline mode is not on"; return 0; }
+    rm -f "$SRC"
+    if [ -f "$SAVED/sources.list" ]; then mv "$SAVED/sources.list" "$LIST"; fi
+    local f
+    for f in "$SAVED"/*; do
+        [ -e "$f" ] || continue
+        mv "$f" "$SRCD/"
+    done
+    rm -f "$FLAG"
+    ensure_debian_sources
+    rm -f "$ROOT"/var/lib/apt/lists/*_Packages* "$ROOT"/var/lib/apt/lists/*Release* 2>/dev/null || true
+    echo "offline mode on: packages come from ${REPO#"$ROOT"}"
+}
+
 cmd_off() {
     [ -e "$FLAG" ] || { echo "offline mode is not on"; return 0; }
     rm -f "$SRC"
@@ -100,6 +150,7 @@ DEB
 case "${1:-status}" in
     on) cmd_on ;;
     off) cmd_off ;;
+    sources) ensure_debian_sources ;;
     status) cmd_status ;;
     *) sed -n 2,11p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
