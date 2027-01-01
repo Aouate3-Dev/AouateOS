@@ -1,0 +1,346 @@
+#!/usr/bin/python3
+"""RFID / NFC cards: read, write and copy, with the tablet's card reader or a USB reader.
+Logic lives in /usr/lib/aouateos/rfid/rfidlib.py. Use it on your own cards and tags only."""
+import os
+import sys
+import threading
+
+sys.path.insert(0, os.environ.get("AOUATEOS_RFID_LIB", "/usr/lib/aouateos/rfid"))
+import rfidlib as rl  # noqa: E402
+
+
+def main():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
+
+    class App:
+        def __init__(self):
+            self.busy = False
+            self.extra_keys = []
+            self.dump = None          # the last card read
+            self.source = None        # the card to copy
+            self.win = Gtk.Window(title="RFID / NFC cards")
+            self.win.set_default_size(760, 620)
+            self.win.connect("destroy", Gtk.main_quit)
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+            self.win.add(root)
+            self.reader_lb = Gtk.Label(xalign=0)
+            self.card_lb = Gtk.Label(xalign=0)
+            self.card_lb.set_markup("<b>Hold a card or tag on the reader</b>")
+            root.pack_start(self.reader_lb, False, False, 0)
+            root.pack_start(self.card_lb, False, False, 0)
+            nb = Gtk.Notebook()
+            root.pack_start(nb, False, False, 0)
+            nb.append_page(self.read_tab(), Gtk.Label(label="Read"))
+            nb.append_page(self.write_tab(), Gtk.Label(label="Write a tag"))
+            nb.append_page(self.copy_tab(), Gtk.Label(label="Copy a card"))
+            self.out = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.NONE)
+            sw = Gtk.ScrolledWindow()
+            sw.add(self.out)
+            sw.set_min_content_height(230)
+            root.pack_start(sw, True, True, 0)
+            root.pack_start(Gtk.Label(xalign=0, wrap=True, label="Use this on your own cards and tags, or where you have permission. "
+                                      "It tries the common factory keys and the keys you add; it does not crack keys."), False, False, 0)
+            self.win.show_all()
+            self.poll()
+            GLib.timeout_add(1500, self.poll)
+
+        # ---------------------------------------------------------- tabs
+        def button(self, label, fn, box):
+            b = Gtk.Button(label=label)
+            b.connect("clicked", lambda _b: fn())
+            box.pack_start(b, False, False, 0)
+            return b
+
+        def read_tab(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=10)
+            row = Gtk.Box(spacing=8)
+            self.button("Read the whole card", self.do_read, row)
+            self.button("Copy number", self.copy_uid, row)
+            self.button("Save card file...", self.save_file, row)
+            self.button("Open card file...", self.open_file, row)
+            self.button("Export image (.mfd)", self.export_image, row)
+            box.pack_start(row, False, False, 0)
+            krow = Gtk.Box(spacing=8)
+            krow.pack_start(Gtk.Label(label="Another key to try (12 digits):"), False, False, 0)
+            self.key_entry = Gtk.Entry(max_length=12, width_chars=14)
+            krow.pack_start(self.key_entry, False, False, 0)
+            self.button("Add key", self.add_key, krow)
+            self.keys_lb = Gtk.Label(xalign=0)
+            krow.pack_start(self.keys_lb, False, False, 0)
+            box.pack_start(krow, False, False, 0)
+            return box
+
+        def write_tab(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=10)
+            box.pack_start(Gtk.Label(xalign=0, wrap=True, label="For NFC tags (NTAG, Ultralight): a phone opens the link or shows the text when it touches the tag. "
+                                     "Writing replaces what the tag holds now."), False, False, 0)
+            r1 = Gtk.Box(spacing=8)
+            self.url_entry = Gtk.Entry(placeholder_text="https://example.com", hexpand=True)
+            r1.pack_start(self.url_entry, True, True, 0)
+            self.button("Write link", self.write_url, r1)
+            r2 = Gtk.Box(spacing=8)
+            self.text_entry = Gtk.Entry(placeholder_text="Some text", hexpand=True)
+            r2.pack_start(self.text_entry, True, True, 0)
+            self.button("Write text", self.write_text, r2)
+            box.pack_start(r1, False, False, 0)
+            box.pack_start(r2, False, False, 0)
+            self.button("Erase the tag's content", self.erase_tag, box)
+            return box
+
+        def copy_tab(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=10)
+            box.pack_start(Gtk.Label(xalign=0, wrap=True, label="1. Read the card you want to copy (or open a saved card file). "
+                                     "2. Put the new, blank card on the reader and write. Each card keeps its own number unless you tick the box below."), False, False, 0)
+            r = Gtk.Box(spacing=8)
+            self.button("1. Read this card as the original", self.set_source, r)
+            self.button("Open a saved card file", self.open_source, r)
+            box.pack_start(r, False, False, 0)
+            self.src_lb = Gtk.Label(xalign=0)
+            self.src_lb.set_text("No original chosen yet.")
+            box.pack_start(self.src_lb, False, False, 0)
+            self.chk_keys = Gtk.CheckButton(label="Also copy the sector keys (can lock a card whose keys you don't know)")
+            self.chk_b0 = Gtk.CheckButton(label="Also copy block 0 / the card number (only works on special writable-number cards)")
+            box.pack_start(self.chk_keys, False, False, 0)
+            box.pack_start(self.chk_b0, False, False, 0)
+            self.button("2. Write to the card on the reader", self.do_copy, box)
+            return box
+
+        # ---------------------------------------------------------- plumbing
+        def say(self, text):
+            self.out.get_buffer().set_text(text)
+
+        def ask(self, text):
+            d = Gtk.MessageDialog(transient_for=self.win, message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.OK_CANCEL, text=text)
+            ok = d.run() == Gtk.ResponseType.OK
+            d.destroy()
+            return ok
+
+        def file_dialog(self, save, name="card.json"):
+            d = Gtk.FileChooserDialog(title="Save" if save else "Open", transient_for=self.win,
+                                      action=Gtk.FileChooserAction.SAVE if save else Gtk.FileChooserAction.OPEN)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save" if save else "Open", Gtk.ResponseType.OK)
+            if save:
+                d.set_current_name(name)
+                d.set_do_overwrite_confirmation(True)
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            return path
+
+        def work(self, fn, done):
+            """Run fn(tx, atr) on the card in the background, then done(result, error text) in the window."""
+            if self.busy:
+                return
+            self.busy = True
+
+            def run():
+                res, err = None, None
+                r = None
+                try:
+                    r = rl.PCSC()
+                    atr = r.connect()
+                    res = fn(r.tx, atr)
+                except rl.RfidError as e:
+                    err = str(e)
+                except Exception as e:      # never leave the window stuck
+                    err = f"{type(e).__name__}: {e}"
+                finally:
+                    if r:
+                        r.close()
+                GLib.idle_add(finish, res, err)
+
+            def finish(res, err):
+                self.busy = False
+                done(res, err)
+                return False
+            threading.Thread(target=run, daemon=True).start()
+
+        def poll(self):
+            if self.busy:
+                return True
+
+            def look(tx, atr):
+                kind, label, _fam = rl.kind_from_atr(atr)
+                return label, rl.get_uid(tx)
+
+            def shown(res, err):
+                try:
+                    from smartcard.System import readers
+                    names = [str(x) for x in readers()]
+                except Exception:
+                    names = []
+                self.reader_lb.set_text("Reader: " + (names[0] if names else "none found (is the reader plugged in? sudo aouateos-tools install tablet)"))
+                if res:
+                    self.card_lb.set_markup(f"<b>{GLib.markup_escape_text(res[0])}</b>   number {res[1]}")
+                    self.uid = res[1]
+                else:
+                    self.uid = None
+                    self.card_lb.set_markup("<b>Hold a card or tag on the reader</b>")
+            self.work(look, shown)
+            return True
+
+        # ---------------------------------------------------------- Read tab
+        def progress_to_label(self, s, n):
+            GLib.idle_add(self.card_lb.set_text, f"Reading sector {s + 1} of {n}...")
+
+        def do_read(self):
+            def go(tx, atr):
+                return rl.read_card(tx, atr, self.extra_keys, self.progress_to_label)
+
+            def shown(res, err):
+                if err:
+                    self.say(err)
+                    return
+                self.dump = res
+                self.say(rl.summarize(res))
+            self.work(go, shown)
+
+        def copy_uid(self):
+            if getattr(self, "uid", None):
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.uid, -1)
+                self.say(f"Copied {self.uid}")
+            else:
+                self.say("Hold a card on the reader first.")
+
+        def save_file(self):
+            if not self.dump:
+                self.say("Read a card first.")
+                return
+            path = self.file_dialog(True, f"card-{self.dump['uid']}.json")
+            if path:
+                rl.save_dump(self.dump, path)
+                self.say(f"Saved {path}")
+
+        def open_file(self):
+            path = self.file_dialog(False)
+            if path:
+                try:
+                    self.dump = rl.load_dump(path)
+                    self.say(rl.summarize(self.dump))
+                except (rl.RfidError, OSError, ValueError) as e:
+                    self.say(f"Could not open it: {e}")
+
+        def export_image(self):
+            if not self.dump or "blocks" not in self.dump:
+                self.say("Read a MIFARE Classic card first.")
+                return
+            path = self.file_dialog(True, f"card-{self.dump['uid']}.mfd")
+            if path:
+                with open(path, "wb") as fh:
+                    fh.write(rl.export_mfd(self.dump))
+                self.say(f"Saved {path} (sectors with unknown keys are zeros).")
+
+        def add_key(self):
+            k = self.key_entry.get_text().strip().upper()
+            if len(k) != 12 or any(ch not in "0123456789ABCDEF" for ch in k):
+                self.say("A key is 12 digits (0-9, A-F).")
+                return
+            if k not in self.extra_keys:
+                self.extra_keys.append(k)
+            self.key_entry.set_text("")
+            self.keys_lb.set_text(f"{len(self.extra_keys)} added")
+            self.say("Key added. Press 'Read the whole card' again.")
+
+        # ---------------------------------------------------------- Write tab
+        def write_ndef(self, record, what):
+            if not self.ask(f"Write {what} to the tag on the reader? Its current content is replaced."):
+                return
+
+            def go(tx, atr):
+                rl.write_ndef(tx, rl.tlv_wrap(record))
+                return True
+
+            def shown(res, err):
+                self.say(err if err else f"Done: {what} written. Touch a phone to the tag to try it.")
+            self.work(go, shown)
+
+        def write_url(self):
+            url = self.url_entry.get_text().strip()
+            if not url:
+                self.say("Type the link first.")
+                return
+            self.write_ndef(rl.ndef_uri(url), "the link")
+
+        def write_text(self):
+            txt = self.text_entry.get_text()
+            if not txt:
+                self.say("Type the text first.")
+                return
+            self.write_ndef(rl.ndef_text(txt), "the text")
+
+        def erase_tag(self):
+            if not self.ask("Erase the NFC content of the tag on the reader?"):
+                return
+
+            def go(tx, atr):
+                rl.write_ndef(tx, b"\x03\x00\xFE")
+                return True
+            self.work(go, lambda res, err: self.say(err if err else "Done: the tag is empty."))
+
+        # ---------------------------------------------------------- Copy tab
+        def set_source(self):
+            def go(tx, atr):
+                return rl.read_card(tx, atr, self.extra_keys, self.progress_to_label)
+
+            def shown(res, err):
+                if err:
+                    self.say(err)
+                    return
+                self.source = res
+                self.dump = res
+                self.src_lb.set_text(f"Original: {res.get('label', res['kind'])}, number {res['uid']}")
+                self.say(rl.summarize(res))
+            self.work(go, shown)
+
+        def open_source(self):
+            path = self.file_dialog(False)
+            if path:
+                try:
+                    self.source = rl.load_dump(path)
+                    self.src_lb.set_text(f"Original: {self.source.get('label', self.source['kind'])}, number {self.source['uid']} (from a file)")
+                except (rl.RfidError, OSError, ValueError) as e:
+                    self.say(f"Could not open it: {e}")
+
+        def do_copy(self):
+            src = self.source
+            if not src:
+                self.say("Choose the original first (step 1).")
+                return
+            if not self.ask(f"Write the copy of card {src['uid']} onto the card on the reader? The new card's data is overwritten."):
+                return
+
+            def go(tx, atr):
+                kind, _label, fam = rl.kind_from_atr(atr)
+                if kind != src["kind"]:
+                    raise rl.RfidError(f"The card on the reader is a different kind ({_label}); the original is {src.get('label', src['kind'])}.")
+                if fam == "classic":
+                    plan = rl.plan_classic_write(src, self.chk_keys.get_active(), self.chk_b0.get_active())
+                    return ("classic", rl.write_classic(tx, src, plan, self.progress_to_label))
+                if fam == "t2":
+                    return ("t2", rl.write_t2_pages(tx, src))
+                raise rl.RfidError("This kind of card can't be copied.")
+
+            def shown(res, err):
+                if err:
+                    self.say(err)
+                    return
+                if res[0] == "t2":
+                    self.say(f"Done: {res[1]} pages written. (Lock and setup pages are never copied.)")
+                    return
+                bad = [(b, e) for b, e in res[1] if e]
+                lines = [f"Wrote {len(res[1]) - len(bad)} of {len(res[1])} blocks."]
+                lines += [f"  block {b}: {e}" for b, e in bad[:40]]
+                self.say("\n".join(lines))
+            self.work(go, shown)
+
+    App()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ImportError as e:
+        print(f"The RFID window needs a desktop and the card reader tools ({e}).\nRun: sudo aouateos-tools install tablet", file=sys.stderr)
+        sys.exit(1)

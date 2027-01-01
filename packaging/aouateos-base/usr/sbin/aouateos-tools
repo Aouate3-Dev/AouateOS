@@ -612,13 +612,13 @@ EOF
         log "Log out and back in once so the new groups (dialout, plugdev) apply." ;;
     tablet)
         apt_install network-manager modemmanager mobile-broadband-provider-info usb-modeswitch \
-            libqmi-utils libmbim-utils pcscd pcsc-tools libccid opensc libnfc-bin \
+            libqmi-utils libmbim-utils pcscd pcsc-tools libccid opensc libnfc-bin python3-pyscard \
             iio-sensor-proxy xinput x11-xserver-utils || return 1
         apt_install_available touchegg
         systemctl enable --now ModemManager.service pcscd.socket >/dev/null 2>&1 || true
         add_user_groups plugdev dialout
         has_extra touch || log "For the on-screen keyboard and touch calibration, also tick Touchscreen when installing (or: sudo aouateos-tools install touch)"
-        log "Tablet kit ready. LTE: 'aouateos-lte status', then 'aouateos-lte apn <carrier APN>' and 'aouateos-lte up'. RFID/NFC: 'aouateos-rfid list' and 'aouateos-rfid uid'. Auto-rotate starts at the next login (XFCE and Cinnamon; KDE rotates by itself)."
+        log "Tablet kit ready. LTE: 'aouateos-lte status', then 'aouateos-lte apn <carrier APN>' and 'aouateos-lte up'. RFID/NFC: open "RFID / NFC cards" from the menu (or 'aouateos-rfid gui'). Auto-rotate starts at the next login (XFCE and Cinnamon; KDE rotates by itself)."
         log "Log out and back in once so the new groups apply." ;;
     printserver)
         serial_fixes

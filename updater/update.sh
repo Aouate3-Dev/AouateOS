@@ -145,6 +145,12 @@ if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s xfce4-session >/dev/null 
         || echo "couldn't install the dark theme packages; try again later"
 fi
 
+# The RFID/NFC card window needs the PC/SC Python bindings, on machines that already have the tablet kit.
+if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s pcscd >/dev/null 2>&1; then
+    apt-get install -y -q --no-install-recommends python3-pyscard >/dev/null 2>&1 \
+        || echo "couldn't install python3-pyscard (RFID window); try again later"
+fi
+
 # Login screen with a tile per account (LightDM desktops).
 if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s lightdm >/dev/null 2>&1; then
     say "Login screen"

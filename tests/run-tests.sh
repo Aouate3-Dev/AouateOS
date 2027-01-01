@@ -149,6 +149,7 @@ if out=$(timeout 60 python3 tests/touch-osk-test.py 2>&1); then pass "touch long
 if out=$(timeout 60 tests/update-tray-test.sh 2>&1); then pass "update notifier"; else bad "update notifier: $out"; fi
 if out=$(timeout 60 tests/tailscale-test.sh 2>&1); then pass "tailscale sign-in link"; else bad "tailscale sign-in link: $out"; fi
 if out=$(timeout 90 tests/pin-test.sh 2>&1); then pass "login PIN"; else bad "login PIN: $out"; fi
+if out=$(timeout 60 tests/rfid-test.sh 2>&1); then pass "RFID reading, writing and copying"; else bad "RFID: $out"; fi
 if out=$(timeout 60 tests/apparmor-test.sh 2>&1); then pass "AppArmor profiles"; else bad "AppArmor profiles: $out"; fi
 if out=$(timeout 60 tests/greeter-test.sh 2>&1); then pass "PIN login screen"; else bad "PIN login screen: $out"; fi
 if out=$(timeout 30 tests/early-kms-test.sh 2>&1); then pass "early screen driver"; else bad "early screen driver: $out"; fi

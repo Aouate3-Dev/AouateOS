@@ -371,7 +371,8 @@ amd64 or arm64 machine.
 `sudo aouateos-tools install tablet` (also an installer choice; tick Touchscreen too for the on-screen keyboard and calibration).
 
 - **LTE:** `aouateos-lte status` shows modem, SIM, signal and carrier. `aouateos-lte apn <carrier APN>` saves the connection (auto-connect), then `aouateos-lte up` / `down`. `aouateos-lte location` turns on the modem's GPS if it has one. A PIN-locked SIM: `mmcli -i 0 --pin=XXXX`.
-- **RFID / smart cards:** `aouateos-rfid list`, `uid` (hold a card to the reader) and `watch` use PC/SC (pcscd, libccid, OpenSC, libnfc). A reader that types the card number like a keyboard needs no setup: click a field and tap the card.
+- **RFID / NFC cards (window):** open **RFID / NFC cards** from the menu (or `aouateos-rfid gui`). *Read* shows the card type and number, and dumps a whole MIFARE Classic card (factory-default keys and keys you add; it never cracks keys) or an NFC tag with its link/text, and saves it to a file. *Write a tag* puts a link or text on NTAG/Ultralight tags. *Copy a card* copies the data onto another card of the same kind (the new card keeps its own number unless you tick the box, which only works on special writable-number cards). Works with the tablet's reader and USB readers that speak PC/SC; 13.56 MHz cards only. Use it on your own cards and tags.
+- **RFID / smart cards (terminal):** `aouateos-rfid list`, `uid` (hold a card to the reader) and `watch` use PC/SC (pcscd, libccid, OpenSC, libnfc). A reader that types the card number like a keyboard needs no setup: click a field and tap the card.
 - **Auto-rotate:** the screen and touch follow the tilt sensor on XFCE and Cinnamon (KDE does it by itself). `aouateos-autorotate lock` / `unlock` pins the orientation.
 - **Gestures:** touchegg, where Debian provides it.
 

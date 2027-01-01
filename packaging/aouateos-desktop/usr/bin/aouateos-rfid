@@ -3,6 +3,9 @@
 #   aouateos-rfid list     readers the system sees
 #   aouateos-rfid uid      hold a card to the reader, print its UID
 #   aouateos-rfid watch    show cards as they are tapped (Ctrl+C to stop)
+#   aouateos-rfid gui      the window: read, write NFC tags, copy cards (also in the menu)
+#   aouateos-rfid dump [FILE]   read the whole card (save it to FILE)
+#   aouateos-rfid ndef     show the link/text on an NFC tag
 # Readers that type the card number like a keyboard need no setup: click a text
 # field and tap the card.
 set -u
@@ -25,5 +28,7 @@ uid)
     esac
     ;;
 watch) need "$PCSC_SCAN"; exec "$PCSC_SCAN" ;;
-*) sed -n 2,8p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+gui) exec "${AOUATEOS_RFID_GUI:-/usr/bin/aouateos-rfid-gui}" ;;
+dump|ndef) exec python3 "${AOUATEOS_RFID_LIB:-/usr/lib/aouateos/rfid}/rfidlib.py" "$@" ;;
+*) sed -n 2,11p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

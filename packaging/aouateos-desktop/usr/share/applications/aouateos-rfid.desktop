@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RFID / NFC cards
+Comment=Read, write and copy RFID and NFC cards and tags with the card reader
+Exec=/usr/bin/aouateos-rfid-gui
+Icon=nfc
+Terminal=false
+Categories=Utility;Security;
