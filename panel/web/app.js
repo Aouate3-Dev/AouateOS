@@ -31,7 +31,7 @@ function svg(tag, attrs, ...kids) {
 }
 function icon(path) {
   const s = svg("svg", { viewBox: "0 0 24 24" });
-  path.split("|").forEach(d => s.append(svg("path", { d })));
+  (path || "").split("|").forEach(d => s.append(svg("path", { d })));
   return s;
 }
 const ICONS = {
@@ -61,6 +61,7 @@ const ICONS = {
   services: "M22 12h-4l-3 9L9 3l-3 9H2",
   firewall: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z|M9 12l2 2 4-4",
   sources: "M21 8l-9-5-9 5v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8",
+  kernel: "M7 7h10v10H7z|M10 10h4v4h-4z|M9 3v4|M15 3v4|M9 17v4|M15 17v4|M3 9h4|M3 15h4|M17 9h4|M17 15h4",
   updates: "M21 12a9 9 0 0 1-15.5 6.2|M3 12A9 9 0 0 1 18.5 5.8|M18 2v4h-4|M6 22v-4h4",
   backups: "M3 4h18v4H3z|M5 8v12h14V8|M10 12h4",
   cbackups: "M3 5h18v11H3z|M8 20h8|M12 16v4",
