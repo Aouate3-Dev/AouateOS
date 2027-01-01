@@ -71,6 +71,20 @@ out = g.frame(d, 1.0)
 out = g.frame([(K, lp.BTN_TOUCH, 0)], 1.1)
 check(len(out) == 2, "single-touch screen: tap passes on")
 
+# a pen: in range, touches down, is held, leaves range while the touch is swallowed
+pn = lp.Filter(0.6, 40, multitouch=False)
+out = pn.frame([(K, lp.BTN_TOOL_PEN, 1), (A, lp.ABS_X, 10), (A, lp.ABS_Y, 20)], 0.0)
+check(out == [[(K, lp.BTN_TOOL_PEN, 1), (A, lp.ABS_X, 10), (A, lp.ABS_Y, 20)]], "pen: hovering passes straight through")
+check(pn.frame([(A, lp.ABS_X, 300), (A, lp.ABS_Y, 400), (K, lp.BTN_TOUCH, 1)], 1.0) == [] and pn.tick(1.7) == (300, 400), "pen: held on the screen = long press")
+check(pn.frame([(K, lp.BTN_TOOL_PEN, 0)], 1.8) == [] , "pen: rest of the swallowed touch is dropped")
+out = pn.frame([(K, lp.BTN_TOUCH, 0)], 1.9)
+check(out == [[(K, lp.BTN_TOOL_PEN, 0)]], "pen: the copy is told the pen left range")
+pn = lp.Filter(0.6, 40, multitouch=False)
+pn.frame([(K, lp.BTN_TOOL_PEN, 1)], 0.0)
+pn.frame([(A, lp.ABS_X, 5), (A, lp.ABS_Y, 5), (K, lp.BTN_TOUCH, 1)], 0.1)
+out = pn.frame([(K, lp.BTN_TOUCH, 0)], 0.2)
+check(len(out) == 2 and pn.tick(5.0) is None, "pen: a tap passes on")
+
 # settings file
 with tempfile.TemporaryDirectory() as t:
     p = os.path.join(t, "c")

@@ -1,9 +1,10 @@
 #!/usr/bin/python3
 """Touch long-press = right-click, for every desktop (X11 and Wayland).
 
-Touchscreens only produce left clicks. This service takes each touchscreen exclusively, passes
-its touches on through a virtual copy of the screen, and watches for a finger that is held down
-without moving: then the touch is dropped and a right-click is sent at that spot instead.
+Touchscreens only produce left clicks. This service takes each touchscreen (and the pen of a
+pen-enabled screen) exclusively, passes its touches on through a virtual copy of the device, and
+watches for a finger or pen that is held down without moving: then the touch is dropped and a
+right-click is sent at that spot instead.
 
 To be able to tell a hold from a tap or a drag, the very start of a touch is held back until
 one of these happens: the finger lifts (a tap: passed on at once), moves more than a few
@@ -47,6 +48,8 @@ class Filter:
         self.t0 = 0.0
         self.start = None        # (x, y) where the finger came down
         self.slot_at_start = 0
+        self.pen = 0             # last pen-in-range state seen / passed on (pens only)
+        self.pen_sent = 0
 
     # -- tracking the physical device --------------------------------------------------
     def _track(self, frame):
@@ -81,6 +84,21 @@ class Filter:
 
     # -- one input frame -----------------------------------------------------------------
     def frame(self, events, now):
+        for typ, code, val in events:
+            if typ == EV_KEY and code == BTN_TOOL_PEN:
+                self.pen = val
+        was_held = self.mode == HELD
+        out = self._frame(events, now)
+        if was_held and self.mode == IDLE and self.pen != self.pen_sent:
+            # The pen left (or came into) range while its touch was being swallowed: tell the copy.
+            out = out + [[(EV_KEY, BTN_TOOL_PEN, self.pen)]]
+        for fr in out:
+            for typ, code, val in fr:
+                if typ == EV_KEY and code == BTN_TOOL_PEN:
+                    self.pen_sent = val
+        return out
+
+    def _frame(self, events, now):
         slot_before = self.cur_slot
         self._track(events)
         count = len(self._active())
@@ -171,7 +189,7 @@ def is_touchscreen(dev, sysfs="/sys/class/input"):
     caps = dev.capabilities()
     keys = caps.get(e.EV_KEY, [])
     absc = [a[0] if isinstance(a, tuple) else a for a in caps.get(e.EV_ABS, [])]
-    if e.BTN_TOUCH not in keys or e.BTN_TOOL_PEN in keys:
+    if e.BTN_TOUCH not in keys:
         return False
     if not ((e.ABS_MT_POSITION_X in absc) or (e.ABS_X in absc)):
         return False

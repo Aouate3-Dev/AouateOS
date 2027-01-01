@@ -268,7 +268,7 @@ desktop through libinput; the touch option adds:
   It starts at every login and stays hidden until a text field is tapped;
   on XFCE a **keyboard button on the panel** (next to the clock) shows or hides
   it, and `aouateos-osk toggle|show|hide` does the same from a shell or a key.
-- **Long press = right-click**: hold a finger still for 0.6 s and the touch
+- **Long press = right-click**: hold a finger or the pen of a pen-enabled screen still for 0.6 s and the touch
   becomes a right-click (X11 and Wayland, every desktop). A tap, a drag, a
   scroll or a two-finger gesture is unaffected; only the very start of a touch
   is held back until it is clear which one it is. Settings in

@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """aouateos-power-menu: one click for the power options of a laptop or tablet.
 
-Opens a small menu with the battery state, the power profile (power saver / balanced /
+Opens a small popup with the battery state, the power profile (power saver / balanced /
 performance), battery-saver mode, sleep now, screen off, lock, and the desktop's own power
 settings. Put it on the panel with the "Power options" launcher (added for you on machines
 with a battery), or run it from a terminal.
@@ -103,9 +103,11 @@ def selftest():
 
 
 def gtk_menu():
+    """A small popup window with big buttons (a GTK menu with no click behind it often won't show)."""
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
 
     def run(argv):
         try:
@@ -127,31 +129,84 @@ def gtk_menu():
         except (OSError, subprocess.SubprocessError):
             pass
     model = menu_model(battery_line(), profile, hw_status(), lambda c: shutil.which(c) is not None)
-    menu = Gtk.Menu()
+
+    css = Gtk.CssProvider()
+    css.load_from_data(b"window.aouateos-power { border: 1px solid #64748b; } "
+                       b".aouateos-power button { min-height: 40px; padding: 4px 14px; } "
+                       b".aouateos-power .title { font-weight: bold; padding: 8px 14px; }")
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    win.set_title("Power options")
+    win.get_style_context().add_class("aouateos-power")
+    win.set_decorated(False)
+    win.set_resizable(False)
+    win.set_skip_taskbar_hint(True)
+    win.set_skip_pager_hint(True)
+    win.set_keep_above(True)
+    win.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.set_border_width(6)
+    win.add(box)
+
+    def done(fn, *args):
+        def cb(_w):
+            fn(*args)
+            GLib.timeout_add(150, Gtk.main_quit)
+        return cb
+
     group = None
     for kind, label, action in model:
         if kind == "sep":
-            item = Gtk.SeparatorMenuItem()
+            box.pack_start(Gtk.Separator(), False, False, 4)
         elif kind == "info":
-            item = Gtk.MenuItem(label=label)
-            item.set_sensitive(False)
+            lab = Gtk.Label(label=label)
+            lab.get_style_context().add_class("title")
+            lab.set_xalign(0)
+            box.pack_start(lab, False, False, 0)
         elif kind == "radio":
-            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, label)
-            group = group or item
-            item.set_active(action[2])
-            item.connect("activate", lambda w, k=action[1]: w.get_active() and run(["powerprofilesctl", "set", k]))
+            w = Gtk.RadioButton.new_with_label_from_widget(group, label)
+            group = group or w
+            w.set_mode(False)
+            w.set_active(action[2])
+            w.connect("clicked", done(run, ["powerprofilesctl", "set", action[1]]))
+            box.pack_start(w, False, False, 0)
         elif kind == "check":
-            item = Gtk.CheckMenuItem(label=label)
-            item.set_active(action[2])
-            item.connect("activate", lambda w, v=action[1]: run(saver_command(v)))
+            w = Gtk.CheckButton(label=label)
+            w.set_active(action[2])
+            w.connect("clicked", done(run, saver_command(action[1])))
+            box.pack_start(w, False, False, 0)
         else:
-            item = Gtk.MenuItem(label=label)
-            item.connect("activate", lambda w, c=action[1]: run(c))
-        menu.append(item)
-    menu.connect("selection-done", lambda *_: Gtk.main_quit())
-    menu.connect("deactivate", lambda *_: Gtk.main_quit())
-    menu.show_all()
-    menu.popup_at_pointer(None)
+            w = Gtk.Button(label=label)
+            w.set_relief(Gtk.ReliefStyle.NONE)
+            w.get_child().set_halign(Gtk.Align.START)
+            w.connect("clicked", done(run, action[1]))
+            box.pack_start(w, False, False, 0)
+
+    # Put it next to the pointer (the panel button that was just tapped), kept on the screen.
+    disp = Gdk.Display.get_default()
+    _scr, px, py = disp.get_default_seat().get_pointer().get_position()
+    box.show_all()
+    _min, nat = win.get_preferred_size()
+    mon = disp.get_monitor_at_point(px, py).get_geometry()
+    x = min(max(mon.x, px - nat.width // 2), mon.x + mon.width - nat.width)
+    y = py - nat.height - 8 if py > mon.y + mon.height // 2 else py + 16
+    y = min(max(mon.y, y), mon.y + mon.height - nat.height)
+    win.move(x, y)
+
+    born = GLib.get_monotonic_time()
+
+    def focus_out(_w, _e):
+        if GLib.get_monotonic_time() - born > 500000:   # ignore the focus shuffle while it opens
+            Gtk.main_quit()
+        return False
+
+    win.connect("focus-out-event", focus_out)
+    win.connect("key-press-event", lambda _w, e: Gtk.main_quit() if e.keyval == Gdk.KEY_Escape else None)
+    win.connect("destroy", lambda _w: Gtk.main_quit())
+    GLib.timeout_add_seconds(60, lambda: Gtk.main_quit() or False)   # never linger
+    win.show_all()
+    win.present()
     Gtk.main()
     return 0
 
@@ -166,6 +221,14 @@ def main(argv):
         return gtk_menu()
     except (ImportError, ValueError):
         print("aouateos-power-menu: needs python3-gi (sudo apt install python3-gi gir1.2-gtk-3.0)", file=sys.stderr)
+        return 1
+    except Exception:  # noqa: BLE001 - a panel button that fails silently is hard to debug
+        import traceback
+        log = os.path.expanduser("~/.cache/aouateos/power-menu.log")
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, "a") as f:
+            f.write(traceback.format_exc())
+        traceback.print_exc()
         return 1
 
 
