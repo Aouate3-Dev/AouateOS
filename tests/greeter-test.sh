@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The PIN login screen: its plain logic, and the wrapper that falls back to the old login screen.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+G=$ROOT/packaging/aouateos-desktop/usr/lib/aouateos/greeter
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fail=0; ok() { echo "  PASS  $1"; }; no() { echo "  FAIL  $1"; fail=1; }
+python3 -m py_compile "$G/aouateos-greeter.py" && ok "greeter compiles" || no "compile"
+out=$(python3 - "$G/aouateos-greeter.py" "$T" <<'PYEND' 2>&1
+import importlib.machinery, importlib.util, sys, os
+l = importlib.machinery.SourceFileLoader("g", sys.argv[1]); m = importlib.util.module_from_spec(importlib.util.spec_from_loader("g", l)); l.exec_module(m)
+t = sys.argv[2]
+a = []
+def c(ok, msg): a.append(msg) if not ok else None
+c(m.pin_append("", "5") == "5" and m.pin_append("12345678", "9") == "12345678" and m.pin_append("1", "x") == "1", "pin_append")
+c(m.pin_backspace("123") == "12" and m.pin_backspace("") == "", "backspace")
+c(m.dots(0).count("\u25cb") == 4 and m.dots(6).count("\u25cf") == 6, "dots")
+c(not m.can_submit("123") and m.can_submit("1234") and m.can_submit("12345678") and not m.can_submit("123456789"), "can_submit")
+c(m.key_to_digit("7") == "7" and m.key_to_digit("KP_3") == "3" and m.key_to_digit("a") == "" and m.key_to_digit("KP_Enter") == "", "key_to_digit")
+open(t + "/pu", "w").write("chris\n\nburton\n")
+c(m.read_pin_users(t + "/pu") == {"chris", "burton"} and m.read_pin_users(t + "/nope") == set(), "pin users list")
+open(t + "/tf", "w").write("chris:4815\n")
+c(m.read_test(t + "/tf") == ("chris", "4815") and m.read_test(t + "/nope") is None, "test file")
+print("BAD: " + ", ".join(a) if a else "fine")
+PYEND
+)
+[ "$out" = fine ] && ok "greeter logic" || no "logic: $out"
+# wrapper: a greeter that dies at once -> the old login screen runs
+cat > "$T/fb" <<'STUB'
+#!/bin/sh
+echo FALLBACK-RAN
+STUB
+chmod +x "$T/fb"
+printf '#!/bin/sh\nexit 1\n' > "$T/crash"
+printf '#!/bin/sh\ntouch "$AOUATEOS_GREETER_READY"; sleep 1; exit 0\n' > "$T/good"
+printf '#!/bin/sh\nsleep 30\n' > "$T/hang"
+chmod +x "$T/crash" "$T/good" "$T/hang"
+run() { AOUATEOS_GREETER_PY=/bin/sh AOUATEOS_GREETER_BIN=$1 AOUATEOS_GREETER_WAIT=${2:-3} AOUATEOS_GREETER_FALLBACKS=$T/fb sh "$G/greeter-wrap" 2>&1; }
+run "$T/crash" | grep -q FALLBACK-RAN && ok "a crashing greeter falls back" || no "crash fallback"
+run "$T/good" | grep -q FALLBACK-RAN && no "fell back although the greeter was fine" || ok "a working greeter is left alone"
+run "$T/hang" 2 | grep -q FALLBACK-RAN && ok "a greeter that never shows a window falls back" || no "hang fallback"
+[ -f "$ROOT/packaging/aouateos-desktop/usr/share/xgreeters/aouateos-greeter.desktop" ] && grep -q "^Exec=/usr/lib/aouateos/greeter/greeter-wrap" "$ROOT/packaging/aouateos-desktop/usr/share/xgreeters/aouateos-greeter.desktop" && ok "greeter registered with LightDM" || no "xgreeters file"
+exit $fail

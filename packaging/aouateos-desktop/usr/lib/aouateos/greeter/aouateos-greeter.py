@@ -1,0 +1,455 @@
+#!/usr/bin/python3
+"""The AouateOS login screen (a LightDM greeter): account tiles, a 10-key PIN pad,
+or the password. It also serves as the lock screen (light-locker switches to it).
+
+The PIN and the password go through the same PAM question; the PIN pad only changes how
+it is typed. Whether a PIN is accepted is decided by aouateos-pin (see that tool)."""
+import os
+import subprocess
+import sys
+
+PIN_USERS = os.environ.get("AOUATEOS_PIN_USERS", "/etc/aouateos/pin-users")
+TEST_FILE = os.environ.get("AOUATEOS_GREETER_TEST_FILE", "/etc/aouateos/greeter-test")
+TEST_RESULT = "/tmp/aouateos-greeter-test.result"
+MAXPIN = 8
+
+CSS = b"""
+window, .screen { background: #0b1120; color: #e8ecf5; }
+label { color: #e8ecf5; }
+.title { font-size: 30px; font-weight: bold; }
+.sub { color: #9aa6c0; }
+.clock { font-size: 22px; color: #c9d2e6; }
+.dots { font-size: 30px; letter-spacing: 6px; color: #f5a623; }
+.err { color: #ff7b72; }
+button { background: #16203a; color: #e8ecf5; border: 1px solid #263257; border-radius: 12px; padding: 8px 14px; box-shadow: none; background-image: none; }
+button:hover, button:active { background: #1f2d52; }
+.key { font-size: 26px; font-weight: bold; min-width: 92px; min-height: 64px; }
+.go { background: #f5a623; color: #1a1300; border-color: #f5a623; }
+.link { background: transparent; border: none; color: #9aa6c0; }
+.tile { min-width: 150px; min-height: 130px; }
+entry { background: #101833; color: #e8ecf5; border: 1px solid #263257; border-radius: 10px; min-height: 44px; font-size: 20px; padding: 0 10px; }
+"""
+
+
+def read_pin_users(path=None):
+    """Names that have a PIN (aouateos-pin publishes this list; it holds no secrets)."""
+    try:
+        with open(path or PIN_USERS) as fh:
+            return {ln.strip() for ln in fh if ln.strip()}
+    except OSError:
+        return set()
+
+
+def pin_append(cur, ch):
+    return cur + ch if len(ch) == 1 and ch in "0123456789" and len(cur) < MAXPIN else cur
+
+
+def pin_backspace(cur):
+    return cur[:-1]
+
+
+def dots(n):
+    """The PIN so far: a filled circle per digit, at least four circles shown."""
+    return "  ".join("\u25cf" if i < n else "\u25cb" for i in range(max(n, 4)))
+
+
+def can_submit(pin):
+    return 4 <= len(pin) <= MAXPIN
+
+
+def key_to_digit(name):
+    """'3' or 'KP_3' -> '3' (physical keyboard / number pad)."""
+    if name and len(name) == 1 and name.isdigit():
+        return name
+    if name and name.startswith("KP_") and name[3:].isdigit() and len(name) == 4:
+        return name[3:]
+    return ""
+
+
+def read_test(path=None):
+    """CI only: a root-made file 'user:secret' makes the greeter sign that user in by itself and
+    record the result, so the whole path (greeter, LightDM, PAM, PIN service) can be tested."""
+    try:
+        line = open(path or TEST_FILE).read().strip()
+    except OSError:
+        return None
+    user, _, secret = line.partition(":")
+    return (user, secret) if user and secret else None
+
+
+def run():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("LightDM", "1")
+    from gi.repository import Gdk, GLib, Gtk, LightDM
+
+    class Screen:
+        def __init__(self):
+            self.user = ""
+            self.buf = ""
+            self.prompted = False
+            self.pending = None
+            self.test = read_test()
+            self.keyboard = None
+            self.greeter = LightDM.Greeter()
+            self.greeter.connect("show-prompt", self.on_prompt)
+            self.greeter.connect("show-message", self.on_message)
+            self.greeter.connect("authentication-complete", self.on_complete)
+            self.greeter.connect_to_daemon_sync()
+
+            prov = Gtk.CssProvider()
+            prov.load_from_data(CSS)
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+            self.win = Gtk.Window()
+            self.win.set_decorated(False)
+            self.win.connect("destroy", Gtk.main_quit)
+            self.win.connect("key-press-event", self.on_key)
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=18)
+            root.get_style_context().add_class("screen")
+            self.win.add(root)
+
+            top = Gtk.Box()
+            host = Gtk.Label(label=GLib.get_host_name(), xalign=0)
+            host.get_style_context().add_class("sub")
+            self.clock = Gtk.Label(xalign=1)
+            self.clock.get_style_context().add_class("clock")
+            top.pack_start(host, True, True, 0)
+            top.pack_end(self.clock, False, False, 0)
+            root.pack_start(top, False, False, 0)
+
+            self.stack = Gtk.Stack()
+            root.pack_start(self.stack, True, True, 0)
+            self.build_users()
+            self.build_pin()
+            self.build_password()
+            self.build_other()
+
+            bottom = Gtk.Box(spacing=8)
+            for label, can, fn in (("Sleep", LightDM.get_can_suspend, LightDM.suspend),
+                                   ("Restart", LightDM.get_can_restart, LightDM.restart),
+                                   ("Shut down", LightDM.get_can_shutdown, LightDM.shutdown)):
+                try:
+                    if can():
+                        b = Gtk.Button(label=label)
+                        b.connect("clicked", self.power, label, fn)
+                        bottom.pack_end(b, False, False, 0)
+                except (GLib.Error, AttributeError):
+                    pass
+            root.pack_start(bottom, False, False, 0)
+
+            self.tick()
+            GLib.timeout_add_seconds(5, self.tick)
+            self.win.show_all()
+            self.win.fullscreen()
+            self.show_page("users")
+            hint = ""
+            try:
+                hint = self.greeter.get_select_user_hint() or ""
+            except AttributeError:
+                pass
+            if hint:
+                self.pick(hint)
+            if self.test:
+                GLib.timeout_add(2500, self.run_test)
+            GLib.idle_add(self.ready)
+
+        # ---- pages ----
+        def title(self, text, cls="title"):
+            lb = Gtk.Label(label=text)
+            lb.get_style_context().add_class(cls)
+            return lb
+
+        def page(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+            return box
+
+        def build_users(self):
+            box = self.page()
+            box.pack_start(self.title("Who is signing in?"), False, False, 0)
+            flow = Gtk.FlowBox(max_children_per_line=5, selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                               row_spacing=12, column_spacing=12)
+            try:
+                users = LightDM.UserList.get_instance().get_users()
+            except (GLib.Error, AttributeError):
+                users = []
+            for u in users:
+                tile = Gtk.Button()
+                tile.get_style_context().add_class("tile")
+                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                try:
+                    img = u.get_image()
+                    if img:
+                        from gi.repository import GdkPixbuf
+                        inner.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(img, 72, 72)), False, False, 0)
+                except Exception:  # noqa: BLE001 - a missing picture is not worth a crash
+                    pass
+                inner.pack_start(Gtk.Label(label=u.get_display_name() or u.get_name()), False, False, 0)
+                tile.add(inner)
+                tile.connect("clicked", lambda _b, n=u.get_name(): self.pick(n))
+                flow.add(tile)
+            box.pack_start(flow, False, False, 0)
+            other = Gtk.Button(label="Someone else...")
+            other.get_style_context().add_class("link")
+            other.connect("clicked", lambda _b: self.show_page("other"))
+            box.pack_start(other, False, False, 0)
+            self.stack.add_named(box, "users")
+
+        def build_other(self):
+            box = self.page()
+            box.pack_start(self.title("User name"), False, False, 0)
+            self.other_entry = Gtk.Entry()
+            self.other_entry.connect("activate", lambda e: e.get_text().strip() and self.pick(e.get_text().strip()))
+            box.pack_start(self.other_entry, False, False, 0)
+            row = Gtk.Box(spacing=8)
+            back = Gtk.Button(label="Back")
+            back.connect("clicked", lambda _b: self.show_page("users"))
+            kb = Gtk.Button(label="Keyboard")
+            kb.connect("clicked", lambda _b: self.show_keyboard())
+            row.pack_start(back, True, True, 0)
+            row.pack_start(kb, True, True, 0)
+            box.pack_start(row, False, False, 0)
+            self.stack.add_named(box, "other")
+
+        def build_pin(self):
+            box = self.page()
+            self.pin_name = self.title("")
+            box.pack_start(self.pin_name, False, False, 0)
+            self.dots_lb = Gtk.Label(label=dots(0))
+            self.dots_lb.get_style_context().add_class("dots")
+            box.pack_start(self.dots_lb, False, False, 0)
+            self.pin_err = Gtk.Label(label="")
+            self.pin_err.get_style_context().add_class("err")
+            box.pack_start(self.pin_err, False, False, 0)
+            grid = Gtk.Grid(column_spacing=10, row_spacing=10, halign=Gtk.Align.CENTER)
+            keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK"]
+            for i, k in enumerate(keys):
+                b = Gtk.Button(label={"<": "\u232b", "OK": "\u2713"}.get(k, k))
+                b.get_style_context().add_class("key")
+                if k == "OK":
+                    b.get_style_context().add_class("go")
+                b.connect("clicked", self.on_pad, k)
+                grid.attach(b, i % 3, i // 3, 1, 1)
+            box.pack_start(grid, False, False, 0)
+            row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+            pw = Gtk.Button(label="Use password instead")
+            pw.get_style_context().add_class("link")
+            pw.connect("clicked", lambda _b: self.show_page("password"))
+            bk = Gtk.Button(label="Not you?")
+            bk.get_style_context().add_class("link")
+            bk.connect("clicked", lambda _b: self.back())
+            row.pack_start(pw, False, False, 0)
+            row.pack_start(bk, False, False, 0)
+            box.pack_start(row, False, False, 0)
+            self.stack.add_named(box, "pin")
+
+        def build_password(self):
+            box = self.page()
+            self.pw_name = self.title("")
+            box.pack_start(self.pw_name, False, False, 0)
+            self.pw_entry = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD)
+            self.pw_entry.set_size_request(340, -1)
+            self.pw_entry.connect("activate", lambda e: self.submit(e.get_text()))
+            box.pack_start(self.pw_entry, False, False, 0)
+            self.pw_err = Gtk.Label(label="")
+            self.pw_err.get_style_context().add_class("err")
+            box.pack_start(self.pw_err, False, False, 0)
+            go = Gtk.Button(label="Sign in")
+            go.get_style_context().add_class("go")
+            go.connect("clicked", lambda _b: self.submit(self.pw_entry.get_text()))
+            box.pack_start(go, False, False, 0)
+            row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+            self.use_pin = Gtk.Button(label="Use PIN instead")
+            self.use_pin.get_style_context().add_class("link")
+            self.use_pin.connect("clicked", lambda _b: self.show_page("pin"))
+            kb = Gtk.Button(label="Keyboard")
+            kb.get_style_context().add_class("link")
+            kb.connect("clicked", lambda _b: self.show_keyboard())
+            bk = Gtk.Button(label="Not you?")
+            bk.get_style_context().add_class("link")
+            bk.connect("clicked", lambda _b: self.back())
+            for w in (self.use_pin, kb, bk):
+                row.pack_start(w, False, False, 0)
+            box.pack_start(row, False, False, 0)
+            self.stack.add_named(box, "password")
+
+        # ---- behaviour ----
+        def show_page(self, name):
+            self.stack.set_visible_child_name(name)
+            if name == "password":
+                self.pw_entry.grab_focus()
+            self.use_pin.set_visible(bool(self.user) and self.user in read_pin_users())
+
+        def tick(self):
+            self.clock.set_text(GLib.DateTime.new_now_local().format("%a %b %e   %l:%M %p"))
+            return True
+
+        def show_keyboard(self):
+            if self.keyboard and self.keyboard.poll() is None:
+                return
+            try:
+                self.keyboard = subprocess.Popen(["onboard"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
+
+        def power(self, _b, label, fn):
+            if label == "Sleep":
+                fn()
+                return
+            d = Gtk.MessageDialog(transient_for=self.win, message_type=Gtk.MessageType.QUESTION, text=f"{label} this computer?")
+            d.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button(label, Gtk.ResponseType.OK)
+            if d.run() == Gtk.ResponseType.OK:
+                try:
+                    fn()
+                except GLib.Error:
+                    pass
+            d.destroy()
+
+        def back(self):
+            try:
+                if self.greeter.get_in_authentication():
+                    self.greeter.cancel_authentication()
+            except GLib.Error:
+                pass
+            self.user = ""
+            self.buf = ""
+            self.show_page("users")
+
+        def pick(self, name):
+            self.user = name
+            self.buf = ""
+            self.prompted = False
+            self.pending = None
+            self.refresh()
+            self.pin_name.set_text(name)
+            self.pw_name.set_text(name)
+            self.pw_entry.set_text("")
+            self.pin_err.set_text("")
+            self.pw_err.set_text("")
+            try:
+                if self.greeter.get_in_authentication():
+                    self.greeter.cancel_authentication()
+                self.greeter.authenticate(name)
+            except GLib.Error as e:
+                self.error(str(e))
+            self.show_page("pin" if name in read_pin_users() else "password")
+
+        def refresh(self):
+            self.dots_lb.set_text(dots(len(self.buf)))
+
+        def error(self, text):
+            self.pin_err.set_text(text)
+            self.pw_err.set_text(text)
+
+        def on_pad(self, _b, k):
+            if k == "<":
+                self.buf = pin_backspace(self.buf)
+            elif k == "OK":
+                if can_submit(self.buf):
+                    self.submit(self.buf)
+                else:
+                    self.error("A PIN is 4 to 8 digits.")
+            else:
+                self.buf = pin_append(self.buf, k)
+            self.refresh()
+
+        def on_key(self, _w, ev):
+            if self.stack.get_visible_child_name() != "pin":
+                return False
+            name = Gdk.keyval_name(ev.keyval) or ""
+            d = key_to_digit(name)
+            if d:
+                self.buf = pin_append(self.buf, d)
+            elif name == "BackSpace":
+                self.buf = pin_backspace(self.buf)
+            elif name in ("Return", "KP_Enter"):
+                self.on_pad(None, "OK")
+                return True
+            else:
+                return False
+            self.refresh()
+            return True
+
+        def submit(self, value):
+            if not value:
+                return
+            self.error("")
+            if self.prompted:
+                self.prompted = False
+                self.greeter.respond(value)
+            else:
+                self.pending = value        # sent as soon as PAM asks
+
+        def on_prompt(self, _g, _text, _type):
+            self.prompted = True
+            if self.pending is not None:
+                v, self.pending = self.pending, None
+                self.prompted = False
+                self.greeter.respond(v)
+
+        def on_message(self, _g, text, _type):
+            if text:
+                sys.stderr.write(f"aouateos-greeter: PAM says: {text}\n")
+
+        def on_complete(self, _g):
+            ok = self.greeter.get_is_authenticated()
+            if self.test:
+                with open(TEST_RESULT, "w") as fh:
+                    fh.write(f"authenticated={'yes' if ok else 'no'} user={self.user}\n")
+                return
+            if ok:
+                self.start()
+                return
+            self.buf = ""
+            self.pending = None
+            self.prompted = False
+            self.refresh()
+            self.pw_entry.set_text("")
+            self.error("That PIN or password didn't work. Try again.")
+            GLib.timeout_add(400, self.again)
+
+        def again(self):
+            try:
+                self.greeter.authenticate(self.user)
+            except GLib.Error as e:
+                self.error(str(e))
+            return False
+
+        def start(self):
+            session = None
+            try:
+                for u in LightDM.UserList.get_instance().get_users():
+                    if u.get_name() == self.user:
+                        session = u.get_session()
+            except (GLib.Error, AttributeError):
+                pass
+            try:
+                self.greeter.start_session_sync(session or self.greeter.get_default_session_hint())
+            except GLib.Error as e:
+                self.error(f"Couldn't start the session: {e}")
+                GLib.timeout_add(400, self.again)
+
+        def run_test(self):
+            user, secret = self.test
+            self.pick(user)
+            self.submit(secret)
+            return False
+
+        def ready(self):
+            path = os.environ.get("AOUATEOS_GREETER_READY")
+            if path:
+                try:
+                    open(path, "w").close()
+                except OSError:
+                    pass
+            sys.stderr.write("aouateos-greeter: ready\n")
+            return False
+
+    Screen()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run())

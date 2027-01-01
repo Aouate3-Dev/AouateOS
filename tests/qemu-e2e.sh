@@ -333,6 +333,9 @@ if [ "$PROFILE" = desktop ]; then
     check "Keyboard toggle and panel button installed" "test -x /usr/bin/aouateos-osk && test -x /usr/lib/aouateos/osk-button.sh && test -e /etc/aouateos/touch-kit"
     check "Long-press service enabled and running" "systemctl is-enabled aouateos-longpress.service && systemctl is-active aouateos-longpress.service && python3 -c 'import evdev'"
     check "Steam firewall preset"    "test -e /etc/aouateos/firewall.d/steam.nft"
+    check "Login PIN: the new login screen signs in with a PIN" "echo 90817 | aouateos-pin set-stdin tester >/dev/null && aouateos-pin status | grep -q '^greeter=on' && echo tester:90817 > /etc/aouateos/greeter-test && rm -f /tmp/aouateos-greeter-test.result && systemctl restart lightdm && for i in \$(seq 1 60); do grep -q authenticated= /tmp/aouateos-greeter-test.result 2>/dev/null && break; sleep 2; done; r=\$(cat /tmp/aouateos-greeter-test.result 2>&1); rm -f /etc/aouateos/greeter-test; echo \"greeter result: \$r\" >&2; case \$r in *authenticated=yes*) true;; *) journalctl -u lightdm -n 30 --no-pager >&2; tail -n 30 /var/log/lightdm/seat0-greeter.log >&2; false;; esac"
+    check "Login PIN: a wrong PIN is refused" "echo tester:00000 > /etc/aouateos/greeter-test && rm -f /tmp/aouateos-greeter-test.result && systemctl restart lightdm && for i in \$(seq 1 60); do grep -q authenticated= /tmp/aouateos-greeter-test.result 2>/dev/null && break; sleep 2; done; r=\$(cat /tmp/aouateos-greeter-test.result 2>&1); rm -f /etc/aouateos/greeter-test; case \$r in *authenticated=no*) true;; *) echo \"got: \$r\" >&2; false;; esac"
+    check "Login PIN: removed again" "aouateos-pin remove tester >/dev/null && aouateos-pin status | grep -q '^pin=none' && ! test -e /etc/lightdm/lightdm.conf.d/45-aouateos-greeter.conf && systemctl restart lightdm"
 fi
 
 # --- 4. rollback: restore a snapshot, reboot, and make sure data survived -----

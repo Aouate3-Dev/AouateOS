@@ -20,6 +20,7 @@ theme = open(f"{base}/boot/grub/themes/aouateos/theme.txt").read()
 assert 'desktop-image: "background.png"' in theme
 assert 'GRUB_DISTRIBUTOR="AouateOS"' in open(f"{base}/etc/default/grub.d/90-aouateos.cfg").read()
 assert 'GRUB_BACKGROUND="/boot/grub/themes/aouateos/background.png"' in open(f"{base}/etc/default/grub.d/90-aouateos.cfg").read()
+assert 'GRUB_TIMEOUT_STYLE=hidden' in open(f"{base}/etc/default/grub.d/90-aouateos.cfg").read()
 assert os.path.exists(f"{base}/boot/grub/themes/aouateos/background.png")
 assert "aouateos-brand apply" in open(f"{base}/DEBIAN/postinst").read()
 assert "AouateOS" in open(f"{base}/usr/lib/aouateos/branding/issue").read()

@@ -18,14 +18,14 @@ case "$DESKTOP" in
         pkgs=(xfce4 mate-polkit xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter slick-greeter
               light-locker pavucontrol network-manager-gnome
               xfce4-power-manager xfce4-power-manager-plugins xfce4-pulseaudio-plugin
-              python3-gi gir1.2-gtk-3.0 blueman)
+              python3-gi gir1.2-gtk-3.0 gir1.2-lightdm-1 blueman)
         dm=lightdm ;;
     kde)
         # X11 session too: Steam Remote Play is most reliable on X11.
         pkgs=(kde-plasma-desktop kwin-x11 sddm konsole dolphin plasma-pa polkit-kde-agent-1 plasma-nm)
         dm=sddm ;;
     cinnamon)
-        pkgs=(cinnamon-core lightdm slick-greeter gnome-terminal pavucontrol network-manager-gnome)
+        pkgs=(cinnamon-core lightdm slick-greeter gnome-terminal pavucontrol network-manager-gnome python3-gi gir1.2-gtk-3.0 gir1.2-lightdm-1)
         dm=lightdm ;;
     *)
         log "unknown DESKTOP=$DESKTOP"; exit 1 ;;

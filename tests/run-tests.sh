@@ -149,6 +149,7 @@ if out=$(timeout 60 python3 tests/touch-osk-test.py 2>&1); then pass "touch long
 if out=$(timeout 60 tests/update-tray-test.sh 2>&1); then pass "update notifier"; else bad "update notifier: $out"; fi
 if out=$(timeout 60 tests/tailscale-test.sh 2>&1); then pass "tailscale sign-in link"; else bad "tailscale sign-in link: $out"; fi
 if out=$(timeout 90 tests/pin-test.sh 2>&1); then pass "login PIN"; else bad "login PIN: $out"; fi
+if out=$(timeout 60 tests/greeter-test.sh 2>&1); then pass "PIN login screen"; else bad "PIN login screen: $out"; fi
 if out=$(timeout 60 python3 packaging/aouateos-base/usr/lib/aouateos/powertune.py --selftest 2>&1); then pass "power button tune"; else bad "power button tune: $out"; fi
 if out=$(timeout 60 tests/buttons-test.sh 2>&1); then pass "hardware buttons"; else bad "hardware buttons: $out"; fi
 if out=$(timeout 60 tests/brand-test.sh 2>&1); then pass "branding codes and brands"; else bad "branding codes: $out"; fi

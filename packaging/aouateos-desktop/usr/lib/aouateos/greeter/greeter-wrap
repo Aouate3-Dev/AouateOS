@@ -1,0 +1,35 @@
+#!/bin/sh
+# Starts the AouateOS login screen; if it can't start (a crash, or no window within the wait),
+# the login screen that was there before takes over, so a problem never locks you out.
+PY=${AOUATEOS_GREETER_PY:-/usr/bin/python3}
+BIN=${AOUATEOS_GREETER_BIN:-/usr/lib/aouateos/greeter/aouateos-greeter.py}
+WAIT=${AOUATEOS_GREETER_WAIT:-25}
+READY=/tmp/aouateos-greeter.$$.ready
+export AOUATEOS_GREETER_READY=$READY
+rm -f "$READY"
+start=$(date +%s)
+"$PY" "$BIN" &
+pid=$!
+(
+    i=0
+    while [ "$i" -lt "$WAIT" ]; do
+        [ -e "$READY" ] && exit 0
+        kill -0 "$pid" 2>/dev/null || exit 0
+        sleep 1
+        i=$((i + 1))
+    done
+    kill "$pid" 2>/dev/null
+) &
+wait "$pid"
+rc=$?
+took=$(( $(date +%s) - start ))
+if [ -e "$READY" ] && { [ "$rc" -eq 0 ] || [ "$took" -ge 5 ]; }; then
+    rm -f "$READY"
+    exit "$rc"
+fi
+rm -f "$READY"
+echo "aouateos-greeter: didn't start (exit $rc after ${took}s); using the standard login screen" >&2
+for g in ${AOUATEOS_GREETER_FALLBACKS:-/usr/bin/slick-greeter /usr/sbin/lightdm-gtk-greeter}; do
+    [ -x "$g" ] && exec "$g"
+done
+exit 1

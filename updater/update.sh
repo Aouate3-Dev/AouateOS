@@ -148,9 +148,13 @@ fi
 # Login screen with a tile per account (LightDM desktops).
 if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s lightdm >/dev/null 2>&1; then
     say "Login screen"
-    apt-get install -y -q --no-install-recommends slick-greeter \
+    apt-get install -y -q --no-install-recommends slick-greeter python3-gi gir1.2-gtk-3.0 gir1.2-lightdm-1 \
         || echo "couldn't install slick-greeter; try again later"
     /usr/lib/aouateos/use-slick-greeter.sh || true
+    # The PIN login screen: switch it on again when someone already has a PIN (the new files just arrived).
+    if [ -s /etc/aouateos/pin-users ] && command -v aouateos-pin >/dev/null 2>&1; then
+        aouateos-pin greeter on >/dev/null 2>&1 || true
+    fi
 fi
 
 systemctl daemon-reload || true

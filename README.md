@@ -875,7 +875,10 @@ aouateos-pin status
 sudo aouateos-pin remove       # back to password only
 ```
 
-Type the PIN in the normal password box. It works only at the local login and lock screens (LightDM, so XFCE
+After you set a PIN the login screen (and the lock screen) changes to a PIN pad with a 10-key pad, a
+"Use password instead" button and, for people without a PIN, the normal password box. If the new screen ever fails to
+start, the old one takes over by itself; `sudo aouateos-pin greeter off` (from a text console, Ctrl+Alt+F2)
+goes back for good. You can also type the PIN in a normal password box (ssh and sudo excepted). It works only at the local login and lock screens (LightDM, so XFCE
 and Cinnamon; also SDDM/KDE where present). ssh, sudo, the web panel and Samba still need the password.
 The PIN is a salted scrypt hash readable only by root, checked by a small root service (a program running as
 you cannot read it). Five wrong PINs lock the PIN for 15 minutes; the password keeps working.
@@ -884,3 +887,9 @@ Easy PINs (1111, 1234, 2580...) are refused unless you add `--allow-weak`.
 Limits to know about: a PIN is short, so it protects against a passer-by, not against someone who takes the
 disk out (turn on disk encryption for that). Unlocking with a PIN does not unlock the saved-password keyring
 (browser passwords), which asks for the password once.
+
+## Quiet boot menu
+
+The GRUB boot menu stays hidden (no screen-mode switch, so no flicker or distortion before the logo). Press Esc
+(or hold Shift on a BIOS machine) in the first 3 seconds to get the menu. Change it in
+`/etc/default/grub.d/90-aouateos.cfg` (`GRUB_TIMEOUT_STYLE=menu` shows it again), then `sudo update-grub`.

@@ -6,6 +6,8 @@
   sudo aouateos-pin remove [USER]  go back to the password only
   aouateos-pin status              who has a PIN, and whether it is locked
   sudo aouateos-pin enable|disable switch the PIN on or off at the login screen
+  sudo aouateos-pin greeter on|off  the login screen with the PIN pad (on by default once a PIN is set);
+                                   "off" goes back to the standard login screen
 
 How it stays safe:
   * The PIN works ONLY at the local login screen and lock screen (not ssh, sudo, the web panel
@@ -17,6 +19,7 @@ How it stays safe:
 """
 import base64
 import fcntl
+import glob
 import getpass
 import hashlib
 import hmac
@@ -31,6 +34,9 @@ import time
 
 DIR = os.environ.get("AOUATEOS_PIN_DIR", "/var/lib/aouateos/pin")
 PAMDIR = os.environ.get("AOUATEOS_PAM_DIR", "/etc/pam.d")
+PIN_USERS = os.environ.get("AOUATEOS_PIN_USERS", "/etc/aouateos/pin-users")
+LIGHTDM_CONF = os.environ.get("AOUATEOS_LIGHTDM_CONF", "/etc/lightdm/lightdm.conf.d/45-aouateos-greeter.conf")
+XGREETER = os.environ.get("AOUATEOS_XGREETER", "/usr/share/xgreeters/aouateos-greeter.desktop")
 SOCK = os.environ.get("AOUATEOS_PIN_SOCK", "/run/aouateos-pin.sock")
 SERVICES = ["lightdm", "cinnamon-screensaver", "sddm", "kde"]   # the local login / lock screens
 MARK = "# aouateos-pin"
@@ -125,6 +131,7 @@ def set_pin(user, pin):
     with os.fdopen(fd, "w") as fh:
         fh.write(make_hash(pin) + "\n")
     write_state(user, 0, 0)
+    publish_users()
 
 
 def users_with_pin():
@@ -132,6 +139,36 @@ def users_with_pin():
         return sorted(f[:-5] for f in os.listdir(DIR) if f.endswith(".hash"))
     except OSError:
         return []
+
+
+def publish_users():
+    """A world-readable list of names that have a PIN, so the login screen knows whether to show the pad."""
+    os.makedirs(os.path.dirname(PIN_USERS), exist_ok=True)
+    tmp = PIN_USERS + ".new"
+    with open(tmp, "w") as fh:
+        fh.write("".join(u + "\n" for u in users_with_pin()))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, PIN_USERS)
+
+
+def greeter_available():
+    if not os.path.exists(XGREETER):
+        return False
+    return os.environ.get("AOUATEOS_GREETER_FORCE") == "1" or bool(
+        glob.glob("/usr/lib/*/girepository-1.0/LightDM-1.typelib") or glob.glob("/usr/lib/girepository-1.0/LightDM-1.typelib"))
+
+
+def greeter_on():
+    os.makedirs(os.path.dirname(LIGHTDM_CONF), exist_ok=True)
+    with open(LIGHTDM_CONF, "w") as fh:
+        fh.write("# AouateOS login screen with a PIN pad (aouateos-pin greeter off goes back)\n[Seat:*]\ngreeter-session=aouateos-greeter\n")
+
+
+def greeter_off():
+    try:
+        os.remove(LIGHTDM_CONF)
+    except OSError:
+        pass
 
 
 # ---- PAM lines -------------------------------------------------------------------------------
@@ -251,6 +288,13 @@ def cmd_set(args, from_stdin=False):
     set_pin(user, pin)
     os.system("systemctl enable --now aouateos-pin.socket >/dev/null 2>&1")
     svcs = pam_enable()
+    if greeter_available():
+        greeter_on()
+        print("The login screen now has a PIN pad (with a 'Use password instead' button). It shows up the next time the")
+        print("login screen appears: log out, or lock the screen.")
+    else:
+        print("The new login screen with the PIN pad isn't installed yet (sudo apt install gir1.2-lightdm-1 python3-gi);")
+        print("until then the PIN can still be typed into the normal password box.")
     print(f"PIN set for {user}. Type it in the password box at the login screen and the lock screen.")
     print("Where it works: " + (", ".join(svcs) if svcs else "nowhere yet (no supported login screen found)"))
     print("It does not work for ssh, sudo or the web panel: those keep using the password.")
@@ -265,8 +309,10 @@ def cmd_remove(args):
             os.remove(path(user, ext))
         except OSError:
             pass
+    publish_users()
     if not users_with_pin():
         pam_disable()
+        greeter_off()
         os.system("systemctl disable --now aouateos-pin.socket >/dev/null 2>&1")
     print(f"PIN removed for {user}.")
     return 0
@@ -275,6 +321,7 @@ def cmd_remove(args):
 def cmd_status():
     users = users_with_pin()
     print("screens=" + (",".join(pam_active()) or "none"))
+    print("greeter=" + ("on" if os.path.exists(LIGHTDM_CONF) else "off") + (" (installed)" if greeter_available() else " (not installed)"))
     for u in users:
         fails, last = read_state(u)
         locked = fails >= MAX_FAILS and time.time() - last < LOCK_SECONDS
@@ -379,7 +426,7 @@ def run_gui():
 
 def selftest():
     import tempfile
-    global DIR, PAMDIR
+    global DIR, PAMDIR, PIN_USERS, LIGHTDM_CONF, XGREETER
     bad = 0
 
     def chk(c, m):
@@ -389,6 +436,9 @@ def selftest():
     with tempfile.TemporaryDirectory() as t:
         DIR = os.path.join(t, "pin")
         PAMDIR = os.path.join(t, "pam")
+        PIN_USERS = os.path.join(t, "etc", "pin-users")
+        LIGHTDM_CONF = os.path.join(t, "lightdm", "45.conf")
+        XGREETER = os.path.join(t, "aouateos-greeter.desktop")
         os.makedirs(PAMDIR)
         chk(weak("1111") and weak("1234") and weak("9876") and weak("2580") and not weak("4815") and not weak("730194"), "weak PINs are spotted")
         h = make_hash("4815")
@@ -404,6 +454,14 @@ def selftest():
         chk(verify("chris", "4815", now + 1) == "locked", "locked after too many wrong tries")
         chk(verify("chris", "4815", now + LOCK_SECONDS + 5) == "ok", "unlocks after the wait")
         chk(read_state("chris")[0] == 0, "counter resets on success")
+        chk(open(PIN_USERS).read() == "chris\n" and oct(os.stat(PIN_USERS).st_mode & 0o777) == "0o644", "list of names with a PIN is published")
+        chk(not greeter_available(), "login screen not installed -> not offered")
+        open(XGREETER, "w").close()
+        os.environ["AOUATEOS_GREETER_FORCE"] = "1"
+        greeter_on()
+        chk("greeter-session=aouateos-greeter" in open(LIGHTDM_CONF).read(), "login screen switched on")
+        greeter_off()
+        chk(not os.path.exists(LIGHTDM_CONF), "login screen switched off")
         chk(row_text("user=chris pin=set locked=no\n", "chris").startswith("You have a PIN") and "locked" in row_text("user=chris pin=set locked=yes", "chris")
             and row_text("pin=none", "chris").startswith("No PIN"), "window status text")
         # PAM lines
@@ -440,6 +498,19 @@ def main(argv):
         return cmd_remove(a)
     if c == "status":
         return cmd_status()
+    if c == "greeter":
+        need_root()
+        if a[:1] == ["on"]:
+            if not greeter_available():
+                sys.exit("aouateos-pin: the PIN login screen isn't installed (sudo apt install gir1.2-lightdm-1 python3-gi)")
+            greeter_on()
+            print("PIN login screen on (shows up next time the login screen appears)")
+        elif a[:1] == ["off"]:
+            greeter_off()
+            print("back to the standard login screen")
+        else:
+            print("greeter=" + ("on" if os.path.exists(LIGHTDM_CONF) else "off"))
+        return 0
     if c == "enable":
         need_root()
         print("enabled on: " + (", ".join(pam_enable()) or "nothing found"))

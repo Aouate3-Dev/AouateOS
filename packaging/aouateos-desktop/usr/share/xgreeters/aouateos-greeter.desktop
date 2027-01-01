@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=AouateOS login screen
+Comment=Account tiles, a PIN pad and the password
+Exec=/usr/lib/aouateos/greeter/greeter-wrap
+Type=Application
+X-Ubuntu-Gettext-Domain=lightdm
