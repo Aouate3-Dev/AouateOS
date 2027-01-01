@@ -21,19 +21,19 @@ window.aou { background-color: $bg; color: #eef1f7; font-size: $p15; }
 window.aou label { color: #eef1f7; text-shadow: none; }
 window.aou .brandname { font-size: $p30; font-weight: bold; color: $a2; }
 window.aou .tagline { font-size: $p14; color: #aab3c5; }
-window.aou .title { font-size: $p24; font-weight: bold; }
+window.aou .title { font-size: $p18; font-weight: bold; }
 window.aou .sub, window.aou .clock { font-size: $p15; color: #c4cbdb; }
 window.aou .dots { font-size: $p28; color: $a1; }
 window.aou .err { color: #ff8a80; font-size: $p14; }
-window.aou .card { background-color: alpha($bg, 0.82); border: 1px solid alpha($a1, 0.35); border-radius: $p18; padding: $p22; }
+window.aou .card { background-color: alpha($bg, 0.82); border: 1px solid alpha($a1, 0.35); border-radius: $p18; padding: $p18; }
 window.aou button { background-image: none; background-color: alpha(#ffffff, 0.08); color: #eef1f7; border: 1px solid alpha(#ffffff, 0.18);
                     border-radius: $p12; padding: $p8 $p16; box-shadow: none; text-shadow: none; font-size: $p15; }
 window.aou button:hover, window.aou button:active { background-color: alpha($a1, 0.25); }
 window.aou button.key { font-size: $p26; font-weight: bold; min-width: $p80; min-height: $p56; }
 window.aou button.go { background-color: $a1; color: #160f00; border-color: $a1; }
 window.aou button.link { background-color: transparent; border-color: transparent; color: #c4cbdb; }
-window.aou button.tile { min-width: $p150; padding: $p14; }
-window.aou .avatar { background-color: $a1; color: #160f00; border-radius: $p40; min-width: $p80; min-height: $p80; font-size: $p36; font-weight: bold; }
+window.aou button.tile { min-width: $p100; padding: $p10; }
+window.aou .avatar { background-color: $a1; color: #160f00; border-radius: $p30; min-width: $p60; min-height: $p60; font-size: $p28; font-weight: bold; }
 window.aou entry { background-color: alpha(#000000, 0.45); color: #eef1f7; border: 1px solid alpha($a1, 0.5); border-radius: $p10;
                    min-height: $p44; font-size: $p20; padding: 0 $p12; box-shadow: none; }
 """
@@ -127,7 +127,7 @@ def cover_rect(img_w, img_h, win_w, win_h):
 def make_css(brand, scale, image=None):
     from string import Template
     vals = {"a1": brand["accent"], "a2": brand["accent2"], "bg": brand["bg"]}
-    for n in (8, 10, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 36, 40, 44, 56, 60, 80, 86, 150):
+    for n in (8, 10, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 36, 40, 44, 56, 60, 80, 86, 100, 150):
         vals[f"p{n}"] = f"{round(n * scale)}px"
     return Template(CSS).substitute(vals).encode()
 
@@ -231,8 +231,10 @@ def run():
 
             self.tick()
             GLib.timeout_add_seconds(5, self.tick)
+            self.fit_to_screen()
             self.win.show_all()
             self.win.fullscreen()
+            self.fit_to_screen()
             self.show_page("users")
             hint = ""
             try:
@@ -248,6 +250,17 @@ def run():
         # ---- sizes ----
         def px(self, n):
             return max(1, round(n * self.scale))
+
+        def fit_to_screen(self):
+            """The login session has no window manager, so fullscreen() does nothing: size and place the window ourselves."""
+            try:
+                scr = Gdk.Screen.get_default()
+                w, h = scr.get_width(), scr.get_height()
+                self.win.set_default_size(w, h)
+                self.win.resize(w, h)
+                self.win.move(0, 0)
+            except Exception as e:
+                sys.stderr.write(f"aouateos-greeter: could not size the window: {e}\n")
 
         def paint_background(self, widget, cr):
             alloc = widget.get_allocation()
@@ -282,8 +295,8 @@ def run():
             return lb
 
         def page(self, orientation=Gtk.Orientation.VERTICAL):
-            box = Gtk.Box(orientation=orientation, spacing=self.px(12), halign=Gtk.Align.CENTER, valign=Gtk.Align.END,
-                          margin_bottom=self.px(10))
+            box = Gtk.Box(orientation=orientation, spacing=self.px(12), halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                          margin_top=self.px(40))
             box.get_style_context().add_class("card")
             return box
 
