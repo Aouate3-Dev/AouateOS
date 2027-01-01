@@ -17,7 +17,7 @@ case "$DESKTOP" in
         # mate-polkit: XFCE has no password-prompt agent of its own in Debian 13.
         pkgs=(xfce4 mate-polkit xfce4-goodies xfce4-terminal lightdm lightdm-gtk-greeter slick-greeter
               light-locker pavucontrol network-manager-gnome
-              xfce4-power-manager xfce4-power-manager-plugins
+              xfce4-power-manager xfce4-power-manager-plugins xfce4-pulseaudio-plugin
               python3-gi gir1.2-gtk-3.0 blueman)
         dm=lightdm ;;
     kde)

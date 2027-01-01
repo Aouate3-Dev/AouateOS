@@ -10,7 +10,10 @@
 #
 # Keys:  sleep on|off            allow suspend and hibernate
 #        lid ignore|suspend      closing the lid (suspend needs sleep on)
-#        powerkey poweroff|ignore   short press of the power button
+#        powerkey poweroff|suspend|ignore   short press of the power button
+#                                (suspend needs sleep on)
+#        tablet on|off           tablet preset: the laptop preset plus the power button
+#                                puts the machine to sleep (set automatically on touchscreen tablets)
 #        profile power-saver|balanced|performance
 #        bluetooth on|off
 #        printing on|off         installs the print system when first turned on
@@ -41,6 +44,8 @@ apply_power() {
     local sleep lid pk
     sleep=$(val sleep off); lid=$(val lid ignore); pk=$(val powerkey poweroff)
     [ "$sleep" = off ] && lid=ignore
+    # Sleeping is switched off, so a "suspend" power button would do nothing: power off instead.
+    [ "$sleep" = off ] && [ "$pk" = suspend ] && pk=poweroff
     install -d -m 0755 "$(dirname "$DROPIN")"
     {
         echo "# Written by aouateos-hw; change it on the panel's Settings page."
@@ -137,6 +142,7 @@ status() {
     echo "sleep=$sleep"
     echo "lid=$([ "$sleep" = off ] && echo ignore || val lid ignore)"
     echo "powerkey=$(val powerkey poweroff)"
+    echo "tablet=$(val tablet off)"
     if command -v powerprofilesctl >/dev/null 2>&1 && p=$(powerprofilesctl get 2>/dev/null); then echo "profile=$p"; else echo "profile=unavailable"; fi
     echo "autoprofile=$(val autoprofile off)"
     echo "wifisave=$([ -e "$NMCONF" ] && echo on || echo off)"
@@ -175,6 +181,9 @@ set)
             [ "$(val sleep off)" = on ] || die "turn sleep on first; suspend is off"
             save lid suspend; apply_power ;;
         powerkey:poweroff|powerkey:ignore) save powerkey "$v"; apply_power ;;
+        powerkey:suspend)
+            [ "$(val sleep off)" = on ] || die "turn sleep on first; suspend is off"
+            save powerkey suspend; apply_power ;;
         profile:power-saver|profile:balanced|profile:performance)
             command -v powerprofilesctl >/dev/null 2>&1 || die "power profiles aren't available on this machine"
             powerprofilesctl set "$v" || die "this machine doesn't support the $v profile"
@@ -196,6 +205,13 @@ set)
             apply_power; apply_wifi on; auto_profile ;;
         laptop:off)
             save sleep off; save lid ignore; save autoprofile off
+            apply_power; apply_wifi off
+            if command -v powerprofilesctl >/dev/null 2>&1; then powerprofilesctl set "$(val profile balanced)" >/dev/null 2>&1 || true; fi ;;
+        tablet:on)
+            save sleep on; save lid suspend; save autoprofile on; save powerkey suspend; save tablet on
+            apply_power; apply_wifi on; auto_profile ;;
+        tablet:off)
+            save sleep off; save lid ignore; save autoprofile off; save powerkey poweroff; save tablet off
             apply_power; apply_wifi off
             if command -v powerprofilesctl >/dev/null 2>&1; then powerprofilesctl set "$(val profile balanced)" >/dev/null 2>&1 || true; fi ;;
         bluetooth:on|bluetooth:off)

@@ -12,7 +12,8 @@ const hwTool = "/usr/sbin/aouateos-hw"
 var hwValues = map[string][]string{
 	"sleep":       {"on", "off"},
 	"lid":         {"ignore", "suspend"},
-	"powerkey":    {"poweroff", "ignore"},
+	"powerkey":    {"poweroff", "suspend", "ignore"},
+	"tablet":      {"on", "off"},
 	"profile":     {"power-saver", "balanced", "performance"},
 	"bluetooth":   {"on", "off"},
 	"printing":    {"on", "off"},

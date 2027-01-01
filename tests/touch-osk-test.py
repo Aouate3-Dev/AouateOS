@@ -145,4 +145,37 @@ exit 0
     subprocess.run(["bash", p], env=env, check=True)
     check(len(open(calls).read().splitlines()) == n, "panel button: only once per user")
 
+# ---- the sound applet on the panel ----
+with tempfile.TemporaryDirectory() as t:
+    bindir = os.path.join(t, "bin"); os.makedirs(bindir)
+    calls = os.path.join(t, "calls")
+    stub = f'''#!/bin/bash
+echo "$*" >> "{calls}"
+case "$*" in
+  *"-p /panels/panel-1/plugin-ids"*"-a"*) exit 0 ;;
+  *"-p /panels/panel-1/plugin-ids"*) printf 'Value is an array with 3 items:\\n\\n1\\n2\\n3\\n' ;;
+  *"-p /plugins/plugin-3") echo clock ;;
+  *"-p /plugins/plugin-"*) echo whatever ;;
+  *"-l") printf '/plugins/plugin-1\\n/plugins/plugin-2\\n/plugins/plugin-3\\n' ;;
+esac
+exit 0
+'''
+    open(os.path.join(bindir, "xfconf-query"), "w").write(stub); os.chmod(os.path.join(bindir, "xfconf-query"), 0o755)
+    open(os.path.join(bindir, "xfce4-panel"), "w").write("#!/bin/sh\nexit 0\n"); os.chmod(os.path.join(bindir, "xfce4-panel"), 0o755)
+    home = os.path.join(t, "home"); os.makedirs(home)
+    fake = os.path.join(t, "libpulseaudio-plugin.so")
+    script = os.path.join(PKG, "usr/lib/aouateos/panel-sound.sh")
+    env = dict(os.environ, PATH=bindir + ":" + os.environ["PATH"], HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), AOUATEOS_PULSE_PLUGIN=fake)
+    subprocess.run(["bash", script], env=env, check=True)
+    check(not os.path.exists(calls), "sound applet: nothing happens when the plugin isn't installed")
+    open(fake, "w").close()
+    subprocess.run(["bash", script], env=env, check=True)
+    c = open(calls).read()
+    check("plugin-4 -n -t string -s pulseaudio" in c, "sound applet: plugin is created")
+    check("-t int -s 1 -t int -s 2 -t int -s 4 -t int -s 3" in c, "sound applet: placed just before the clock")
+    check(os.path.exists(os.path.join(home, ".config/aouateos/sound-applet.done")), "sound applet: done marker")
+    n = len(open(calls).read().splitlines())
+    subprocess.run(["bash", script], env=env, check=True)
+    check(len(open(calls).read().splitlines()) == n, "sound applet: only once per user")
+
 sys.exit(fail)

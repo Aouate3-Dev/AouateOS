@@ -1,0 +1,533 @@
+#!/usr/bin/python3
+"""aouateos-buttons: make a tablet's hardware buttons do something useful.
+
+Runs in your desktop session (started at login) and watches the input devices for buttons
+you have set up. Out of the box:
+
+  volume up / volume down / mute   change the sound volume (XFCE, when nothing else does)
+  menu   (the "3 dots" button)     show or hide the on-screen keyboard  -- after `learn menu`
+  p1 / p2                          whatever you choose                  -- after `learn p1`
+
+  aouateos-buttons learn NAME      press the button when asked; it is remembered
+  aouateos-buttons set NAME ACTION change what a button does
+  aouateos-buttons list            what every button does now
+  aouateos-buttons actions         the actions you can pick
+  aouateos-buttons events          show raw button presses for 20 seconds (for bug reports)
+
+Actions: keyboard, volume-up, volume-down, mute, screenshot, lock, sleep, none,
+or cmd:ANY COMMAND (runs in your session).
+
+Settings: ~/.config/aouateos/buttons.conf   (one line per button:  name = spec | action)
+Needs read access to /dev/input (the "input" group) and python3-evdev.
+"""
+import errno
+import fcntl
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "aouateos", "buttons.conf")
+HW_CONF = os.environ.get("AOUATEOS_HW_CONF", "/etc/aouateos/hw.conf")
+
+# Key names we can resolve even without python3-evdev (the tests run without it).
+KEYS = {
+    "KEY_MUTE": 113, "KEY_VOLUMEDOWN": 114, "KEY_VOLUMEUP": 115, "KEY_POWER": 116,
+    "KEY_COMPOSE": 127, "KEY_MENU": 139, "KEY_PROG1": 148, "KEY_PROG2": 149, "KEY_PROG3": 202,
+    "KEY_PROG4": 203, "KEY_UNKNOWN": 240, "KEY_CONFIG": 171, "KEY_CONTEXT_MENU": 438,
+    "KEY_BRIGHTNESSDOWN": 224, "KEY_BRIGHTNESSUP": 225, "KEY_SCREENLOCK": 152, "KEY_CAMERA": 212,
+}
+KEY_UNKNOWN = 240
+# Pointer / touch "buttons" that are never what the person pressed on purpose.
+NOT_BUTTONS = set(range(0x100, 0x120)) | set(range(0x140, 0x150)) | {0x14A, 0x14B}
+
+ACTIONS = ["keyboard", "volume-up", "volume-down", "mute", "screenshot", "lock", "sleep", "none"]
+# name -> (spec, action). Volume keys are ready to go; the other buttons need `learn` first.
+DEFAULTS = {
+    "volume-up": ("key:115", "volume-up"),
+    "volume-down": ("key:114", "volume-down"),
+    "mute": ("key:113", "mute"),
+    "menu": ("", "keyboard"),
+    "p1": ("", "none"),
+    "p2": ("", "none"),
+}
+REPEAT_OK = {"volume-up", "volume-down"}  # holding the button keeps changing the volume
+
+
+# ---- pure logic (covered by --selftest) -----------------------------------------------------
+def key_code(name):
+    """KEY_FOO -> number, using python-evdev when it is there."""
+    name = name.strip().upper()
+    if name in KEYS:
+        return KEYS[name]
+    try:
+        from evdev import ecodes
+        v = getattr(ecodes, name, None)
+        if isinstance(v, int):
+            return v
+    except ImportError:
+        pass
+    return None
+
+
+def key_name(code):
+    for n, c in KEYS.items():
+        if c == code:
+            return n
+    try:
+        from evdev import ecodes
+        v = ecodes.KEY.get(code)
+        if isinstance(v, list):
+            v = v[0]
+        return v
+    except Exception:  # noqa: BLE001 - names are only a nicety
+        return None
+
+
+def parse_spec(spec):
+    """'[@device::]key:115' | 'KEY_PROG1' | 'scan:0x1a2'  ->  (device, kind, number) or None."""
+    spec = (spec or "").strip()
+    if not spec:
+        return None
+    dev = ""
+    if spec.startswith("@") and "::" in spec:
+        dev, spec = spec[1:].split("::", 1)
+    m = re.fullmatch(r"(key|scan):(0x[0-9a-fA-F]+|\d+)", spec.strip(), re.I)
+    if m:
+        return dev.strip(), m.group(1).lower(), int(m.group(2), 0)
+    code = key_code(spec)
+    if code is not None:
+        return dev.strip(), "key", code
+    return None
+
+
+def make_spec(dev, kind, number):
+    base = f"{kind}:{hex(number) if kind == 'scan' else number}"
+    return f"@{dev}::{base}" if dev else base
+
+
+def parse_conf(text):
+    """Lines 'name = spec | action' on top of the defaults."""
+    rules = dict(DEFAULTS)
+    for line in (text or "").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if "=" not in line:
+            continue
+        name, rest = line.split("=", 1)
+        name = name.strip().lower()
+        if not re.fullmatch(r"[a-z0-9_-]{1,24}", name):
+            continue
+        spec, _, action = rest.partition("|")
+        spec, action = spec.strip(), action.strip()
+        old = rules.get(name, ("", "none"))
+        rules[name] = (spec if "|" in rest or spec else old[0], action or old[1])
+    return rules
+
+
+def render_conf(rules):
+    out = ["# Hardware buttons. One line per button:  name = spec | action",
+           "# Change with: aouateos-buttons learn NAME   /   aouateos-buttons set NAME ACTION",
+           "# Actions: " + ", ".join(ACTIONS) + ", cmd:COMMAND"]
+    for name in sorted(rules):
+        spec, action = rules[name]
+        out.append(f"{name} = {spec} | {action}")
+    return "\n".join(out) + "\n"
+
+
+def compile_rules(rules):
+    """name -> (parsed spec, action), dropping buttons that are not set up or do nothing."""
+    out = {}
+    for name, (spec, action) in rules.items():
+        p = parse_spec(spec)
+        if p and action and action != "none":
+            out[name] = (p, action)
+    return out
+
+
+def matches(compiled, devname, etype, code, value):
+    """Names of the buttons this input event triggers. etype: 1 = key, 4 = scancode."""
+    hits = []
+    for name, ((dev, kind, num), _action) in compiled.items():
+        if dev and dev.lower() not in (devname or "").lower():
+            continue
+        if kind == "key" and etype == 1 and code == num:
+            if value == 1 or (value == 2 and name in REPEAT_OK):
+                hits.append(name)
+        elif kind == "scan" and etype == 4 and code == 4 and value == num:
+            hits.append(name)
+    return hits
+
+
+class Learn:
+    """Works out which event a hardware button sends. Feed it events; it returns a spec."""
+
+    def __init__(self):
+        self.scan = None  # (dev, value, time)
+
+    def feed(self, dev, etype, code, value, now):
+        if etype == 1 and value == 1 and code not in NOT_BUTTONS and code != 0:
+            if code == KEY_UNKNOWN and self.scan and self.scan[0] == dev:
+                return make_spec(dev, "scan", self.scan[1])
+            self.scan = None
+            return make_spec(dev, "key", code)
+        if etype == 4 and code == 4:
+            self.scan = (dev, value, now)
+        return None
+
+    def tick(self, now):
+        """A scancode with no key after it, so the button has no key code of its own."""
+        if self.scan and now - self.scan[2] > 0.4:
+            dev, value, _ = self.scan
+            self.scan = None
+            return make_spec(dev, "scan", value)
+        return None
+
+
+def parse_wpctl(text):
+    """'Volume: 0.45 [MUTED]' -> (45, True)."""
+    m = re.search(r"Volume:\s*([0-9.]+)(\s*\[MUTED\])?", text or "")
+    if not m:
+        return None
+    return int(round(float(m.group(1)) * 100)), bool(m.group(2))
+
+
+def action_commands(action, which=shutil.which):
+    """Commands to try, in order, for an action ([] when nothing here can do it)."""
+    cmds = []
+    if action == "keyboard":
+        cmds = [["/usr/bin/aouateos-osk", "toggle"]]
+    elif action == "volume-up":
+        cmds = [["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"],
+                ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"]]
+    elif action == "volume-down":
+        cmds = [["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"],
+                ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"]]
+    elif action == "mute":
+        cmds = [["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
+                ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]]
+    elif action == "screenshot":
+        cmds = [["xfce4-screenshooter", "-f"], ["gnome-screenshot"], ["spectacle", "-b"]]
+    elif action == "lock":
+        cmds = [["loginctl", "lock-session"]]
+    elif action == "sleep":
+        cmds = [["systemctl", "suspend"]]
+    elif action.startswith("cmd:") and action[4:].strip():
+        cmds = [["sh", "-c", action[4:].strip()]]
+    return [c for c in cmds if which(c[0]) or os.path.isabs(c[0]) and os.access(c[0], os.X_OK)]
+
+
+def power_button_setting(hwconf_text):
+    """The power-button action this machine is set to (from aouateos-hw), or ''."""
+    for line in (hwconf_text or "").splitlines():
+        if line.startswith("powerkey="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def selftest():
+    bad = 0
+
+    def chk(ok, what):
+        nonlocal bad
+        print(("PASS: " if ok else "FAIL: ") + what)
+        bad += 0 if ok else 1
+
+    chk(parse_spec("key:115") == ("", "key", 115), "plain key spec")
+    chk(parse_spec("KEY_VOLUMEUP") == ("", "key", 115), "key by name")
+    chk(parse_spec("@Getac Buttons::scan:0x1a2") == ("Getac Buttons", "scan", 0x1A2), "device and scancode")
+    chk(parse_spec("nonsense") is None and parse_spec("") is None, "bad specs are ignored")
+    chk(make_spec("Dev", "scan", 418) == "@Dev::scan:0x1a2" and parse_spec(make_spec("Dev", "key", 148)) == ("Dev", "key", 148), "spec round trip")
+
+    rules = parse_conf("menu = @Getac Buttons::key:148 | keyboard\np1 = key:149 | cmd:xfce4-terminal\nvolume-up = | none\n# comment\n")
+    chk(rules["menu"] == ("@Getac Buttons::key:148", "keyboard"), "menu button read")
+    chk(rules["p1"][1] == "cmd:xfce4-terminal", "command action keeps its text")
+    chk(rules["volume-up"] == ("", "none"), "a button can be switched off")
+    chk(parse_conf(render_conf(rules)) == rules, "config round trip")
+    chk(parse_conf("p2 = | screenshot")["p2"] == ("", "screenshot"), "action without a button yet")
+    chk(parse_conf("p2 = key:150\n")["p2"] == ("key:150", "none"), "button without an action keeps the default")
+
+    comp = compile_rules(rules)
+    chk("volume-up" not in comp and "mute" in comp, "switched-off buttons are not watched")
+    chk(matches(comp, "Getac Buttons", 1, 148, 1) == ["menu"], "the learned button fires")
+    chk(matches(comp, "AT keyboard", 1, 148, 1) == [], "the same key on another device does not")
+    chk(matches(comp, "x", 1, 113, 0) == [] and matches(comp, "x", 1, 113, 1) == ["mute"], "only the press counts")
+    chk(matches(compile_rules(DEFAULTS), "x", 1, 115, 2) == ["volume-up"], "holding volume up repeats")
+    chk(matches(compile_rules(DEFAULTS), "x", 1, 113, 2) == [], "holding mute does not repeat")
+    chk(matches(compile_rules(parse_conf("p1 = scan:0x9 | screenshot")), "x", 4, 4, 9) == ["p1"], "scancode button fires")
+
+    chk(action_commands("keyboard", which=lambda c: c) == [["/usr/bin/aouateos-osk", "toggle"]], "keyboard action resolves")
+    have = {"pactl"}
+    cmds = action_commands("volume-up", which=lambda c: c if c in have else None)
+    chk(cmds == [["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"]], "volume falls back to pactl")
+    chk(action_commands("cmd:echo hi", which=lambda c: c) == [["sh", "-c", "echo hi"]], "cmd: runs through sh")
+    chk(action_commands("none") == [] and action_commands("bogus") == [], "unknown actions do nothing")
+
+    lr = Learn()
+    chk(lr.feed("Btn", 1, 330, 1, 0) is None, "a touch is not a button")
+    chk(lr.feed("Btn", 1, 148, 1, 0) == "@Btn::key:148", "learn: a key press")
+    lr = Learn()
+    lr.feed("Btn", 4, 4, 0x1A2, 0)
+    chk(lr.feed("Btn", 1, KEY_UNKNOWN, 1, 0.01) == "@Btn::scan:0x1a2", "learn: unknown key uses the scancode")
+    lr = Learn()
+    lr.feed("Btn", 4, 4, 0x77, 0)
+    chk(lr.tick(0.1) is None and lr.tick(0.5) == "@Btn::scan:0x77", "learn: scancode without a key")
+    lr = Learn()
+    lr.feed("Btn", 4, 4, 0x77, 0)
+    chk(lr.feed("Btn", 1, 148, 1, 0.01) == "@Btn::key:148" and lr.tick(1.0) is None, "learn: key wins over its scancode")
+
+    chk(parse_wpctl("Volume: 0.45") == (45, False) and parse_wpctl("Volume: 0.30 [MUTED]") == (30, True), "volume readout")
+    chk(power_button_setting("sleep=on\npowerkey=suspend\n") == "suspend" and power_button_setting("") == "", "power button setting")
+    return bad
+
+
+# ---- talking to the system -----------------------------------------------------------------
+def load_rules():
+    try:
+        with open(CONF) as f:
+            return parse_conf(f.read())
+    except OSError:
+        return dict(DEFAULTS)
+
+
+def save_rules(rules):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    tmp = CONF + ".new"
+    with open(tmp, "w") as f:
+        f.write(render_conf(rules))
+    os.replace(tmp, CONF)
+
+
+def need_evdev():
+    try:
+        import evdev  # noqa: F401
+        return evdev
+    except ImportError:
+        sys.exit("aouateos-buttons: python3-evdev is missing (sudo apt install python3-evdev)")
+
+
+def eligible(dev, ecodes):
+    """Skip touchscreens and our own virtual devices: they send a lot and never hold these buttons."""
+    name = dev.name or ""
+    if "AouateOS" in name:
+        return False
+    caps = dev.capabilities()
+    if ecodes.EV_KEY not in caps and ecodes.EV_MSC not in caps:
+        return False
+    if ecodes.EV_ABS in caps and ecodes.ABS_MT_POSITION_X in [a[0] if isinstance(a, tuple) else a for a in caps[ecodes.EV_ABS]]:
+        return False
+    return True
+
+
+def open_devices(evdev, seen):
+    from evdev import ecodes
+    denied = 0
+    for path in evdev.list_devices():
+        if path in seen:
+            continue
+        try:
+            d = evdev.InputDevice(path)
+        except PermissionError:
+            denied += 1
+            seen[path] = None
+            continue
+        except OSError:
+            continue
+        seen[path] = d if eligible(d, ecodes) else None
+        if seen[path] is None:
+            d.close()
+    return denied
+
+
+def read_events(seen, timeout):
+    """Yield (device name, type, code, value) for whatever arrives within timeout seconds."""
+    import select
+    devs = {d.fd: d for d in seen.values() if d}
+    if not devs:
+        time.sleep(timeout)
+        return
+    r, _, _ = select.select(list(devs), [], [], timeout)
+    for fd in r:
+        d = devs[fd]
+        try:
+            for ev in d.read():
+                yield d.name, ev.type, ev.code, ev.value
+        except OSError as e:
+            if e.errno in (errno.ENODEV, errno.EIO):
+                for p, x in list(seen.items()):
+                    if x is d:
+                        seen[p] = None
+                        d.close()
+            else:
+                raise
+
+
+def notify(text):
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-t", "1500", "-h", "string:x-canonical-private-synchronous:aouateos-buttons",
+                        "AouateOS", text], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def show_volume():
+    if not shutil.which("wpctl"):
+        return
+    r = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], capture_output=True, text=True, check=False)
+    v = parse_wpctl(r.stdout)
+    if v:
+        notify("Volume: muted" if v[1] else f"Volume: {v[0]}%")
+
+
+def run_action(action):
+    cmds = action_commands(action)
+    if not cmds:
+        print(f"aouateos-buttons: nothing available to do '{action}'", file=sys.stderr)
+        return
+    subprocess.Popen(cmds[0], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    if action in ("volume-up", "volume-down", "mute"):
+        time.sleep(0.08)
+        show_volume()
+
+
+def sync_power_button():
+    """Make the desktop's own power-button setting agree with `aouateos-hw` (it would otherwise ask or power off)."""
+    try:
+        with open(HW_CONF) as f:
+            want = power_button_setting(f.read())
+    except OSError:
+        return
+    if want != "suspend":
+        return
+    desktop = (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
+    if "XFCE" in desktop and shutil.which("xfconf-query"):
+        subprocess.run(["xfconf-query", "-c", "xfce4-power-manager", "-p", "/xfce4-power-manager/power-button-action",
+                        "-n", "-t", "int", "-s", "1"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif "CINNAMON" in desktop and shutil.which("gsettings"):
+        subprocess.run(["gsettings", "set", "org.cinnamon.settings-daemon.plugins.power", "button-power", "suspend"],
+                       check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def volume_handled_elsewhere():
+    """Another part of the desktop already owns the volume keys: KDE, Cinnamon, or XFCE's sound plugin."""
+    desktop = (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
+    if desktop and "XFCE" not in desktop:
+        return True
+    r = subprocess.run(["pgrep", "-f", "pulseaudio-plugin|xfce4-volumed"], capture_output=True, check=False)
+    return r.returncode == 0
+
+
+def daemon():
+    evdev = need_evdev()
+    lock = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "aouateos-buttons.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0
+    sync_power_button()
+    rules = load_rules()
+    if volume_handled_elsewhere():
+        for n in ("volume-up", "volume-down", "mute"):
+            if rules.get(n) == DEFAULTS[n]:
+                rules[n] = (DEFAULTS[n][0], "none")
+    compiled = compile_rules(rules)
+    if not compiled:
+        return 0
+    seen = {}
+    last_scan = 0.0
+    warned = False
+    while True:
+        if time.time() - last_scan > 5:
+            denied = open_devices(evdev, seen)
+            if denied and not any(seen.values()) and not warned:
+                print("aouateos-buttons: no permission to read /dev/input (add yourself to the 'input' group and log in again)", file=sys.stderr)
+                warned = True
+            last_scan = time.time()
+        for dev, etype, code, value in read_events(seen, 2.0):
+            for name in matches(compiled, dev, etype, code, value):
+                run_action(compiled[name][1])
+
+
+def cmd_learn(name, action=None):
+    evdev = need_evdev()
+    name = name.lower()
+    if not re.fullmatch(r"[a-z0-9_-]{1,24}", name):
+        sys.exit("a button name is letters, digits, - or _")
+    seen = {}
+    denied = open_devices(evdev, seen)
+    if not any(seen.values()):
+        sys.exit("aouateos-buttons: can't read any input device" + (" (add yourself to the 'input' group, log out and back in)" if denied else ""))
+    print(f"Press the '{name}' button now (30 seconds)...")
+    learn = Learn()
+    end = time.time() + 30
+    spec = None
+    while time.time() < end and not spec:
+        for dev, etype, code, value in read_events(seen, 0.3):
+            spec = spec or learn.feed(dev, etype, code, value, time.time())
+        spec = spec or learn.tick(time.time())
+    if not spec:
+        sys.exit("Nothing arrived. This button may not send an event the kernel can see.\n"
+                 "Run 'aouateos-buttons events', press it, and send me the output if nothing shows up.")
+    rules = load_rules()
+    rules[name] = (spec, action or rules.get(name, ("", "none"))[1])
+    save_rules(rules)
+    print(f"Learned: {spec}\n'{name}' now does: {rules[name][1]}   (change it with: aouateos-buttons set {name} ACTION)")
+    print("It takes effect at next login, or now with: pkill -f aouateos-buttons; aouateos-buttons &")
+    return 0
+
+
+def cmd_set(name, action):
+    name = name.lower()
+    if action not in ACTIONS and not action.startswith("cmd:"):
+        sys.exit("unknown action; see: aouateos-buttons actions")
+    rules = load_rules()
+    rules[name] = (rules.get(name, ("", "none"))[0], action)
+    save_rules(rules)
+    note = "" if rules[name][0] else f"  (it still needs: aouateos-buttons learn {name})"
+    print(f"'{name}' now does: {action}{note}")
+    return 0
+
+
+def cmd_list():
+    for name, (spec, action) in sorted(load_rules().items()):
+        print(f"{name:12} {(spec or '(not learned yet)'):34} {action}")
+    return 0
+
+
+def cmd_events():
+    evdev = need_evdev()
+    seen = {}
+    open_devices(evdev, seen)
+    print("Press the buttons (20 seconds). Format: device | type code value")
+    end = time.time() + 20
+    while time.time() < end:
+        for dev, etype, code, value in read_events(seen, 0.3):
+            if etype in (1, 4) and code not in NOT_BUTTONS:
+                kind = "KEY" if etype == 1 else "SCAN"
+                print(f"{dev} | {kind} {code} ({key_name(code) or '?'}) {value}")
+    return 0
+
+
+def main(argv):
+    if not argv:
+        return daemon()
+    cmd = argv[0]
+    if cmd in ("--selftest", "selftest"):
+        return 1 if selftest() else 0
+    if cmd == "learn" and len(argv) >= 2:
+        return cmd_learn(argv[1], argv[2] if len(argv) > 2 else None)
+    if cmd == "set" and len(argv) >= 3:
+        return cmd_set(argv[1], " ".join(argv[2:]))
+    if cmd == "list":
+        return cmd_list()
+    if cmd == "actions":
+        print("\n".join(ACTIONS + ["cmd:COMMAND"]))
+        return 0
+    if cmd == "events":
+        return cmd_events()
+    print(__doc__)
+    return 0 if cmd in ("-h", "--help", "help") else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

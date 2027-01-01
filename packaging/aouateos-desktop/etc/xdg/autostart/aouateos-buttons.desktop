@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS hardware buttons
+Comment=Volume, keyboard (3 dots) and P1/P2 buttons on tablets
+Exec=/usr/bin/aouateos-buttons
+X-GNOME-Autostart-Delay=3
+NoDisplay=true

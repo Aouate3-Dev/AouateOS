@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS sound applet
+Comment=Adds the volume applet to the XFCE panel
+Exec=/usr/lib/aouateos/panel-sound.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-Delay=9
+NoDisplay=true

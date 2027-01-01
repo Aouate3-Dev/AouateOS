@@ -327,6 +327,7 @@ if [ "$PROFILE" = desktop ]; then
     check "Calibration in menu"      "test -e /usr/local/share/applications/aouateos-touch-calibrate.desktop"
     check "Calibration helper packaged" "test -x /usr/lib/aouateos/touch-save && test -x /usr/bin/aouateos-touch-calibrate"
     check "Update notifier installed" "test -x /usr/bin/aouateos-update-tray && python3 /usr/bin/aouateos-update-tray --selftest >/dev/null && python3 -c 'import gi' && test -e /etc/xdg/autostart/aouateos-update-tray.desktop"
+    check "Hardware buttons and sound applet installed" "test -x /usr/bin/aouateos-buttons && python3 /usr/bin/aouateos-buttons --selftest >/dev/null && test -e /etc/xdg/autostart/aouateos-buttons.desktop && test -x /usr/lib/aouateos/panel-sound.sh && test -e /etc/xdg/autostart/aouateos-panel-sound.desktop"
     check "Keyboard toggle and panel button installed" "test -x /usr/bin/aouateos-osk && test -x /usr/lib/aouateos/osk-button.sh && test -e /etc/aouateos/touch-kit"
     check "Long-press service enabled and running" "systemctl is-enabled aouateos-longpress.service && systemctl is-active aouateos-longpress.service && python3 -c 'import evdev'"
     check "Steam firewall preset"    "test -e /etc/aouateos/firewall.d/steam.nft"

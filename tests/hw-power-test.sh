@@ -36,6 +36,15 @@ chk "charge limit off" '[ "$(cat "$T/ps/BAT0/charge_control_end_threshold")" = 1
 chk "bad limit rejected" '! "$S" set chargelimit 20 2>/dev/null && ! "$S" set chargelimit 8x 2>/dev/null'
 rm "$T/ps/BAT0/charge_control_end_threshold"
 chk "no limit support is reported" '! "$S" set chargelimit 80 2>/dev/null'
+"$S" set tablet on
+out=$("$S" status)
+chk "tablet preset" '[[ $out == *"tablet=on"* && $out == *"powerkey=suspend"* && $out == *"sleep=on"* && $out == *"lid=suspend"* ]]'
+chk "logind suspends on the power button" 'grep -q "HandlePowerKey=suspend" "$T/logind.conf"'
+"$S" set sleep off
+chk "no sleep: power button falls back to power off" 'grep -q "HandlePowerKey=poweroff" "$T/logind.conf"'
+chk "suspend key refused while sleep is off" '! "$S" set powerkey suspend 2>/dev/null'
+"$S" set tablet off
+out=$("$S" status); chk "tablet preset off" '[[ $out == *"tablet=off"* && $out == *"powerkey=poweroff"* ]]'
 "$S" set laptop off
 out=$("$S" status)
 chk "laptop mode off" '[[ $out == *"laptopmode=off"* && $out == *"sleep=off"* && $out == *"wifisave=off"* ]]'

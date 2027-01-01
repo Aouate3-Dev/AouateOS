@@ -135,6 +135,20 @@ systemctl restart aouateos-longpress.service 2>/dev/null || true
 install -D -m 0644 /usr/share/aouateos/touch/aouateos-keyboard.desktop \
     /usr/local/share/applications/aouateos-keyboard.desktop
 
+# A touchscreen with a battery is a tablet: the power button puts it to sleep (and closing it, if
+# it has a lid), with battery-friendly settings. Only set once; change it later with
+# "aouateos-hw set tablet off" or the panel's Settings page.
+if has_touchscreen && ls /sys/class/power_supply/BAT* >/dev/null 2>&1 && command -v aouateos-hw >/dev/null 2>&1 \
+        && ! grep -qs '^tablet=' /etc/aouateos/hw.conf; then
+    aouateos-hw set tablet on && log "tablet detected: the power button now sleeps the machine"
+fi
+
+# The hardware-button helper (volume, "3 dots" and P1 buttons) reads /dev/input as the person who
+# is logged in, so administrators get the "input" group.
+for u in $(getent group sudo admins 2>/dev/null | cut -d: -f4 | tr ',' ' '); do
+    id -u "$u" >/dev/null 2>&1 && usermod -aG input "$u" 2>/dev/null || true
+done
+
 # Show "Touchscreen calibration" in the menu only on touch installs.
 install -D -m 0644 /usr/share/aouateos/touch/aouateos-touch-calibrate.desktop \
     /usr/local/share/applications/aouateos-touch-calibrate.desktop

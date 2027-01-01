@@ -188,6 +188,23 @@ The stable channel needs the public update key at `/etc/aouateos/update-key.pem`
 curl -fsSL https://raw.githubusercontent.com/Aouate3-Dev/AouateOS/main/scripts/upgrade-this-machine.sh | sudo bash
 ```
 
+**Tablet buttons and sleep.** On a touchscreen machine with a battery, first boot switches on the
+tablet power preset: the power button puts it to sleep, with battery-friendly settings
+(`sudo aouateos-hw set tablet off` undoes it; `aouateos-hw set powerkey suspend|poweroff|ignore` changes just
+the button). The XFCE panel gets a sound applet (volume keys work through it). Extra hardware
+buttons are handled by `aouateos-buttons`, started at login:
+
+```
+aouateos-buttons learn menu      # press the "3 dots" button when asked; it then shows/hides the keyboard
+aouateos-buttons learn p1        # press P1, then choose what it does:
+aouateos-buttons set p1 screenshot        # or lock, sleep, keyboard, cmd:ANY COMMAND
+aouateos-buttons list            # what every button does now
+aouateos-buttons events          # show raw presses for 20 seconds (for bug reports)
+```
+
+It needs the `input` group (administrators get it at first boot; log out and in once). A button that
+the kernel never reports (some vendor buttons need a driver) can't be learned.
+
 **Update notifier (panel icon).** On a desktop, administrators get a small icon in the panel
 (`aouateos-update-tray`, started at login). About 90 seconds after login and every 30 minutes
 (`INTERVAL_MIN` in `~/.config/aouateos/update-tray.conf`) it runs `aouateos-autoupdate check`.
