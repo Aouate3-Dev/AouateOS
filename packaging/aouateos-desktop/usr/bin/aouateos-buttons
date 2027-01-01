@@ -8,6 +8,7 @@ you have set up. Out of the box:
   menu   (the "3 dots" button)     show or hide the on-screen keyboard  -- after `learn menu`
   p1 / p2                          whatever you choose                  -- after `learn p1`
 
+  aouateos-buttons gui             a settings window (also in the menu: "Hardware buttons")
   aouateos-buttons learn NAME      press the button when asked; it is remembered
   aouateos-buttons set NAME ACTION change what a button does
   aouateos-buttons list            what every button does now
@@ -28,6 +29,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "aouateos", "buttons.conf")
@@ -186,6 +188,40 @@ class Learn:
         return None
 
 
+FRIENDLY = {"volume-up": "Volume up", "volume-down": "Volume down", "mute": "Mute", "menu": "Menu (the 3 dots button)",
+            "p1": "P1", "p2": "P2"}
+ACTION_LABELS = {"keyboard": "Show or hide the on-screen keyboard", "volume-up": "Volume up", "volume-down": "Volume down",
+                 "mute": "Mute", "screenshot": "Take a screenshot", "lock": "Lock the screen", "sleep": "Sleep", "none": "Nothing"}
+
+
+def spec_text(spec):
+    """A learned button in words: 'Getac Buttons: KEY_PROG1' (or 'not learned yet')."""
+    p = parse_spec(spec)
+    if not p:
+        return "not learned yet"
+    dev, kind, num = p
+    what = (key_name(num) or f"key {num}") if kind == "key" else f"scancode {hex(num)}"
+    return f"{dev}: {what}" if dev else what
+
+
+def row_model(rules):
+    """One row per button for the settings window: (name, label, spec text, action kind, command text).
+    kind is a known action, or 'cmd'."""
+    rows = []
+    for name in sorted(rules, key=lambda n: (n not in FRIENDLY, list(FRIENDLY).index(n) if n in FRIENDLY else 0, n)):
+        spec, action = rules[name]
+        if action.startswith("cmd:"):
+            kind, cmd = "cmd", action[4:].strip()
+        else:
+            kind, cmd = (action if action in ACTIONS else "none"), ""
+        rows.append((name, FRIENDLY.get(name, name), spec_text(spec), kind, cmd))
+    return rows
+
+
+def action_from_row(kind, cmd):
+    return f"cmd:{cmd.strip()}" if kind == "cmd" and cmd.strip() else ("none" if kind == "cmd" else kind)
+
+
 def parse_wpctl(text):
     """'Volume: 0.45 [MUTED]' -> (45, True)."""
     m = re.search(r"Volume:\s*([0-9.]+)(\s*\[MUTED\])?", text or "")
@@ -295,6 +331,11 @@ def selftest():
     lr.feed("Btn", 4, 4, 0x77, 0)
     chk(lr.feed("Btn", 1, 148, 1, 0.01) == "@Btn::key:148" and lr.tick(1.0) is None, "learn: key wins over its scancode")
 
+    rm = row_model(parse_conf("menu = @Getac Buttons::key:148 | keyboard\np1 = | cmd:xfce4-terminal\nextra = key:150 | lock\n"))
+    chk([r[0] for r in rm][:3] == ["volume-up", "volume-down", "mute"] and [r[0] for r in rm][-1] == "extra", "rows: known buttons first, custom last")
+    chk(dict((r[0], r[1:]) for r in rm)["menu"] == ("Menu (the 3 dots button)", "Getac Buttons: KEY_PROG1", "keyboard", ""), "rows: a learned button")
+    chk(dict((r[0], r[1:]) for r in rm)["p1"] == ("P1", "not learned yet", "cmd", "xfce4-terminal"), "rows: a command action")
+    chk(action_from_row("cmd", " echo hi ") == "cmd:echo hi" and action_from_row("cmd", "") == "none" and action_from_row("lock", "") == "lock", "row back to an action")
     chk(parse_wpctl("Volume: 0.45") == (45, False) and parse_wpctl("Volume: 0.30 [MUTED]") == (30, True), "volume readout")
     chk(power_button_setting("sleep=on\npowerkey=suspend\n") == "suspend" and power_button_setting("") == "", "power button setting")
     chk(hw_value("tablet=on\nsleep=on\n", "tablet") == "on" and hw_value("x=1", "tablet") == "", "hw config value")
@@ -486,6 +527,18 @@ def daemon():
                 run_action(compiled[name][1])
 
 
+def wait_for_button(seen, read, timeout=30, stop=lambda: False):
+    """Wait for a hardware button press; returns its spec, or None after the timeout or a stop."""
+    learn = Learn()
+    end = time.time() + timeout
+    spec = None
+    while time.time() < end and not spec and not stop():
+        for dev, etype, code, value in read(seen, 0.3):
+            spec = spec or learn.feed(dev, etype, code, value, time.time())
+        spec = spec or learn.tick(time.time())
+    return spec
+
+
 def cmd_learn(name, action=None):
     evdev = need_evdev()
     name = name.lower()
@@ -496,13 +549,7 @@ def cmd_learn(name, action=None):
     if not any(seen.values()):
         sys.exit("aouateos-buttons: can't read any input device" + (" (add yourself to the 'input' group, log out and back in)" if denied else ""))
     print(f"Press the '{name}' button now (30 seconds)...")
-    learn = Learn()
-    end = time.time() + 30
-    spec = None
-    while time.time() < end and not spec:
-        for dev, etype, code, value in read_events(seen, 0.3):
-            spec = spec or learn.feed(dev, etype, code, value, time.time())
-        spec = spec or learn.tick(time.time())
+    spec = wait_for_button(seen, read_events)
     if not spec:
         sys.exit("Nothing arrived. This button may not send an event the kernel can see.\n"
                  "Run 'aouateos-buttons events', press it, and send me the output if nothing shows up.")
@@ -511,6 +558,124 @@ def cmd_learn(name, action=None):
     save_rules(rules)
     print(f"Learned: {spec}\n'{name}' now does: {rules[name][1]}   (change it with: aouateos-buttons set {name} ACTION)")
     print("It takes effect at next login, or now with: pkill -f aouateos-buttons; aouateos-buttons &")
+    return 0
+
+
+def restart_daemon():
+    me = os.getpid()
+    r = subprocess.run(["pgrep", "-f", r"aouateos-buttons( daemon)?$"], capture_output=True, text=True, check=False)
+    for pid in r.stdout.split():
+        if pid.isdigit() and int(pid) != me:
+            try:
+                os.kill(int(pid), 15)
+            except OSError:
+                pass
+    time.sleep(0.3)
+    subprocess.Popen([os.path.abspath(sys.argv[0]), "daemon"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def gui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+    evdev = need_evdev()
+    rules = load_rules()
+    rows = {}     # name -> dict(spec=..., label=Gtk.Label, combo=..., entry=...)
+    kinds = ACTIONS + ["cmd"]
+
+    win = Gtk.Window(title="Hardware buttons")
+    win.set_default_size(700, 10)
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
+    win.add(outer)
+    intro = Gtk.Label(xalign=0, wrap=True, label="Pick what each button on the device does. For a button that isn't learned yet, "
+                      "press Learn and then press that button. Changes apply when you press Save.")
+    outer.pack_start(intro, False, False, 0)
+    grid = Gtk.Grid(column_spacing=12, row_spacing=10)
+    outer.pack_start(grid, False, False, 0)
+    status = Gtk.Label(xalign=0)
+    outer.pack_start(status, False, False, 0)
+
+    def learn_clicked(_b, name):
+        seen = {}
+        denied = open_devices(evdev, seen)
+        if not any(seen.values()):
+            status.set_text("Can't read the input devices" + (": add yourself to the 'input' group, then log out and back in." if denied else "."))
+            return
+        dlg = Gtk.MessageDialog(transient_for=win, message_type=Gtk.MessageType.INFO, text=f"Press the button for: {FRIENDLY.get(name, name)}")
+        dlg.format_secondary_text("Waiting up to 30 seconds...")
+        dlg.add_button("Cancel", 1)
+        cancelled = {"v": False}
+
+        def on_response(_d, _r):
+            cancelled["v"] = True
+            dlg.destroy()
+        dlg.connect("response", on_response)
+        dlg.show()
+
+        def work():
+            spec = wait_for_button(seen, read_events, 30, lambda: cancelled["v"])
+            GLib.idle_add(done, spec)
+
+        def done(spec):
+            if cancelled["v"] and not spec:
+                return False
+            cancelled["v"] = True
+            dlg.destroy()
+            if spec:
+                rows[name]["spec"] = spec
+                rows[name]["label"].set_text(spec_text(spec))
+                status.set_text(f"Learned the {FRIENDLY.get(name, name)} button. Press Save to use it.")
+            else:
+                status.set_text("Nothing arrived from that button. Run 'aouateos-buttons events' in a terminal and press it to see if Linux gets anything.")
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_entry(combo, entry):
+        entry.set_visible(combo.get_active_text() == "Run a command...")
+
+    r = 0
+    for name, label, stext, kind, cmd in row_model(rules):
+        grid.attach(Gtk.Label(label=label, xalign=0), 0, r, 1, 1)
+        sp = Gtk.Label(label=stext, xalign=0)
+        sp.set_hexpand(True)
+        grid.attach(sp, 1, r, 1, 1)
+        lb = Gtk.Button(label="Learn")
+        lb.connect("clicked", learn_clicked, name)
+        grid.attach(lb, 2, r, 1, 1)
+        combo = Gtk.ComboBoxText()
+        for k in kinds:
+            combo.append_text("Run a command..." if k == "cmd" else ACTION_LABELS[k])
+        combo.set_active(kinds.index(kind))
+        grid.attach(combo, 3, r, 1, 1)
+        entry = Gtk.Entry(text=cmd, placeholder_text="command to run", no_show_all=True)
+        entry.set_visible(kind == "cmd")
+        combo.connect("changed", show_entry, entry)
+        grid.attach(entry, 3, r + 1, 1, 1)
+        rows[name] = {"spec": rules[name][0], "label": sp, "combo": combo, "entry": entry}
+        r += 2
+
+    def save_clicked(_b):
+        new = {}
+        for name, w in rows.items():
+            kind = kinds[w["combo"].get_active()]
+            new[name] = (w["spec"], action_from_row(kind, w["entry"].get_text()))
+        save_rules(new)
+        restart_daemon()
+        status.set_text("Saved. The buttons use the new settings now.")
+
+    bar = Gtk.Box(spacing=8)
+    save = Gtk.Button(label="Save")
+    save.get_style_context().add_class("suggested-action")
+    save.connect("clicked", save_clicked)
+    close = Gtk.Button(label="Close")
+    close.connect("clicked", lambda *_: Gtk.main_quit())
+    bar.pack_end(save, False, False, 0)
+    bar.pack_end(close, False, False, 0)
+    outer.pack_start(bar, False, False, 0)
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    win.show_all()
+    Gtk.main()
     return 0
 
 
@@ -546,10 +711,29 @@ def cmd_events():
     return 0
 
 
+def run_gui():
+    try:
+        return gui()
+    except (ImportError, ValueError):
+        print("aouateos-buttons: the settings window needs python3-gi (sudo apt install python3-gi gir1.2-gtk-3.0)", file=sys.stderr)
+        return 1
+    except Exception:  # noqa: BLE001 - say what went wrong instead of closing silently
+        import traceback
+        traceback.print_exc()
+        return 1
+
+
 def main(argv):
     if not argv:
+        # Started by the session (no terminal): run quietly. Typed in a terminal: open the settings.
+        if sys.stdout.isatty() and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return run_gui()
         return daemon()
     cmd = argv[0]
+    if cmd == "daemon":
+        return daemon()
+    if cmd == "gui":
+        return run_gui()
     if cmd in ("--selftest", "selftest"):
         return 1 if selftest() else 0
     if cmd == "learn" and len(argv) >= 2:

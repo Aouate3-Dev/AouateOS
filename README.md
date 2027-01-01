@@ -197,6 +197,9 @@ desktop's power settings (`aouateos-power-menu`). On a tablet, the first login a
 for battery use (change them in the desktop's power settings). Extra hardware
 buttons are handled by `aouateos-buttons`, started at login:
 
+Easiest: open **Hardware buttons** from the menu (or type `aouateos-buttons` in a terminal). Each button has a
+Learn button and a list of actions. The same from the command line:
+
 ```
 aouateos-buttons learn menu      # press the "3 dots" button when asked; it then shows/hides the keyboard
 aouateos-buttons learn p1        # press P1, then choose what it does:

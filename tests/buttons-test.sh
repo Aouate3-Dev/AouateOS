@@ -21,8 +21,9 @@ python3 "$B" bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok "unknown command is an er
 
 out=$(python3 packaging/aouateos-desktop/usr/bin/aouateos-power-menu --selftest 2>&1) && ok "power menu logic" || no "power menu logic: $out"
 f=packaging/aouateos-desktop/etc/xdg/autostart/aouateos-buttons.desktop
-grep -q '^Exec=/usr/bin/aouateos-buttons' "$f" && ok "starts at login" || no "autostart entry"
+grep -q '^Exec=/usr/bin/aouateos-buttons daemon' "$f" && ok "starts at login" || no "autostart entry"
 grep -q 'xfce4-pulseaudio-plugin' packaging/aouateos-desktop/usr/lib/aouateos/firstboot.d/60-desktop.sh && grep -q 'xfce4-pulseaudio-plugin' updater/update.sh && ok "sound applet package installed on new and old installs" || no "sound applet package"
 grep -q 'aouateos-hw set tablet on' packaging/aouateos-desktop/usr/lib/aouateos/firstboot.d/64-touch.sh && ok "tablet preset applied on touchscreen installs" || no "tablet preset hook"
 [ -f packaging/aouateos-desktop/etc/xdg/autostart/aouateos-panel-power.desktop ] && [ -x packaging/aouateos-desktop/usr/lib/aouateos/panel-power.sh ] && ok "power button autostart" || no "power button autostart"
+grep -q "^Exec=/usr/bin/aouateos-buttons gui" packaging/aouateos-desktop/usr/share/applications/aouateos-buttons.desktop && ok "settings window is in the menu" || no "menu entry"
 exit "$fail"

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Hardware buttons
+Comment=Set what the volume, 3-dots and P1/P2 buttons do
+Exec=/usr/bin/aouateos-buttons gui
+Icon=input-keyboard
+Terminal=false
+Categories=Settings;HardwareSettings;
