@@ -31,4 +31,11 @@ pamrun "$me" "not-a-pin-password" && no "password accepted as PIN" || ok "a norm
 pamrun nobody 4815 && no "someone else's PIN accepted" || ok "no PIN for another user"
 for _ in 1 2 3 4 5; do pamrun "$me" 0000 >/dev/null; done
 pamrun "$me" 4815 && no "accepted while locked" || ok "locked after five wrong tries"
+# the window hands the PIN over on stdin (as root in CI; AOUATEOS_* keep it in the temp dir)
+export AOUATEOS_PAM_DIR=$T/pam; mkdir -p "$T/pam"
+if [ "$(id -u)" = 0 ]; then
+    echo 1234 | python3 "$S" set-stdin nobody >/dev/null 2>&1 && no "weak PIN accepted from the window" || ok "window path refuses a weak PIN"
+    echo 90817 | python3 "$S" set-stdin nobody >/dev/null 2>&1 && ok "window path sets a PIN" || no "window path failed"
+fi
+[ -f packaging/aouateos-base/usr/share/applications/aouateos-pin.desktop ] || [ -f "$ROOT/packaging/aouateos-base/usr/share/applications/aouateos-pin.desktop" ] && ok "menu entry exists" || no "menu entry"
 exit $fail

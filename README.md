@@ -866,6 +866,9 @@ screen attached) and an optional Sunshine host for Moonlight.
 
 A 4 to 8 digit PIN instead of typing the whole password at the login screen and the lock screen:
 
+Easiest: open **Login PIN** from the app menu (or run `aouateos-pin gui`): two boxes, a Set PIN button and a
+Remove PIN button. From a terminal:
+
 ```
 sudo aouateos-pin set          # choose it (asked twice)
 aouateos-pin status

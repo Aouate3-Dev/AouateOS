@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """aouateos-pin - a 4 to 8 digit PIN for the login screen and the lock screen of this machine.
 
+  aouateos-pin gui                 a window to set or remove your PIN (also in the menu: "Login PIN")
   sudo aouateos-pin set [USER]     choose a PIN (asked twice)
   sudo aouateos-pin remove [USER]  go back to the password only
   aouateos-pin status              who has a PIN, and whether it is locked
@@ -232,17 +233,20 @@ def target_user(args):
     return u
 
 
-def cmd_set(args):
+def cmd_set(args, from_stdin=False):
     need_root()
     allow_weak = "--allow-weak" in args
     args = [a for a in args if a != "--allow-weak"]
     user = target_user(args)
-    pin = getpass.getpass(f"New PIN for {user} (4 to 8 digits): ")
+    if from_stdin:      # the settings window sends the PIN on standard input (it already checked both boxes match)
+        pin = sys.stdin.readline().strip()
+    else:
+        pin = getpass.getpass(f"New PIN for {user} (4 to 8 digits): ")
     if not PIN_RE.match(pin):
         sys.exit("aouateos-pin: a PIN is 4 to 8 digits, nothing else")
     if weak(pin) and not allow_weak:
         sys.exit("aouateos-pin: too easy to guess (repeats or a straight run). Pick another, or add --allow-weak")
-    if getpass.getpass("Again: ") != pin:
+    if not from_stdin and getpass.getpass("Again: ") != pin:
         sys.exit("aouateos-pin: the two didn't match")
     set_pin(user, pin)
     os.system("systemctl enable --now aouateos-pin.socket >/dev/null 2>&1")
@@ -280,6 +284,99 @@ def cmd_status():
     return 0
 
 
+def row_text(status_out, user):
+    """One line for the window: what this user's PIN is like now."""
+    for ln in status_out.splitlines():
+        if ln.startswith(f"user={user} "):
+            return "You have a PIN set" + (" (locked for a few minutes after wrong tries)" if "locked=yes" in ln else ".")
+    return "No PIN set yet. Your password is used."
+
+
+def gui():
+    import subprocess
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    me = getpass.getuser()
+    win = Gtk.Window(title="Login PIN")
+    win.set_default_size(420, 10)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
+    win.add(box)
+    box.pack_start(Gtk.Label(xalign=0, wrap=True, label="Sign in and unlock this screen with a short PIN (4 to 8 digits) "
+                   "instead of your password. It works only on this computer's own login and lock screens; "
+                   "ssh, sudo and the web panel still need the password."), False, False, 0)
+    status = Gtk.Label(xalign=0)
+    box.pack_start(status, False, False, 0)
+    entries = []
+    for label in ("New PIN", "Type it again"):
+        row = Gtk.Box(spacing=8)
+        row.pack_start(Gtk.Label(label=label, xalign=0, width_chars=14), False, False, 0)
+        e = Gtk.Entry(visibility=False, max_length=8, input_purpose=Gtk.InputPurpose.DIGITS, activates_default=True)
+        row.pack_start(e, True, True, 0)
+        box.pack_start(row, False, False, 0)
+        entries.append(e)
+    msg = Gtk.Label(xalign=0, wrap=True)
+    box.pack_start(msg, False, False, 0)
+
+    def refresh():
+        out = subprocess.run([sys.argv[0] if sys.argv[0].endswith("aouateos-pin") else "/usr/sbin/aouateos-pin", "status"],
+                             capture_output=True, text=True, check=False).stdout
+        status.set_text(row_text(out, me))
+
+    def run(args, stdin=None):
+        r = subprocess.run(["pkexec", "/usr/sbin/aouateos-pin"] + args + [me], input=stdin, capture_output=True, text=True, check=False)
+        return r.returncode == 0, (r.stderr or r.stdout).strip().splitlines()[-1:] or [""]
+
+    def set_clicked(_b):
+        a, b = entries[0].get_text(), entries[1].get_text()
+        if not PIN_RE.match(a):
+            msg.set_text("A PIN is 4 to 8 digits, nothing else.")
+        elif a != b:
+            msg.set_text("The two boxes don't match.")
+        elif weak(a):
+            msg.set_text("Too easy to guess (1111, 1234...). Pick something less obvious.")
+        else:
+            ok, last = run(["set-stdin"], a + "\n")
+            msg.set_text("PIN set. Use it at the login and lock screens." if ok else "Couldn't set it: " + last[0])
+            if ok:
+                for e in entries:
+                    e.set_text("")
+        refresh()
+
+    def remove_clicked(_b):
+        ok, last = run(["remove"])
+        msg.set_text("PIN removed. Your password is used." if ok else "Couldn't remove it: " + last[0])
+        refresh()
+
+    bar = Gtk.Box(spacing=8)
+    setb = Gtk.Button(label="Set PIN")
+    setb.set_can_default(True)
+    setb.get_style_context().add_class("suggested-action")
+    setb.connect("clicked", set_clicked)
+    rem = Gtk.Button(label="Remove PIN")
+    rem.connect("clicked", remove_clicked)
+    close = Gtk.Button(label="Close")
+    close.connect("clicked", lambda *_: Gtk.main_quit())
+    bar.pack_start(rem, False, False, 0)
+    bar.pack_end(setb, False, False, 0)
+    bar.pack_end(close, False, False, 0)
+    box.pack_start(bar, False, False, 0)
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    win.show_all()
+    setb.grab_default()
+    refresh()
+    Gtk.main()
+    return 0
+
+
+def run_gui():
+    try:
+        return gui()
+    except (ImportError, ValueError):
+        print("aouateos-pin: the window needs python3-gi (sudo apt install python3-gi gir1.2-gtk-3.0)", file=sys.stderr)
+        return 1
+
+
 def selftest():
     import tempfile
     global DIR, PAMDIR
@@ -307,6 +404,8 @@ def selftest():
         chk(verify("chris", "4815", now + 1) == "locked", "locked after too many wrong tries")
         chk(verify("chris", "4815", now + LOCK_SECONDS + 5) == "ok", "unlocks after the wait")
         chk(read_state("chris")[0] == 0, "counter resets on success")
+        chk(row_text("user=chris pin=set locked=no\n", "chris").startswith("You have a PIN") and "locked" in row_text("user=chris pin=set locked=yes", "chris")
+            and row_text("pin=none", "chris").startswith("No PIN"), "window status text")
         # PAM lines
         open(os.path.join(PAMDIR, "lightdm"), "w").write("#%PAM-1.0\nauth requisite pam_nologin.so\n@include common-auth\n")
         open(os.path.join(PAMDIR, "sshd"), "w").write("@include common-auth\n")
@@ -331,8 +430,12 @@ def main(argv):
         return cmd_pam()
     if c == "serve":
         return cmd_serve()
+    if c == "gui":
+        return run_gui()
     if c == "set":
         return cmd_set(a)
+    if c == "set-stdin":
+        return cmd_set(a, from_stdin=True)
     if c == "remove":
         return cmd_remove(a)
     if c == "status":

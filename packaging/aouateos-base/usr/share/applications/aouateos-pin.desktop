@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Login PIN
+Comment=Sign in and unlock with a short PIN instead of your password
+Exec=/usr/sbin/aouateos-pin gui
+Icon=dialog-password
+Terminal=false
+Categories=Settings;Security;
