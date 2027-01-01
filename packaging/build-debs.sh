@@ -30,9 +30,12 @@ for dir in "$ROOT"/packaging/*/; do
             -o "$stage/usr/sbin/$DISTRO_ID-panel" .)
     fi
 
-    # Deterministic permissions: dirs 755, files 644, executables 755.
+    # Deterministic permissions: dirs 755, files 644, executables 755. A file that is executable in
+    # the source tree stays executable (so a new script can't be shipped without its x bit).
+    mapfile -t was_exec < <(cd "$stage" && find . -type f -perm /111)
     find "$stage" -type d -exec chmod 0755 {} +
     find "$stage" -type f -exec chmod 0644 {} +
+    for exe in "${was_exec[@]}"; do chmod 0755 "$stage/$exe"; done
     for exe in "$stage"/usr/sbin/* "$stage"/usr/bin/* \
                "$stage"/usr/lib/"$DISTRO_ID"/firstboot.d/* \
                "$stage"/usr/lib/"$DISTRO_ID"/*.sh \

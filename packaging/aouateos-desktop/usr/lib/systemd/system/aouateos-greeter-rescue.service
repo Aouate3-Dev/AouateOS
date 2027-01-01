@@ -1,0 +1,6 @@
+[Unit]
+Description=Switch back to the standard login screen after a LightDM failure
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/aouateos/greeter/rescue.sh

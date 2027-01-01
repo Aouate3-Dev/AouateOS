@@ -29,12 +29,15 @@ import pwd
 import re
 import socket
 import struct
+import subprocess
 import sys
 import time
 
 DIR = os.environ.get("AOUATEOS_PIN_DIR", "/var/lib/aouateos/pin")
 PAMDIR = os.environ.get("AOUATEOS_PAM_DIR", "/etc/pam.d")
 PIN_USERS = os.environ.get("AOUATEOS_PIN_USERS", "/etc/aouateos/pin-users")
+RESCUED = os.environ.get("AOUATEOS_GREETER_RESCUED", "/var/lib/aouateos/greeter-rescued")
+WRAPPER = os.environ.get("AOUATEOS_GREETER_WRAP", "/usr/lib/aouateos/greeter/greeter-wrap")
 LIGHTDM_CONF = os.environ.get("AOUATEOS_LIGHTDM_CONF", "/etc/lightdm/lightdm.conf.d/45-aouateos-greeter.conf")
 XGREETER = os.environ.get("AOUATEOS_XGREETER", "/usr/share/xgreeters/aouateos-greeter.desktop")
 SOCK = os.environ.get("AOUATEOS_PIN_SOCK", "/run/aouateos-pin.sock")
@@ -156,6 +159,26 @@ def greeter_available():
         return False
     return os.environ.get("AOUATEOS_GREETER_FORCE") == "1" or bool(
         glob.glob("/usr/lib/*/girepository-1.0/LightDM-1.typelib") or glob.glob("/usr/lib/girepository-1.0/LightDM-1.typelib"))
+
+
+def greeter_problem():
+    """Why the PIN login screen can't be trusted on this machine, or None. LightDM runs it as the
+    'lightdm' user, so check it the same way, before it is ever switched on."""
+    if os.environ.get("AOUATEOS_GREETER_FORCE") == "1":
+        return None
+    if not greeter_available():
+        return "it isn't installed (sudo apt install gir1.2-lightdm-1 python3-gi, then run the updater)"
+    run = ["runuser", "-u", "lightdm", "--"]
+    try:
+        if subprocess.run(run + ["test", "-x", WRAPPER], check=False).returncode != 0:
+            return "the login user 'lightdm' can't run " + WRAPPER
+        r = subprocess.run(run + ["python3", "-c", "import gi; gi.require_version('LightDM','1'); gi.require_version('Gtk','3.0')"],
+                           capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            return "its Python libraries are missing or broken: " + (r.stderr.strip().splitlines() or ["?"])[-1]
+    except OSError as e:
+        return str(e)
+    return None
 
 
 def greeter_on():
@@ -288,13 +311,17 @@ def cmd_set(args, from_stdin=False):
     set_pin(user, pin)
     os.system("systemctl enable --now aouateos-pin.socket >/dev/null 2>&1")
     svcs = pam_enable()
-    if greeter_available():
+    problem = greeter_problem()
+    if os.path.exists(RESCUED):
+        print("The PIN login screen was switched off after it failed once; leaving it off.")
+        print("(Try again with: sudo aouateos-pin greeter on.) Meanwhile the PIN works in the normal password box.")
+    elif problem is None:
         greeter_on()
         print("The login screen now has a PIN pad (with a 'Use password instead' button). It shows up the next time the")
-        print("login screen appears: log out, or lock the screen.")
+        print("login screen appears: log out, or lock the screen. If it ever fails, the old screen comes back by itself.")
     else:
-        print("The new login screen with the PIN pad isn't installed yet (sudo apt install gir1.2-lightdm-1 python3-gi);")
-        print("until then the PIN can still be typed into the normal password box.")
+        print(f"The PIN login screen stays off: {problem}.")
+        print("Until then the PIN can still be typed into the normal password box.")
     print(f"PIN set for {user}. Type it in the password box at the login screen and the lock screen.")
     print("Where it works: " + (", ".join(svcs) if svcs else "nowhere yet (no supported login screen found)"))
     print("It does not work for ssh, sudo or the web panel: those keep using the password.")
@@ -321,7 +348,8 @@ def cmd_remove(args):
 def cmd_status():
     users = users_with_pin()
     print("screens=" + (",".join(pam_active()) or "none"))
-    print("greeter=" + ("on" if os.path.exists(LIGHTDM_CONF) else "off") + (" (installed)" if greeter_available() else " (not installed)"))
+    print("greeter=" + ("on" if os.path.exists(LIGHTDM_CONF) else "off") + (" (installed)" if greeter_available() else " (not installed)")
+          + (" (switched off after a failure)" if os.path.exists(RESCUED) else ""))
     for u in users:
         fails, last = read_state(u)
         locked = fails >= MAX_FAILS and time.time() - last < LOCK_SECONDS
@@ -501,8 +529,15 @@ def main(argv):
     if c == "greeter":
         need_root()
         if a[:1] == ["on"]:
-            if not greeter_available():
-                sys.exit("aouateos-pin: the PIN login screen isn't installed (sudo apt install gir1.2-lightdm-1 python3-gi)")
+            if "--auto" in a and os.path.exists(RESCUED):
+                return 0                  # the updater doesn't switch a screen back on that already failed
+            problem = greeter_problem()
+            if problem:
+                sys.exit(f"aouateos-pin: not switching it on: {problem}")
+            try:
+                os.remove(RESCUED)
+            except OSError:
+                pass
             greeter_on()
             print("PIN login screen on (shows up next time the login screen appears)")
         elif a[:1] == ["off"]:

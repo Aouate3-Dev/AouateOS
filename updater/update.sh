@@ -153,7 +153,7 @@ if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s lightdm >/dev/null 2>&1; 
     /usr/lib/aouateos/use-slick-greeter.sh || true
     # The PIN login screen: switch it on again when someone already has a PIN (the new files just arrived).
     if [ -s /etc/aouateos/pin-users ] && command -v aouateos-pin >/dev/null 2>&1; then
-        aouateos-pin greeter on >/dev/null 2>&1 || true
+        aouateos-pin greeter on --auto >/dev/null 2>&1 || true
     fi
 fi
 

@@ -40,4 +40,11 @@ run "$T/crash" | grep -q FALLBACK-RAN && ok "a crashing greeter falls back" || n
 run "$T/good" | grep -q FALLBACK-RAN && no "fell back although the greeter was fine" || ok "a working greeter is left alone"
 run "$T/hang" 2 | grep -q FALLBACK-RAN && ok "a greeter that never shows a window falls back" || no "hang fallback"
 [ -f "$ROOT/packaging/aouateos-desktop/usr/share/xgreeters/aouateos-greeter.desktop" ] && grep -q "^Exec=/usr/lib/aouateos/greeter/greeter-wrap" "$ROOT/packaging/aouateos-desktop/usr/share/xgreeters/aouateos-greeter.desktop" && ok "greeter registered with LightDM" || no "xgreeters file"
+# rescue: a failed LightDM with the PIN screen on switches it off and leaves a note
+mkdir -p "$T/l"; echo x > "$T/l/45.conf"
+AOUATEOS_LIGHTDM_CONF=$T/l/45.conf AOUATEOS_GREETER_RESCUED=$T/rescued AOUATEOS_NO_SYSTEMCTL=1 sh "$G/rescue.sh"
+[ ! -e "$T/l/45.conf" ] && [ -s "$T/rescued" ] && ok "rescue switches the PIN screen off after a failure" || no "rescue"
+rm -f "$T/rescued"; AOUATEOS_LIGHTDM_CONF=$T/l/45.conf AOUATEOS_GREETER_RESCUED=$T/rescued AOUATEOS_NO_SYSTEMCTL=1 sh "$G/rescue.sh"
+[ ! -e "$T/rescued" ] && ok "rescue does nothing when the PIN screen is off" || no "rescue ran needlessly"
+grep -q "OnFailure=aouateos-greeter-rescue.service" "$ROOT/packaging/aouateos-desktop/usr/lib/systemd/system/lightdm.service.d/50-aouateos-rescue.conf" && ok "LightDM failure triggers the rescue" || no "OnFailure drop-in"
 exit $fail

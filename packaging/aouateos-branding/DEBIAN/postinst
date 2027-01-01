@@ -12,7 +12,8 @@ if [ "$1" = "configure" ]; then
     # Theme icon "aouateos" (start-menu button).
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
 
-    # Boot splash: make the initramfs carry the theme, then refresh GRUB.
+    # Boot splash: make the initramfs carry the theme (and the screen driver), then refresh GRUB.
+    AOUATEOS_NO_INITRAMFS=1 /usr/lib/aouateos/early-kms.sh >/dev/null 2>&1 || true
     if command -v update-initramfs >/dev/null 2>&1 && [ -d /boot ] && ls /boot/vmlinuz-* >/dev/null 2>&1; then
         update-initramfs -u >/dev/null 2>&1 || true
     fi
