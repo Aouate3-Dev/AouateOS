@@ -251,6 +251,8 @@ SETERR=$("$SETSEL" "$AUTODIR/aouateos-auto.sel" 2>&1) || bail "the installer rej
 rm -f "$AUTODIR/aouateos-auto.sel"
 # For the late_command: force a new password at first login; remember the user.
 printf '%s\n' "$USERNAME_" > "$AUTODIR/aouateos-auto-user"
+# The network step may already have taken a name from DHCP: the late_command writes this one.
+printf '%s\n' "$HOSTNAME_" > "$AUTODIR/aouateos-auto-hostname"
 [ "$FORCEPW" = yes ] && : > "$AUTODIR/aouateos-auto-chage"
 "$SETONE" debconf/priority critical >/dev/null 2>&1 || true
 log "unattended install: erasing $DISK, installing $DESKTOP desktop, user $USERNAME_"

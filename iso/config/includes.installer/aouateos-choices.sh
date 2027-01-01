@@ -189,6 +189,23 @@ if [ -f /cdrom/aouateos-offline/Release ] && [ -f /cdrom/aouateos-offline/Packag
     fi
 fi
 
+# Unattended install: the host name from the file wins over one the network handed out.
+if [ -f /tmp/aouateos-auto-hostname ]; then
+    autohost=$(cat /tmp/aouateos-auto-hostname)
+    case $autohost in
+        *[!A-Za-z0-9-]*|"") ;;
+        *)
+            printf '%s\n' "$autohost" > /target/etc/hostname
+            if grep -q '^127\.0\.1\.1' /target/etc/hosts 2>/dev/null; then
+                sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$autohost/" /target/etc/hosts
+            else
+                printf '127.0.1.1\t%s\n' "$autohost" >> /target/etc/hosts
+            fi
+            ;;
+    esac
+    rm -f /tmp/aouateos-auto-hostname
+fi
+
 # Unattended install extras (aouateos-autoconf.sh left notes in /tmp).
 if [ -f /tmp/aouateos-auto-user ]; then
     autouser=$(cat /tmp/aouateos-auto-user)
