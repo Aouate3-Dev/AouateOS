@@ -861,3 +861,23 @@ For Steam streaming the first boot applies what SteamOS tunes: a high
 `vm.max_map_count`, uinput access for remote controllers, GameMode, Gamescope, VA-API
 encoders for AMD and Intel GPUs, an optional virtual monitor (so it works with no
 screen attached) and an optional Sunshine host for Moonlight.
+
+## Login PIN
+
+A 4 to 8 digit PIN instead of typing the whole password at the login screen and the lock screen:
+
+```
+sudo aouateos-pin set          # choose it (asked twice)
+aouateos-pin status
+sudo aouateos-pin remove       # back to password only
+```
+
+Type the PIN in the normal password box. It works only at the local login and lock screens (LightDM, so XFCE
+and Cinnamon; also SDDM/KDE where present). ssh, sudo, the web panel and Samba still need the password.
+The PIN is a salted scrypt hash readable only by root, checked by a small root service (a program running as
+you cannot read it). Five wrong PINs lock the PIN for 15 minutes; the password keeps working.
+Easy PINs (1111, 1234, 2580...) are refused unless you add `--allow-weak`.
+
+Limits to know about: a PIN is short, so it protects against a passer-by, not against someone who takes the
+disk out (turn on disk encryption for that). Unlocking with a PIN does not unlock the saved-password keyring
+(browser passwords), which asks for the password once.

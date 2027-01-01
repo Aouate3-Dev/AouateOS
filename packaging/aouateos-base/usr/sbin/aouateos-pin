@@ -1,0 +1,354 @@
+#!/usr/bin/python3
+"""aouateos-pin - a 4 to 8 digit PIN for the login screen and the lock screen of this machine.
+
+  sudo aouateos-pin set [USER]     choose a PIN (asked twice)
+  sudo aouateos-pin remove [USER]  go back to the password only
+  aouateos-pin status              who has a PIN, and whether it is locked
+  sudo aouateos-pin enable|disable switch the PIN on or off at the login screen
+
+How it stays safe:
+  * The PIN works ONLY at the local login screen and lock screen (not ssh, sudo, the web panel
+    or Samba). Everywhere else the normal password is still needed.
+  * The PIN is stored as a salted scrypt hash that only root can read. A small root service
+    checks it; a program running as you can only ask about your own PIN, never read the hash.
+  * 5 wrong PINs lock the PIN for 15 minutes. The password always still works.
+  * Typing your password in the same box works as before; the PIN is just one more thing it accepts.
+"""
+import base64
+import fcntl
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import pwd
+import re
+import socket
+import struct
+import sys
+import time
+
+DIR = os.environ.get("AOUATEOS_PIN_DIR", "/var/lib/aouateos/pin")
+PAMDIR = os.environ.get("AOUATEOS_PAM_DIR", "/etc/pam.d")
+SOCK = os.environ.get("AOUATEOS_PIN_SOCK", "/run/aouateos-pin.sock")
+SERVICES = ["lightdm", "cinnamon-screensaver", "sddm", "kde"]   # the local login / lock screens
+MARK = "# aouateos-pin"
+LINE = f"auth sufficient pam_exec.so quiet expose_authtok /usr/sbin/aouateos-pin pam {MARK}"
+MAX_FAILS = 5
+LOCK_SECONDS = 900
+PIN_RE = re.compile(r"^[0-9]{4,8}$")
+N, R, P = 2 ** 14, 8, 1
+
+
+def weak(pin):
+    """Too easy to guess: one repeated digit, or a straight run up or down."""
+    if len(set(pin)) == 1:
+        return True
+    d = [int(c) for c in pin]
+    steps = {d[i + 1] - d[i] for i in range(len(d) - 1)}
+    return steps in ({1}, {-1}) or pin in {"1212", "2580", "1122", "6969", "1004"}
+
+
+def make_hash(pin):
+    salt = os.urandom(16)
+    h = hashlib.scrypt(pin.encode(), salt=salt, n=N, r=R, p=P, dklen=32)
+    return "scrypt$%d$%d$%d$%s$%s" % (N, R, P, base64.b64encode(salt).decode(), base64.b64encode(h).decode())
+
+
+def check_hash(pin, stored):
+    try:
+        alg, n, r, p, salt, h = stored.strip().split("$")
+        if alg != "scrypt":
+            return False
+        want = base64.b64decode(h)
+        got = hashlib.scrypt(pin.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p), dklen=len(want))
+        return hmac.compare_digest(got, want)
+    except (ValueError, OSError):
+        return False
+
+
+def valid_user(name):
+    return bool(re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", name))
+
+
+def path(user, ext):
+    return os.path.join(DIR, f"{user}.{ext}")
+
+
+def ensure_dir():
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    os.chmod(DIR, 0o700)
+
+
+def read_state(user):
+    try:
+        f, t = open(path(user, "state")).read().split()
+        return int(f), float(t)
+    except (OSError, ValueError):
+        return 0, 0.0
+
+
+def write_state(user, fails, when):
+    with open(path(user, "state"), "w") as fh:
+        fh.write(f"{fails} {when}\n")
+    os.chmod(path(user, "state"), 0o600)
+
+
+def verify(user, pin, now=None):
+    """'ok', 'no', 'locked' or 'none' (no PIN set). Counts wrong tries and locks after too many."""
+    now = time.time() if now is None else now
+    if not valid_user(user) or not PIN_RE.match(pin or ""):
+        return "no"
+    try:
+        stored = open(path(user, "hash")).read()
+    except OSError:
+        return "none"
+    ensure_dir()
+    with open(os.path.join(DIR, ".lock"), "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        fails, last = read_state(user)
+        if fails >= MAX_FAILS:
+            if now - last < LOCK_SECONDS:
+                return "locked"
+            fails = 0
+        if check_hash(pin, stored):
+            write_state(user, 0, 0)
+            return "ok"
+        write_state(user, fails + 1, now)
+        return "no"
+
+
+def set_pin(user, pin):
+    ensure_dir()
+    fd = os.open(path(user, "hash"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(make_hash(pin) + "\n")
+    write_state(user, 0, 0)
+
+
+def users_with_pin():
+    try:
+        return sorted(f[:-5] for f in os.listdir(DIR) if f.endswith(".hash"))
+    except OSError:
+        return []
+
+
+# ---- PAM lines -------------------------------------------------------------------------------
+def pam_enable():
+    done = []
+    for svc in SERVICES:
+        p = os.path.join(PAMDIR, svc)
+        if not os.path.isfile(p):
+            continue
+        lines = open(p).read().splitlines()
+        if any(MARK in ln for ln in lines):
+            done.append(svc)
+            continue
+        at = next((i for i, ln in enumerate(lines)
+                   if re.match(r"\s*(auth\s|@include\s+common-auth)", ln)), None)
+        if at is None:
+            continue
+        lines.insert(at, LINE)
+        tmp = p + ".aouateos-new"
+        with open(tmp, "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+        os.chmod(tmp, os.stat(p).st_mode & 0o7777)
+        os.replace(tmp, p)
+        done.append(svc)
+    return done
+
+
+def pam_disable():
+    for svc in SERVICES:
+        p = os.path.join(PAMDIR, svc)
+        if not os.path.isfile(p):
+            continue
+        lines = open(p).read().splitlines()
+        keep = [ln for ln in lines if MARK not in ln]
+        if keep != lines:
+            tmp = p + ".aouateos-new"
+            with open(tmp, "w") as fh:
+                fh.write("\n".join(keep) + "\n")
+            os.chmod(tmp, os.stat(p).st_mode & 0o7777)
+            os.replace(tmp, p)
+
+
+def pam_active():
+    return [s for s in SERVICES if os.path.isfile(os.path.join(PAMDIR, s)) and MARK in open(os.path.join(PAMDIR, s)).read()]
+
+
+# ---- the two small programs PAM and systemd run -----------------------------------------------
+def cmd_pam():
+    """Called by pam_exec as 'auth sufficient': exit 0 only for a right PIN. Never prints."""
+    if os.environ.get("PAM_TYPE", "auth") != "auth":
+        return 1
+    user = os.environ.get("PAM_USER", "")
+    pin = sys.stdin.buffer.read(64).decode("utf-8", "ignore").strip("\0\r\n ")
+    if not valid_user(user) or not PIN_RE.match(pin):
+        return 1                      # an ordinary password: let the normal check handle it
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(10)
+        s.connect(SOCK)
+        s.sendall(f"{user}\n{pin}\n".encode())
+        ans = s.recv(16).decode().strip()
+    except OSError:
+        return 1
+    return 0 if ans == "OK" else 1
+
+
+def cmd_serve():
+    """Runs as root once per connection (systemd socket). Only you, or root, may ask about your PIN."""
+    s = socket.socket(fileno=os.dup(0))
+    s.settimeout(10)
+    pid, uid, _gid = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+    try:
+        data = s.recv(128).decode().split("\n")
+        user, pin = data[0], data[1]
+        ok_peer = uid == 0 or pwd.getpwnam(user).pw_uid == uid
+    except (OSError, IndexError, KeyError, UnicodeDecodeError):
+        return 1
+    res = verify(user, pin) if ok_peer else "no"
+    s.sendall(b"OK\n" if res == "ok" else b"NO\n")
+    if res == "locked":
+        os.write(2, f"PIN for {user} is locked for a while after too many wrong tries\n".encode())
+    return 0
+
+
+# ---- the command line ------------------------------------------------------------------------
+def need_root():
+    if os.geteuid() != 0:
+        sys.exit("aouateos-pin: run with sudo")
+
+
+def target_user(args):
+    u = args[0] if args else os.environ.get("SUDO_USER") or getpass.getuser()
+    if u == "root":
+        sys.exit("aouateos-pin: root keeps a password only")
+    try:
+        pwd.getpwnam(u)
+    except KeyError:
+        sys.exit(f"aouateos-pin: no such user: {u}")
+    return u
+
+
+def cmd_set(args):
+    need_root()
+    allow_weak = "--allow-weak" in args
+    args = [a for a in args if a != "--allow-weak"]
+    user = target_user(args)
+    pin = getpass.getpass(f"New PIN for {user} (4 to 8 digits): ")
+    if not PIN_RE.match(pin):
+        sys.exit("aouateos-pin: a PIN is 4 to 8 digits, nothing else")
+    if weak(pin) and not allow_weak:
+        sys.exit("aouateos-pin: too easy to guess (repeats or a straight run). Pick another, or add --allow-weak")
+    if getpass.getpass("Again: ") != pin:
+        sys.exit("aouateos-pin: the two didn't match")
+    set_pin(user, pin)
+    os.system("systemctl enable --now aouateos-pin.socket >/dev/null 2>&1")
+    svcs = pam_enable()
+    print(f"PIN set for {user}. Type it in the password box at the login screen and the lock screen.")
+    print("Where it works: " + (", ".join(svcs) if svcs else "nowhere yet (no supported login screen found)"))
+    print("It does not work for ssh, sudo or the web panel: those keep using the password.")
+    return 0
+
+
+def cmd_remove(args):
+    need_root()
+    user = target_user(args)
+    for ext in ("hash", "state"):
+        try:
+            os.remove(path(user, ext))
+        except OSError:
+            pass
+    if not users_with_pin():
+        pam_disable()
+        os.system("systemctl disable --now aouateos-pin.socket >/dev/null 2>&1")
+    print(f"PIN removed for {user}.")
+    return 0
+
+
+def cmd_status():
+    users = users_with_pin()
+    print("screens=" + (",".join(pam_active()) or "none"))
+    for u in users:
+        fails, last = read_state(u)
+        locked = fails >= MAX_FAILS and time.time() - last < LOCK_SECONDS
+        print(f"user={u} pin=set locked={'yes' if locked else 'no'}")
+    if not users:
+        print("pin=none")
+    return 0
+
+
+def selftest():
+    import tempfile
+    global DIR, PAMDIR
+    bad = 0
+
+    def chk(c, m):
+        nonlocal bad
+        print(("  PASS  " if c else "  FAIL  ") + m)
+        bad += not c
+    with tempfile.TemporaryDirectory() as t:
+        DIR = os.path.join(t, "pin")
+        PAMDIR = os.path.join(t, "pam")
+        os.makedirs(PAMDIR)
+        chk(weak("1111") and weak("1234") and weak("9876") and weak("2580") and not weak("4815") and not weak("730194"), "weak PINs are spotted")
+        h = make_hash("4815")
+        chk(check_hash("4815", h) and not check_hash("4816", h) and not check_hash("4815", "junk"), "hash checks")
+        chk(verify("chris", "4815") == "none", "no PIN set yet")
+        set_pin("chris", "4815")
+        chk(oct(os.stat(DIR).st_mode & 0o777) == "0o700" and oct(os.stat(path("chris", "hash")).st_mode & 0o777) == "0o600", "files are root-only")
+        chk(verify("chris", "4815") == "ok", "right PIN")
+        chk(verify("chris", "abcd") == "no" and verify("chris", "123") == "no" and verify("../x", "4815") == "no", "bad input refused")
+        now = 1000.0
+        for _ in range(MAX_FAILS):
+            verify("chris", "0000", now)
+        chk(verify("chris", "4815", now + 1) == "locked", "locked after too many wrong tries")
+        chk(verify("chris", "4815", now + LOCK_SECONDS + 5) == "ok", "unlocks after the wait")
+        chk(read_state("chris")[0] == 0, "counter resets on success")
+        # PAM lines
+        open(os.path.join(PAMDIR, "lightdm"), "w").write("#%PAM-1.0\nauth requisite pam_nologin.so\n@include common-auth\n")
+        open(os.path.join(PAMDIR, "sshd"), "w").write("@include common-auth\n")
+        chk(pam_enable() == ["lightdm"], "enabled on the login screen only")
+        body = open(os.path.join(PAMDIR, "lightdm")).read().splitlines()
+        chk(body.index(LINE) < body.index("@include common-auth") and MARK not in open(os.path.join(PAMDIR, "sshd")).read(), "placed before the password check, ssh untouched")
+        pam_enable()
+        chk(open(os.path.join(PAMDIR, "lightdm")).read().count(MARK) == 1, "enabling twice adds one line")
+        pam_disable()
+        chk(MARK not in open(os.path.join(PAMDIR, "lightdm")).read() and pam_active() == [], "disable removes it")
+    return bad
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0 if argv else 2
+    c, a = argv[0], argv[1:]
+    if c == "--selftest":
+        return 1 if selftest() else 0
+    if c == "pam":
+        return cmd_pam()
+    if c == "serve":
+        return cmd_serve()
+    if c == "set":
+        return cmd_set(a)
+    if c == "remove":
+        return cmd_remove(a)
+    if c == "status":
+        return cmd_status()
+    if c == "enable":
+        need_root()
+        print("enabled on: " + (", ".join(pam_enable()) or "nothing found"))
+        return 0
+    if c == "disable":
+        need_root()
+        pam_disable()
+        print("disabled")
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

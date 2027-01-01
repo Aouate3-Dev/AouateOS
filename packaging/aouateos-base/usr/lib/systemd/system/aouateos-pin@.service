@@ -1,0 +1,17 @@
+[Unit]
+Description=AouateOS login PIN checker
+
+[Service]
+ExecStart=/usr/sbin/aouateos-pin serve
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ReadWritePaths=/var/lib/aouateos/pin
+StateDirectory=aouateos/pin
+StateDirectoryMode=0700

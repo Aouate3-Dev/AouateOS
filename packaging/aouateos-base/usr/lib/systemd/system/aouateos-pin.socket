@@ -1,0 +1,11 @@
+[Unit]
+Description=AouateOS login PIN checker (socket)
+
+[Socket]
+ListenStream=/run/aouateos-pin.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target
