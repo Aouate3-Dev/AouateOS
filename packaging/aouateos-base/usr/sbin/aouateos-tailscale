@@ -39,7 +39,33 @@ up)
     aouateos-firewall enable tailscale >/dev/null 2>&1 || true
     echo "Signing in. Open the link below on any device to add this server to your Tailscale network:"
     # Pi-hole is this network's DNS, so don't let Tailscale take over DNS here.
-    timeout 300 tailscale up --accept-dns=false --hostname="$(hostname)" 2>&1 || die "sign-in didn't finish; run it again"
+    # "tailscale up" only prints the sign-in link when it decides to, so ask the daemon for it.
+    up_out=$(mktemp); trap 'rm -f "$up_out"' EXIT
+    tailscale up --accept-dns=false --hostname="$(hostname)" --timeout=300s >"$up_out" 2>&1 &
+    up_pid=$!
+    shown=""
+    for _ in $(seq 1 150); do
+        st=$(timeout 8 tailscale status --json 2>/dev/null) || st=""
+        state=$(printf '%s' "$st" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null || true)
+        url=$(printf '%s' "$st" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("AuthURL",""))' 2>/dev/null || true)
+        [ -n "$url" ] || url=$(grep -o 'https://login\.tailscale\.com/[^[:space:]]*' "$up_out" | head -1 || true)
+        if [ -n "$url" ] && [ "$url" != "$shown" ]; then
+            shown=$url
+            printf '\n    %s\n\n' "$url"
+            echo "Open that link on any device, sign in, and approve this server. Waiting here..."
+        fi
+        [ "$state" = Running ] && break
+        kill -0 "$up_pid" 2>/dev/null || break
+        sleep 2
+    done
+    if [ "$state" != Running ]; then
+        state=$(timeout 8 tailscale status --json 2>/dev/null | python3 -c 'import sys,json; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null || true)
+    fi
+    kill "$up_pid" 2>/dev/null || true
+    if [ "$state" != Running ]; then
+        cat "$up_out"
+        die "sign-in didn't finish (state: ${state:-unknown}); run it again"
+    fi
     echo "Connected: $(tailscale ip -4 2>/dev/null | head -1)"
     ;;
 down) need_root; command -v tailscale >/dev/null 2>&1 && tailscale down ;;

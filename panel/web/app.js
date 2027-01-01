@@ -29,6 +29,20 @@ function svg(tag, attrs, ...kids) {
   kids.forEach(k => el.append(k));
   return el;
 }
+// Job output with web links made clickable (for example a Tailscale sign-in link).
+function appendLinked(el, text) {
+  const re = /https:\/\/[^\s<>"']+/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    el.append(document.createTextNode(text.slice(last, m.index)));
+    const a = document.createElement("a");
+    a.href = m[0]; a.textContent = m[0]; a.target = "_blank"; a.rel = "noopener noreferrer";
+    el.append(a);
+    last = m.index + m[0].length;
+  }
+  el.append(document.createTextNode(text.slice(last)));
+}
+
 function icon(path) {
   const s = svg("svg", { viewBox: "0 0 24 24" });
   (path || "").split("|").forEach(d => s.append(svg("path", { d })));
@@ -191,7 +205,7 @@ function jobModal(jobId, title, onDone) {
     while (!stop && document.body.contains(m.veil)) {
       try {
         const j = await api(`/api/jobs/${jobId}?from=${from}`);
-        if (j.output) { if (from === 0) pre.textContent = ""; pre.append(document.createTextNode(j.output)); pre.scrollTop = pre.scrollHeight; }
+        if (j.output) { if (from === 0) pre.textContent = ""; appendLinked(pre, j.output); pre.scrollTop = pre.scrollHeight; }
         from = j.next;
         if (j.done) {
           status.className = "badge " + (j.rc === 0 ? "ok" : "bad"); status.textContent = j.rc === 0 ? "Finished" : "Failed";
