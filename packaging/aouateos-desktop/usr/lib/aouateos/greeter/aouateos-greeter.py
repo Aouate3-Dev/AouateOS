@@ -10,24 +10,32 @@ import sys
 
 PIN_USERS = os.environ.get("AOUATEOS_PIN_USERS", "/etc/aouateos/pin-users")
 TEST_FILE = os.environ.get("AOUATEOS_GREETER_TEST_FILE", "/etc/aouateos/greeter-test")
+BRAND_DIR = os.environ.get("AOUATEOS_BRAND_DIR", "/etc/aouateos/brand.d")
 TEST_RESULT = "/tmp/aouateos-greeter-test.result"
 MAXPIN = 8
+DEFAULT_BRAND = {"name": "AouateOS", "tagline": "", "accent": "#4da3ff", "accent2": "#8cc4ff", "bg": "#0b1120"}
 
-CSS = b"""
-window, .screen { background: #0b1120; color: #e8ecf5; }
-label { color: #e8ecf5; }
-.title { font-size: 30px; font-weight: bold; }
-.sub { color: #9aa6c0; }
-.clock { font-size: 22px; color: #c9d2e6; }
-.dots { font-size: 30px; letter-spacing: 6px; color: #f5a623; }
-.err { color: #ff7b72; }
-button { background: #16203a; color: #e8ecf5; border: 1px solid #263257; border-radius: 12px; padding: 8px 14px; box-shadow: none; background-image: none; }
-button:hover, button:active { background: #1f2d52; }
-.key { font-size: 26px; font-weight: bold; min-width: 92px; min-height: 64px; }
-.go { background: #f5a623; color: #1a1300; border-color: #f5a623; }
-.link { background: transparent; border: none; color: #9aa6c0; }
-.tile { min-width: 150px; min-height: 130px; }
-entry { background: #101833; color: #e8ecf5; border: 1px solid #263257; border-radius: 10px; min-height: 44px; font-size: 20px; padding: 0 10px; }
+# $pNN = NN design pixels times the screen's scale factor; $a1 $a2 $bg are the brand colours.
+CSS = """
+window.aou { background-color: $bg; background-image: $bgimg; background-size: cover; background-position: center; color: #eef1f7; font-size: $p15; }
+window.aou label { color: #eef1f7; text-shadow: none; }
+window.aou .brandname { font-size: $p30; font-weight: bold; color: $a2; }
+window.aou .tagline { font-size: $p14; color: #aab3c5; }
+window.aou .title { font-size: $p24; font-weight: bold; }
+window.aou .sub, window.aou .clock { font-size: $p15; color: #c4cbdb; }
+window.aou .dots { font-size: $p28; color: $a1; }
+window.aou .err { color: #ff8a80; font-size: $p14; }
+window.aou .card { background-color: alpha($bg, 0.82); border: 1px solid alpha($a1, 0.35); border-radius: $p18; padding: $p22; }
+window.aou button { background-image: none; background-color: alpha(#ffffff, 0.08); color: #eef1f7; border: 1px solid alpha(#ffffff, 0.18);
+                    border-radius: $p12; padding: $p8 $p16; box-shadow: none; text-shadow: none; font-size: $p15; }
+window.aou button:hover, window.aou button:active { background-color: alpha($a1, 0.25); }
+window.aou button.key { font-size: $p26; font-weight: bold; min-width: $p86; min-height: $p60; }
+window.aou button.go { background-color: $a1; color: #160f00; border-color: $a1; }
+window.aou button.link { background-color: transparent; border-color: transparent; color: #c4cbdb; }
+window.aou button.tile { min-width: $p150; padding: $p14; }
+window.aou .avatar { background-color: $a1; color: #160f00; border-radius: $p40; min-width: $p80; min-height: $p80; font-size: $p36; font-weight: bold; }
+window.aou entry { background-color: alpha(#000000, 0.45); color: #eef1f7; border: 1px solid alpha($a1, 0.5); border-radius: $p10;
+                   min-height: $p44; font-size: $p20; padding: 0 $p12; box-shadow: none; }
 """
 
 
@@ -77,6 +85,43 @@ def read_test(path=None):
     return (user, secret) if user and secret else None
 
 
+def read_brand(directory=None):
+    """Name, tagline and colours of the active brand (aouateos-brand writes brand.json)."""
+    import json
+    import re
+    b = dict(DEFAULT_BRAND)
+    try:
+        with open(os.path.join(directory or BRAND_DIR, "brand.json")) as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return b
+    for k in ("name", "tagline"):
+        if isinstance(data.get(k), str) and len(data[k]) < 80 and '"' not in data[k]:
+            b[k] = data[k]
+    for k in ("accent", "accent2", "bg"):
+        if isinstance(data.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", data[k]):
+            b[k] = data[k]
+    return b
+
+
+def compute_scale(width_px, height_px, width_mm):
+    """How much bigger than a normal 96 dpi desktop to draw: a small, dense tablet screen needs ~2x.
+    Never so large that the PIN pad (about 620 design pixels tall) stops fitting."""
+    dpi = width_px / (width_mm / 25.4) if width_mm and width_mm > 50 else 96.0
+    s = max(1.0, dpi / 96.0)
+    s = min(s, 2.6, max(1.0, height_px / 640.0))
+    return round(s * 4) / 4        # quarter steps keep sizes tidy
+
+
+def make_css(brand, scale, image=None):
+    from string import Template
+    vals = {"a1": brand["accent"], "a2": brand["accent2"], "bg": brand["bg"],
+            "bgimg": f'url("{image}")' if image else "none"}
+    for n in (8, 10, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 36, 40, 44, 60, 80, 86, 150):
+        vals[f"p{n}"] = f"{round(n * scale)}px"
+    return Template(CSS).substitute(vals).encode()
+
+
 def run():
     import gi
     gi.require_version("Gtk", "3.0")
@@ -98,15 +143,22 @@ def run():
             self.greeter.connect("authentication-complete", self.on_complete)
             self.greeter.connect_to_daemon_sync()
 
+            self.brand = read_brand()
+            self.scale = self.screen_scale()
+            image = os.path.join(BRAND_DIR, "login.png")
             prov = Gtk.CssProvider()
-            prov.load_from_data(CSS)
+            prov.connect("parsing-error", lambda _p, sec, err: sys.stderr.write(f"aouateos-greeter: css line {sec.get_start_line() + 1}: {err.message}\n"))
+            try:
+                prov.load_from_data(make_css(self.brand, self.scale, image if os.path.exists(image) else None))
+            except GLib.Error as e:       # a style problem must never stop anyone signing in
+                sys.stderr.write(f"aouateos-greeter: css not loaded: {e.message}\n")
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
             self.win = Gtk.Window()
+            self.win.get_style_context().add_class("aou")
             self.win.set_decorated(False)
             self.win.connect("destroy", Gtk.main_quit)
             self.win.connect("key-press-event", self.on_key)
-            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=18)
-            root.get_style_context().add_class("screen")
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=self.px(20))
             self.win.add(root)
 
             top = Gtk.Box()
@@ -118,6 +170,23 @@ def run():
             top.pack_end(self.clock, False, False, 0)
             root.pack_start(top, False, False, 0)
 
+            head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(4), halign=Gtk.Align.CENTER)
+            logo = os.path.join(BRAND_DIR, "logo-256.png")
+            try:
+                from gi.repository import GdkPixbuf
+                size = self.px(88)
+                head.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(logo, size, size)), False, False, 0)
+            except Exception:  # noqa: BLE001 - a missing logo is not worth a crash
+                pass
+            bn = Gtk.Label(label=self.brand["name"])
+            bn.get_style_context().add_class("brandname")
+            head.pack_start(bn, False, False, 0)
+            if self.brand["tagline"]:
+                tg = Gtk.Label(label=self.brand["tagline"])
+                tg.get_style_context().add_class("tagline")
+                head.pack_start(tg, False, False, 0)
+            root.pack_start(head, False, False, self.px(6))
+
             self.stack = Gtk.Stack()
             root.pack_start(self.stack, True, True, 0)
             self.build_users()
@@ -125,7 +194,7 @@ def run():
             self.build_password()
             self.build_other()
 
-            bottom = Gtk.Box(spacing=8)
+            bottom = Gtk.Box(spacing=self.px(8))
             for label, can, fn in (("Sleep", LightDM.get_can_suspend, LightDM.suspend),
                                    ("Restart", LightDM.get_can_restart, LightDM.restart),
                                    ("Shut down", LightDM.get_can_shutdown, LightDM.shutdown)):
@@ -154,6 +223,19 @@ def run():
                 GLib.timeout_add(2500, self.run_test)
             GLib.idle_add(self.ready)
 
+        # ---- sizes ----
+        def px(self, n):
+            return max(1, round(n * self.scale))
+
+        def screen_scale(self):
+            try:
+                disp = Gdk.Display.get_default()
+                mon = disp.get_primary_monitor() or disp.get_monitor(0)
+                geo = mon.get_geometry()
+                return compute_scale(geo.width, geo.height, mon.get_width_mm())
+            except Exception:  # noqa: BLE001 - unknown screen: normal size
+                return 1.0
+
         # ---- pages ----
         def title(self, text, cls="title"):
             lb = Gtk.Label(label=text)
@@ -161,14 +243,15 @@ def run():
             return lb
 
         def page(self):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(12), halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+            box.get_style_context().add_class("card")
             return box
 
         def build_users(self):
             box = self.page()
             box.pack_start(self.title("Who is signing in?"), False, False, 0)
             flow = Gtk.FlowBox(max_children_per_line=5, selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                               row_spacing=12, column_spacing=12)
+                               row_spacing=self.px(12), column_spacing=self.px(12), halign=Gtk.Align.CENTER)
             try:
                 users = LightDM.UserList.get_instance().get_users()
             except (GLib.Error, AttributeError):
@@ -176,15 +259,12 @@ def run():
             for u in users:
                 tile = Gtk.Button()
                 tile.get_style_context().add_class("tile")
-                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                try:
-                    img = u.get_image()
-                    if img:
-                        from gi.repository import GdkPixbuf
-                        inner.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(img, 72, 72)), False, False, 0)
-                except Exception:  # noqa: BLE001 - a missing picture is not worth a crash
-                    pass
-                inner.pack_start(Gtk.Label(label=u.get_display_name() or u.get_name()), False, False, 0)
+                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(8), halign=Gtk.Align.CENTER)
+                shown = u.get_display_name() or u.get_name()
+                av = Gtk.Label(label=(shown[:1] or "?").upper(), halign=Gtk.Align.CENTER)
+                av.get_style_context().add_class("avatar")
+                inner.pack_start(av, False, False, 0)
+                inner.pack_start(Gtk.Label(label=shown), False, False, 0)
                 tile.add(inner)
                 tile.connect("clicked", lambda _b, n=u.get_name(): self.pick(n))
                 flow.add(tile)
@@ -201,7 +281,7 @@ def run():
             self.other_entry = Gtk.Entry()
             self.other_entry.connect("activate", lambda e: e.get_text().strip() and self.pick(e.get_text().strip()))
             box.pack_start(self.other_entry, False, False, 0)
-            row = Gtk.Box(spacing=8)
+            row = Gtk.Box(spacing=self.px(8))
             back = Gtk.Button(label="Back")
             back.connect("clicked", lambda _b: self.show_page("users"))
             kb = Gtk.Button(label="Keyboard")
@@ -221,7 +301,7 @@ def run():
             self.pin_err = Gtk.Label(label="")
             self.pin_err.get_style_context().add_class("err")
             box.pack_start(self.pin_err, False, False, 0)
-            grid = Gtk.Grid(column_spacing=10, row_spacing=10, halign=Gtk.Align.CENTER)
+            grid = Gtk.Grid(column_spacing=self.px(10), row_spacing=self.px(10), halign=Gtk.Align.CENTER)
             keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK"]
             for i, k in enumerate(keys):
                 b = Gtk.Button(label={"<": "\u232b", "OK": "\u2713"}.get(k, k))
@@ -231,7 +311,7 @@ def run():
                 b.connect("clicked", self.on_pad, k)
                 grid.attach(b, i % 3, i // 3, 1, 1)
             box.pack_start(grid, False, False, 0)
-            row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+            row = Gtk.Box(spacing=self.px(8), halign=Gtk.Align.CENTER)
             pw = Gtk.Button(label="Use password instead")
             pw.get_style_context().add_class("link")
             pw.connect("clicked", lambda _b: self.show_page("password"))
@@ -248,7 +328,7 @@ def run():
             self.pw_name = self.title("")
             box.pack_start(self.pw_name, False, False, 0)
             self.pw_entry = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD)
-            self.pw_entry.set_size_request(340, -1)
+            self.pw_entry.set_size_request(self.px(340), -1)
             self.pw_entry.connect("activate", lambda e: self.submit(e.get_text()))
             box.pack_start(self.pw_entry, False, False, 0)
             self.pw_err = Gtk.Label(label="")
@@ -258,7 +338,7 @@ def run():
             go.get_style_context().add_class("go")
             go.connect("clicked", lambda _b: self.submit(self.pw_entry.get_text()))
             box.pack_start(go, False, False, 0)
-            row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+            row = Gtk.Box(spacing=self.px(8), halign=Gtk.Align.CENTER)
             self.use_pin = Gtk.Button(label="Use PIN instead")
             self.use_pin.get_style_context().add_class("link")
             self.use_pin.connect("clicked", lambda _b: self.show_page("pin"))
