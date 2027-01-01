@@ -58,6 +58,11 @@ run() { AOUATEOS_GREETER_PY=/bin/sh AOUATEOS_GREETER_BIN=$1 AOUATEOS_GREETER_WAI
 run "$T/crash" | grep -q FALLBACK-RAN && ok "a crashing greeter falls back" || no "crash fallback"
 run "$T/good" | grep -q FALLBACK-RAN && no "fell back although the greeter was fine" || ok "a working greeter is left alone"
 run "$T/hang" 2 | grep -q FALLBACK-RAN && ok "a greeter that never shows a window falls back" || no "hang fallback"
+# rotation helper: started with the login screen, stopped when it ends
+printf '#!/bin/sh\necho $$ > "$ROTPID"; exec sleep 60\n' > "$T/rot"; chmod +x "$T/rot"
+rm -f "$T/rotpid"; ROTPID=$T/rotpid AOUATEOS_GREETER_ROTATE=$T/rot run "$T/good" >/dev/null
+sleep 0.5; rp=$(cat "$T/rotpid" 2>/dev/null)
+st=$(ps -o stat= -p "${rp:-0}" 2>/dev/null | cut -c1); [ -n "$rp" ] && { [ -z "$st" ] || [ "$st" = Z ]; } && ok "the rotation helper runs with the login screen and stops with it" || no "rotation helper left running ($rp)"
 [ -f "$ROOT/packaging/aouateos-desktop/usr/share/xgreeters/aouateos-greeter.desktop" ] && grep -q "^Exec=/usr/lib/aouateos/greeter/greeter-wrap" "$ROOT/packaging/aouateos-desktop/usr/share/xgreeters/aouateos-greeter.desktop" && ok "greeter registered with LightDM" || no "xgreeters file"
 # rescue: a failed LightDM with the PIN screen on switches it off and leaves a note
 mkdir -p "$T/l"; echo x > "$T/l/45.conf"

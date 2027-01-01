@@ -7,6 +7,15 @@ WAIT=${AOUATEOS_GREETER_WAIT:-25}
 READY=/tmp/aouateos-greeter.$$.ready
 export AOUATEOS_GREETER_READY=$READY
 rm -f "$READY"
+ROT=${AOUATEOS_GREETER_ROTATE:-/usr/bin/aouateos-autorotate}
+rpid=
+stop_rotate() { [ -z "$rpid" ] || { kill -s TERM -- "-$rpid" 2>/dev/null; kill -s TERM "$rpid" 2>/dev/null; }; rpid=; }
+trap stop_rotate EXIT
+# Tablets: turn the login screen with the tablet, the way the desktop does (does nothing without a tilt sensor).
+if [ -x "$ROT" ]; then
+    setsid "$ROT" >/dev/null 2>&1 &
+    rpid=$!
+fi
 start=$(date +%s)
 "$PY" "$BIN" &
 pid=$!
@@ -25,9 +34,10 @@ rc=$?
 took=$(( $(date +%s) - start ))
 if [ -e "$READY" ] && { [ "$rc" -eq 0 ] || [ "$took" -ge 5 ]; }; then
     rm -f "$READY"
-    exit "$rc"
+    exit "$rc"       # the EXIT trap stops the rotation helper
 fi
 rm -f "$READY"
+stop_rotate
 echo "aouateos-greeter: didn't start (exit $rc after ${took}s); using the standard login screen" >&2
 for g in ${AOUATEOS_GREETER_FALLBACKS:-/usr/bin/slick-greeter /usr/sbin/lightdm-gtk-greeter}; do
     [ -x "$g" ] && exec "$g"

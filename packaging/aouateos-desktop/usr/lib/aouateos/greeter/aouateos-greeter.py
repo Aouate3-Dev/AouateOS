@@ -232,6 +232,11 @@ def run():
             self.tick()
             GLib.timeout_add_seconds(5, self.tick)
             self.fit_to_screen()
+            try:                      # the tablet was turned: the screen changed shape, so follow it
+                for sig in ("size-changed", "monitors-changed"):
+                    Gdk.Screen.get_default().connect(sig, lambda *_a: (self.fit_to_screen(), self.win.queue_draw()))
+            except Exception:
+                pass
             self.win.show_all()
             self.win.fullscreen()
             self.fit_to_screen()
