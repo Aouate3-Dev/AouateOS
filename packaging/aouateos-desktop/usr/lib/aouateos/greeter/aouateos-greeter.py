@@ -17,7 +17,7 @@ DEFAULT_BRAND = {"name": "AouateOS", "tagline": "", "accent": "#4da3ff", "accent
 
 # $pNN = NN design pixels times the screen's scale factor; $a1 $a2 $bg are the brand colours.
 CSS = """
-window.aou { background-color: $bg; background-image: $bgimg; background-size: cover; background-position: center; color: #eef1f7; font-size: $p15; }
+window.aou { background-color: $bg; color: #eef1f7; font-size: $p15; }
 window.aou label { color: #eef1f7; text-shadow: none; }
 window.aou .brandname { font-size: $p30; font-weight: bold; color: $a2; }
 window.aou .tagline { font-size: $p14; color: #aab3c5; }
@@ -113,10 +113,20 @@ def compute_scale(width_px, height_px, width_mm):
     return round(s * 4) / 4        # quarter steps keep sizes tidy
 
 
+def cover_rect(img_w, img_h, win_w, win_h):
+    """Scale and offset to draw the login picture so it covers the whole window: as small as
+    it can be (so the brand's mark at the top stays readable and small), centred sideways and
+    lined up with the top edge, so only the bottom or the sides get cut off.
+    It does not depend on the UI scale, so the keypad can stay big while the picture stays put."""
+    if min(img_w, img_h, win_w, win_h) <= 0:
+        return 1.0, 0.0, 0.0
+    k = max(win_w / img_w, win_h / img_h)
+    return k, (win_w - img_w * k) / 2.0, 0.0
+
+
 def make_css(brand, scale, image=None):
     from string import Template
-    vals = {"a1": brand["accent"], "a2": brand["accent2"], "bg": brand["bg"],
-            "bgimg": f'url("{image}")' if image else "none"}
+    vals = {"a1": brand["accent"], "a2": brand["accent2"], "bg": brand["bg"]}
     for n in (8, 10, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 36, 40, 44, 56, 60, 80, 86, 150):
         vals[f"p{n}"] = f"{round(n * scale)}px"
     return Template(CSS).substitute(vals).encode()
@@ -155,6 +165,15 @@ def run():
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
             self.win = Gtk.Window()
             self.win.get_style_context().add_class("aou")
+            self.bgpix = None
+            try:
+                from gi.repository import GdkPixbuf
+                if os.path.exists(image):
+                    self.bgpix = GdkPixbuf.Pixbuf.new_from_file(image)
+            except Exception as e:      # no picture is fine: the plain brand colour shows
+                sys.stderr.write(f"aouateos-greeter: login picture not loaded: {e}\n")
+            self.win.set_app_paintable(True)
+            self.win.connect("draw", self.paint_background)
             self.win.set_decorated(False)
             self.win.connect("destroy", Gtk.main_quit)
             self.win.connect("key-press-event", self.on_key)
@@ -229,6 +248,23 @@ def run():
         # ---- sizes ----
         def px(self, n):
             return max(1, round(n * self.scale))
+
+        def paint_background(self, widget, cr):
+            alloc = widget.get_allocation()
+            c = Gdk.RGBA()
+            c.parse(self.brand["bg"])
+            cr.set_source_rgba(c.red, c.green, c.blue, 1.0)
+            cr.paint()
+            if self.bgpix is not None:
+                k, x, y = cover_rect(self.bgpix.get_width(), self.bgpix.get_height(), alloc.width, alloc.height)
+                cr.save()
+                cr.translate(x, y)
+                cr.scale(k, k)
+                Gdk.cairo_set_source_pixbuf(cr, self.bgpix, 0, 0)
+                cr.get_source().set_filter(1)     # CAIRO_FILTER_GOOD: smooth when shrunk or grown
+                cr.paint()
+                cr.restore()
+            return False
 
         def screen_scale(self):
             try:
