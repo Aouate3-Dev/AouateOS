@@ -10,7 +10,7 @@ and offers a restart when it is done. A restore point is taken before anything c
     aouateos-update-tray --check-once  check, print the result and exit (no window)
     aouateos-update-tray --selftest    check the decision logic and exit
 
-Settings: ~/.config/aouateos/update-tray.conf   ENABLED=yes  INTERVAL_H=6
+Settings: ~/.config/aouateos/update-tray.conf   ENABLED=yes  INTERVAL_MIN=30
 """
 import json
 import os
@@ -50,7 +50,7 @@ def should_prompt(state, commit, prompted_now):
 
 
 def read_conf(path=CONF):
-    conf = {"ENABLED": "yes", "INTERVAL_H": "6"}
+    conf = {"ENABLED": "yes", "INTERVAL_MIN": "30"}
     try:
         for line in open(path):
             line = line.split("#", 1)[0].strip()
@@ -63,10 +63,13 @@ def read_conf(path=CONF):
 
 
 def interval_seconds(conf):
+    """Minutes between checks (INTERVAL_MIN, 5 to 1440); INTERVAL_H from older setups still works."""
     try:
-        return int(max(1, min(168, float(conf.get("INTERVAL_H", "6")))) * 3600)
-    except ValueError:
-        return 6 * 3600
+        if "INTERVAL_MIN" in conf and not (conf.get("INTERVAL_H") and conf["INTERVAL_MIN"] == "30"):
+            return int(max(5, min(1440, float(conf["INTERVAL_MIN"]))) * 60)
+        return int(max(1, min(24, float(conf["INTERVAL_H"]))) * 3600)
+    except (ValueError, KeyError):
+        return 30 * 60
 
 
 def load_state(path=STATE):
@@ -124,7 +127,7 @@ def selftest():
     chk(not should_prompt({"skipped": "a"}, "a", set()), "skipped update: do not ask")
     chk(should_prompt({"skipped": "a"}, "b", set()), "a newer update after a skip: ask")
     chk(not should_prompt({}, "a", {"a"}), "already asked this session: do not ask again")
-    chk(interval_seconds({"INTERVAL_H": "2"}) == 7200 and interval_seconds({"INTERVAL_H": "x"}) == 21600, "interval, with a safe default")
+    chk(interval_seconds({"INTERVAL_MIN": "10"}) == 600 and interval_seconds({"INTERVAL_MIN": "1"}) == 300 and interval_seconds({"INTERVAL_H": "2"}) == 7200 and interval_seconds({"INTERVAL_MIN": "x"}) == 1800 and interval_seconds({}) == 1800, "interval, with a safe default")
     return bad
 
 
