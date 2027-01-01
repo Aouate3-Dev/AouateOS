@@ -1,0 +1,18 @@
+#!/bin/bash
+# aouateos-update-all [--aouateos] [--system]: what the update notifier runs after one password
+# prompt. --aouateos installs the new AouateOS code; --system installs the waiting Debian updates.
+set -uo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "aouateos-update-all: run as root" >&2; exit 1; }
+do_a=0 do_s=0
+for a in "$@"; do
+    case "$a" in --aouateos) do_a=1 ;; --system) do_s=1 ;; *) echo "usage: aouateos-update-all [--aouateos] [--system]" >&2; exit 2 ;; esac
+done
+[ $((do_a + do_s)) -gt 0 ] || { echo "nothing to do" >&2; exit 2; }
+if [ "$do_a" = 1 ]; then
+    echo "== AouateOS update"
+    /usr/sbin/aouateos-autoupdate now || exit 1
+fi
+if [ "$do_s" = 1 ]; then
+    echo "== System updates"
+    /usr/sbin/aouateos-update upgrade || exit 1
+fi

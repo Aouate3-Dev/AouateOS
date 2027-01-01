@@ -21,6 +21,8 @@ import threading
 import time
 
 BIN = os.environ.get("AOUATEOS_AUTOUPDATE_BIN", "/usr/sbin/aouateos-autoupdate")
+SYS_BIN = os.environ.get("AOUATEOS_UPDATE_BIN", "/usr/sbin/aouateos-update")
+ALL_BIN = os.environ.get("AOUATEOS_UPDATE_ALL_BIN", "/usr/sbin/aouateos-update-all")
 CFG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "aouateos")
 CONF = os.path.join(CFG_DIR, "update-tray.conf")
 STATE = os.path.join(CFG_DIR, "update-tray.json")
@@ -42,6 +44,28 @@ def parse_check(rc, text):
         return "off", "", "", ""
     last = text.splitlines()[-1] if text else "no answer"
     return "error", "", "", last if rc else last
+
+
+def parse_pending(text):
+    """(count, security, digest) from `aouateos-update pending`, or None when it didn't answer."""
+    m = re.search(r"pending=(\d+) security=(\d+) digest=([0-9a-f]+)", text or "")
+    return (int(m.group(1)), int(m.group(2)), m.group(3)) if m else None
+
+
+def describe(found, sysu):
+    """The lines of the update question. found: (version, commit) or None; sysu: (n, sec, digest) or None."""
+    lines = []
+    if found:
+        lines.append(f"AouateOS: version {found[0]} ({found[1][:12]})")
+    if sysu and sysu[0] > 0:
+        n, sec = sysu[0], sysu[1]
+        lines.append(f"System: {n} update{'s' if n != 1 else ''} waiting" + (f" ({sec} security)" if sec else ""))
+    return lines
+
+
+def pending_keys(found, sysu):
+    """What a 'skip' remembers: the AouateOS commit and the digest of the waiting system updates."""
+    return (found[1] if found else None, sysu[2] if sysu and sysu[0] > 0 else None)
 
 
 def should_prompt(state, commit, prompted_now):
@@ -111,6 +135,15 @@ def run_check(binary=None):
         return "error", "", "", str(exc)
 
 
+def run_pending(binary=None):
+    """Waiting Debian updates as (count, security, digest), or None if that can't be read."""
+    try:
+        p = subprocess.run([binary or SYS_BIN, "pending"], capture_output=True, text=True, timeout=120)
+        return parse_pending(p.stdout) if p.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def selftest():
     bad = 0
 
@@ -127,6 +160,10 @@ def selftest():
     chk(not should_prompt({"skipped": "a"}, "a", set()), "skipped update: do not ask")
     chk(should_prompt({"skipped": "a"}, "b", set()), "a newer update after a skip: ask")
     chk(not should_prompt({}, "a", {"a"}), "already asked this session: do not ask again")
+    chk(parse_pending("pending=12 security=3 digest=0123456789ab\n") == (12, 3, "0123456789ab") and parse_pending("") is None, "system updates parsed")
+    chk(describe(("0.2.0", "0123456789abcdef"), (1, 0, "d")) == ["AouateOS: version 0.2.0 (0123456789ab)", "System: 1 update waiting"], "question lists both")
+    chk(describe(None, (5, 2, "d")) == ["System: 5 updates waiting (2 security)"] and describe(None, (0, 0, "d")) == [], "question: only what is waiting")
+    chk(pending_keys(("v", "abc"), (3, 0, "dd")) == ("abc", "dd") and pending_keys(None, None) == (None, None), "skip keys")
     chk(interval_seconds({"INTERVAL_MIN": "10"}) == 600 and interval_seconds({"INTERVAL_MIN": "1"}) == 300 and interval_seconds({"INTERVAL_H": "2"}) == 7200 and interval_seconds({"INTERVAL_MIN": "x"}) == 1800 and interval_seconds({}) == 1800, "interval, with a safe default")
     return bad
 
@@ -154,6 +191,7 @@ def tray_main():
             self.state = load_state()
             self.prompted = set()
             self.found = None        # (version, commit) of a pending update
+            self.sysu = None         # (count, security, digest) of waiting system updates
             self.busy = False
             self.channel = "off"
             self.icon = Gtk.StatusIcon.new_from_icon_name("system-software-update")
@@ -178,7 +216,7 @@ def tray_main():
 
         def _check_thread(self, manual):
             res = run_check()
-            GLib.idle_add(self.checked, res, manual)
+            GLib.idle_add(self.checked, res, manual, run_pending())
 
         def current_channel(self):
             try:
@@ -187,56 +225,70 @@ def tray_main():
             except (OSError, subprocess.TimeoutExpired):
                 return "off"
 
-        def checked(self, res, manual):
+        def checked(self, res, manual, pend=None):
             self.busy = False
             kind, version, commit, msg = res
             self.channel = self.current_channel()
             self.state["last_check"] = int(time.time())
             save_state(self.state)
-            if kind == "available":
-                self.found = (version, commit)
+            self.sysu = pend if pend and pend[0] > 0 else None
+            self.found = (version, commit) if kind == "available" else None
+            key_a, key_s = pending_keys(self.found, self.sysu)
+            new_a = bool(key_a) and should_prompt(self.state, key_a, self.prompted)
+            new_s = bool(key_s) and should_prompt({"skipped": self.state.get("skipped_sys")}, key_s, self.prompted)
+            waiting = describe(self.found, self.sysu)
+            if waiting:
                 self.icon.set_from_icon_name("software-update-urgent")
-                self.icon.set_tooltip_text(f"AouateOS update available: {version} {commit[:12]}")
-                if manual or should_prompt(self.state, commit, self.prompted):
-                    self.prompted.add(commit)
-                    self.ask(version, commit)
+                self.icon.set_tooltip_text("Updates available: " + "; ".join(waiting))
+                if manual or new_a or new_s:
+                    self.prompted.update(k for k in (key_a, key_s) if k)
+                    self.ask()
             else:
-                self.found = None
                 self.icon.set_from_icon_name("system-software-update")
-                if kind == "current":
+            if kind == "current":
+                if not waiting:
                     self.icon.set_tooltip_text(f"AouateOS is up to date ({version} {commit[:12]})")
-                    if manual:
-                        self.info("AouateOS is up to date.", f"Installed: {version} {commit[:12]}")
-                elif kind == "off":
+                if manual and not waiting:
+                    self.info("Everything is up to date.", f"AouateOS: {version} {commit[:12]}")
+            elif kind == "off":
+                if not waiting:
                     self.icon.set_tooltip_text("AouateOS updates: off")
-                    if manual or not self.state.get("asked_channel"):
-                        self.state["asked_channel"] = True
-                        save_state(self.state)
-                        self.ask_channel()
-                else:
+                if manual or not self.state.get("asked_channel"):
+                    self.state["asked_channel"] = True
+                    save_state(self.state)
+                    self.ask_channel()
+            elif kind == "error":
+                if not waiting:
                     self.icon.set_tooltip_text(f"AouateOS updates: could not check ({msg})")
-                    if manual:
-                        self.info("Could not check for updates.", msg)
+                if manual and not waiting:
+                    self.info("Could not check for updates.", msg)
             return False
 
         # -- asking
-        def ask(self, version, commit):
-            d = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION, text="An AouateOS update is available")
+        def ask(self):
+            lines = describe(self.found, self.sysu)
+            if not lines:
+                return
+            d = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION, text="Updates are available")
             d.format_secondary_text(
-                f"Version {version} ({commit[:12]}).\n\nIt takes a few minutes. A restore point is taken first, "
+                "\n".join(lines) + "\n\nIt can take a few minutes. A restore point is taken first, "
                 "so it can be undone from the Snapshots page. You will be asked for your administrator password.")
             d.add_button("Install now", 1)
             d.add_button("Later", 2)
-            d.add_button("Skip this version", 3)
+            d.add_button("Skip these", 3)
             d.set_keep_above(True)
             r = d.run()
             d.destroy()
             if r == 1:
                 self.install()
             elif r == 3:
-                self.state["skipped"] = commit
+                key_a, key_s = pending_keys(self.found, self.sysu)
+                if key_a:
+                    self.state["skipped"] = key_a
+                if key_s:
+                    self.state["skipped_sys"] = key_s
                 save_state(self.state)
-                self.icon.set_tooltip_text("AouateOS updates: skipped " + commit[:12])
+                self.icon.set_tooltip_text("Updates skipped until there is something newer")
 
         def ask_channel(self):
             d = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION, text="Check for AouateOS updates?")
@@ -277,11 +329,14 @@ def tray_main():
             return False
 
         def install(self):
-            win = Gtk.Window(title="Updating AouateOS")
+            args = (["--aouateos"] if self.found else []) + (["--system"] if self.sysu else [])
+            if not args:
+                return
+            win = Gtk.Window(title="Installing updates")
             win.set_default_size(640, 360)
             win.set_deletable(False)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
-            label = Gtk.Label(label="Installing the update. Please keep the computer on.", xalign=0)
+            label = Gtk.Label(label="Installing updates. Please keep the computer on.", xalign=0)
             bar = Gtk.ProgressBar()
             view = Gtk.TextView(editable=False, monospace=True)
             sw = Gtk.ScrolledWindow()
@@ -302,7 +357,7 @@ def tray_main():
 
             def work():
                 try:
-                    p = subprocess.Popen(["pkexec", BIN, "now"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    p = subprocess.Popen(["pkexec", ALL_BIN] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                     for line in p.stdout:
                         lines.append(line)
                         GLib.idle_add(add, line)
@@ -317,9 +372,10 @@ def tray_main():
                 win.destroy()
                 if rc == 0:
                     self.found = None
+                    self.sysu = None
                     self.icon.set_from_icon_name("system-software-update")
-                    self.icon.set_tooltip_text("AouateOS: update installed, restart to finish")
-                    d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, text="The update is installed")
+                    self.icon.set_tooltip_text("Updates installed, restart to finish")
+                    d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, text="The updates are installed")
                     d.format_secondary_text("Restart the computer when it suits you to finish.")
                     d.add_button("Restart now", 1)
                     d.add_button("Later", 2)
@@ -328,17 +384,17 @@ def tray_main():
                     if r == 1:
                         subprocess.Popen(["systemctl", "reboot"])
                 elif rc in (126, 127):
-                    self.info("The update was not started.", "Administrator permission was not given.")
+                    self.info("The updates were not started.", "Administrator permission was not given.")
                 else:
                     tail = "".join(lines[-12:])
-                    self.info("The update did not finish.", "Nothing else was changed. A restore point was taken first (Snapshots page).\n\n" + tail)
+                    self.info("The updates did not finish.", "Nothing else was changed. A restore point was taken first (Snapshots page).\n\n" + tail)
                 return False
             threading.Thread(target=work, daemon=True).start()
 
         # -- the icon
         def on_activate(self, *_):
-            if self.found:
-                self.ask(*self.found)
+            if self.found or self.sysu:
+                self.ask()
             else:
                 self.check(manual=True)
 
@@ -351,9 +407,9 @@ def tray_main():
             chk = Gtk.MenuItem(label="Check for updates now")
             chk.connect("activate", lambda *_: self.check(manual=True))
             m.append(chk)
-            if self.found:
-                inst = Gtk.MenuItem(label="Install the update...")
-                inst.connect("activate", lambda *_: self.ask(*self.found))
+            if self.found or self.sysu:
+                inst = Gtk.MenuItem(label="Install the updates...")
+                inst.connect("activate", lambda *_: self.ask())
                 m.append(inst)
             sub = Gtk.Menu()
             group = None
@@ -384,6 +440,9 @@ def main(argv):
     if "--check-once" in argv:
         kind, version, commit, msg = run_check()
         print(kind, version, commit[:12], msg)
+        pend = run_pending()
+        if pend:
+            print("system", pend[0], pend[1])
         return 0 if kind != "error" else 1
     return tray_main()
 

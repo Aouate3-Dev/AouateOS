@@ -6,6 +6,8 @@
 #   aouateos-update set reboottime HH:MM
 #   aouateos-update apply                  rewrite the apt settings from the saved ones
 #   aouateos-update apps                   update Flatpak apps and catalog app containers
+#   aouateos-update pending                what "upgrade" would install: pending=N security=S digest=...
+#   aouateos-update upgrade                install all waiting system updates now (restore point first)
 #
 # Modes: "security" installs Debian security updates every night (the
 # default), "all" installs every update from every enabled repository, "off"
@@ -83,5 +85,26 @@ apps)
         podman auto-update || rc=1
     fi
     exit $rc ;;
-*) die "usage: aouateos-update status|set KEY VALUE|apply|apps" ;;
+pending)
+    # A simulated upgrade from the package lists already on disk (the nightly refresh keeps them current).
+    sim=$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst ' || true)
+    n=$(printf '%s' "$sim" | grep -c . || true)
+    sec=$(printf '%s' "$sim" | grep -c -- '-security' || true)
+    dig=$(printf '%s' "$sim" | sort | sha1sum | cut -c1-12)
+    echo "pending=${n:-0} security=${sec:-0} digest=$dig" ;;
+upgrade)
+    need_root
+    if [ -x /usr/sbin/aouateos-snapshot ]; then
+        echo "== Taking a restore point"
+        /usr/sbin/aouateos-snapshot create "Before system updates" >/dev/null 2>&1 && echo "done" || echo "couldn't (continuing)"
+    fi
+    export DEBIAN_FRONTEND=noninteractive
+    echo "== Refreshing the package lists"
+    apt-get -o DPkg::Lock::Timeout=600 update -q || echo "(couldn't refresh the lists; using what is there)"
+    echo "== Installing updates"
+    apt-get -y -q -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef dist-upgrade || die "the update did not finish"
+    apt-get -y -q autoremove >/dev/null 2>&1 || true
+    echo "== Done"
+    [ -e /var/run/reboot-required ] && echo "A restart is needed to finish." ;;
+*) die "usage: aouateos-update status|set KEY VALUE|apply|apps|pending|upgrade" ;;
 esac

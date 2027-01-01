@@ -211,7 +211,7 @@ the kernel never reports (some vendor buttons need a driver) can't be learned.
 **Update notifier (panel icon).** On a desktop, administrators get a small icon in the panel
 (`aouateos-update-tray`, started at login). About 90 seconds after login and every 30 minutes
 (`INTERVAL_MIN` in `~/.config/aouateos/update-tray.conf`) it runs `aouateos-autoupdate check`.
-When there is something new it asks: **Install now**, **Later** or **Skip this version**.
+When there is something new it asks (it also counts waiting Debian system updates, which the nightly job only installs when they are security fixes): **Install now**, **Later** or **Skip this version**.
 Installing asks for your administrator password, shows the progress, takes the restore point
 first like any update, and offers a restart at the end. Clicking the icon checks right away; the
 right-click menu also changes the update channel. If the channel is off it asks once which one
