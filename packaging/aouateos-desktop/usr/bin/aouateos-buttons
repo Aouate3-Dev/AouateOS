@@ -219,12 +219,29 @@ def action_commands(action, which=shutil.which):
     return [c for c in cmds if which(c[0]) or os.path.isabs(c[0]) and os.access(c[0], os.X_OK)]
 
 
-def power_button_setting(hwconf_text):
-    """The power-button action this machine is set to (from aouateos-hw), or ''."""
+def hw_value(hwconf_text, key):
+    """One setting from aouateos-hw's config, or ''."""
     for line in (hwconf_text or "").splitlines():
-        if line.startswith("powerkey="):
+        if line.startswith(key + "="):
             return line.split("=", 1)[1].strip()
     return ""
+
+
+def power_button_setting(hwconf_text):
+    """The power-button action this machine is set to (from aouateos-hw), or ''."""
+    return hw_value(hwconf_text, "powerkey")
+
+
+# XFCE power manager settings for a tablet, applied once per user: dim and blank the screen
+# sooner and sleep when left alone on battery. (name, type, value)
+TABLET_IDLE = [
+    ("/xfce4-power-manager/blank-on-battery", "int", 5),
+    ("/xfce4-power-manager/dpms-on-battery-sleep", "int", 300),
+    ("/xfce4-power-manager/dpms-on-battery-off", "int", 600),
+    ("/xfce4-power-manager/inactivity-on-battery", "int", 15),
+    ("/xfce4-power-manager/inactivity-sleep-mode-on-battery", "int", 1),
+    ("/xfce4-power-manager/brightness-level-on-battery", "int", 40),
+]
 
 
 def selftest():
@@ -280,6 +297,8 @@ def selftest():
 
     chk(parse_wpctl("Volume: 0.45") == (45, False) and parse_wpctl("Volume: 0.30 [MUTED]") == (30, True), "volume readout")
     chk(power_button_setting("sleep=on\npowerkey=suspend\n") == "suspend" and power_button_setting("") == "", "power button setting")
+    chk(hw_value("tablet=on\nsleep=on\n", "tablet") == "on" and hw_value("x=1", "tablet") == "", "hw config value")
+    chk(all(p.startswith("/xfce4-power-manager/") for p, _, _ in TABLET_IDLE), "idle defaults target the power manager")
     return bad
 
 
@@ -408,6 +427,24 @@ def sync_power_button():
                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def sync_idle_defaults():
+    """On a tablet, first login only: sensible screen-off and sleep timers on battery (XFCE)."""
+    try:
+        with open(HW_CONF) as f:
+            tablet = hw_value(f.read(), "tablet")
+    except OSError:
+        return
+    marker = os.path.join(os.path.dirname(CONF), "power-defaults.done")
+    desktop = (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
+    if tablet != "on" or os.path.exists(marker) or "XFCE" not in desktop or not shutil.which("xfconf-query"):
+        return
+    for prop, typ, val in TABLET_IDLE:
+        subprocess.run(["xfconf-query", "-c", "xfce4-power-manager", "-p", prop, "-n", "-t", typ, "-s", str(val)],
+                       check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    open(marker, "w").close()
+
+
 def volume_handled_elsewhere():
     """Another part of the desktop already owns the volume keys: KDE, Cinnamon, or XFCE's sound plugin."""
     desktop = (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
@@ -425,6 +462,7 @@ def daemon():
     except OSError:
         return 0
     sync_power_button()
+    sync_idle_defaults()
     rules = load_rules()
     if volume_handled_elsewhere():
         for n in ("volume-up", "volume-down", "mute"):

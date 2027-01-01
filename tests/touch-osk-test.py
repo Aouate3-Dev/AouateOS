@@ -178,4 +178,37 @@ exit 0
     subprocess.run(["bash", script], env=env, check=True)
     check(len(open(calls).read().splitlines()) == n, "sound applet: only once per user")
 
+# ---- the power options button (only on machines with a battery) ----
+with tempfile.TemporaryDirectory() as t:
+    bindir = os.path.join(t, "bin"); os.makedirs(bindir)
+    calls = os.path.join(t, "calls")
+    stub = open(os.path.join(bindir, "xfconf-query"), "w")
+    stub.write(f'''#!/bin/bash
+echo "$*" >> "{calls}"
+case "$*" in
+  *"-p /panels/panel-1/plugin-ids"*"-a"*) exit 0 ;;
+  *"-p /panels/panel-1/plugin-ids"*) printf 'Value is an array with 3 items:\\n\\n1\\n2\\n3\\n' ;;
+  *"-p /plugins/plugin-3") echo clock ;;
+  *"-p /plugins/plugin-"*) echo whatever ;;
+  *"-l") printf '/plugins/plugin-1\\n/plugins/plugin-2\\n/plugins/plugin-3\\n' ;;
+esac
+exit 0
+'''); stub.close(); os.chmod(os.path.join(bindir, "xfconf-query"), 0o755)
+    open(os.path.join(bindir, "xfce4-panel"), "w").write("#!/bin/sh\nexit 0\n"); os.chmod(os.path.join(bindir, "xfce4-panel"), 0o755)
+    home = os.path.join(t, "home"); os.makedirs(home)
+    ps = os.path.join(t, "ps"); os.makedirs(ps)
+    script = os.path.join(PKG, "usr/lib/aouateos/panel-power.sh")
+    desk = os.path.join(PKG, "usr/share/aouateos/power/aouateos-power.desktop")
+    env = dict(os.environ, PATH=bindir + ":" + os.environ["PATH"], HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), AOUATEOS_POWER_SUPPLY=ps, AOUATEOS_POWER_DESKTOP=desk)
+    subprocess.run(["bash", script], env=env, check=True)
+    check(not os.path.exists(calls), "power button: nothing happens without a battery")
+    os.makedirs(os.path.join(ps, "BAT0"))
+    subprocess.run(["bash", script], env=env, check=True)
+    c = open(calls).read()
+    check("plugin-4/items -n -a -t string -s aouateos-power.desktop" in c and "-t int -s 1 -t int -s 2 -t int -s 4 -t int -s 3" in c, "power button: launcher placed before the clock")
+    check(os.path.exists(os.path.join(home, ".config/xfce4/panel/launcher-4/aouateos-power.desktop")), "power button: launcher file in place")
+    n = len(open(calls).read().splitlines())
+    subprocess.run(["bash", script], env=env, check=True)
+    check(len(open(calls).read().splitlines()) == n, "power button: only once per user")
+
 sys.exit(fail)

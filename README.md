@@ -191,7 +191,10 @@ curl -fsSL https://raw.githubusercontent.com/Aouate3-Dev/AouateOS/main/scripts/u
 **Tablet buttons and sleep.** On a touchscreen machine with a battery, first boot switches on the
 tablet power preset: the power button puts it to sleep, with battery-friendly settings
 (`sudo aouateos-hw set tablet off` undoes it; `aouateos-hw set powerkey suspend|poweroff|ignore` changes just
-the button). The XFCE panel gets a sound applet (volume keys work through it). Extra hardware
+the button). The XFCE panel gets a sound applet (volume keys work through it) and, on machines with a battery, a **Power options** button:
+one click for the power profile (saver / balanced / performance), battery saver mode, sleep, screen off, lock and the
+desktop's power settings (`aouateos-power-menu`). On a tablet, the first login also sets screen-off and sleep timers
+for battery use (change them in the desktop's power settings). Extra hardware
 buttons are handled by `aouateos-buttons`, started at login:
 
 ```

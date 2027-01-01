@@ -1,0 +1,173 @@
+#!/usr/bin/python3
+"""aouateos-power-menu: one click for the power options of a laptop or tablet.
+
+Opens a small menu with the battery state, the power profile (power saver / balanced /
+performance), battery-saver mode, sleep now, screen off, lock, and the desktop's own power
+settings. Put it on the panel with the "Power options" launcher (added for you on machines
+with a battery), or run it from a terminal.
+
+  aouateos-power-menu             open the menu
+  aouateos-power-menu --selftest  check the logic (no window)
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+PS = os.environ.get("AOUATEOS_POWER_SUPPLY", "/sys/class/power_supply")
+HW = os.environ.get("AOUATEOS_HW_BIN", "/usr/sbin/aouateos-hw")
+PROFILES = [("power-saver", "Power saver (longest battery)"), ("balanced", "Balanced"), ("performance", "Performance")]
+
+
+def battery_line(ps=PS):
+    """'Battery 72%, discharging' (or 'No battery') from sysfs."""
+    try:
+        names = sorted(n for n in os.listdir(ps) if n.startswith("BAT"))
+    except OSError:
+        names = []
+    if not names:
+        return "No battery"
+    def rd(f):
+        try:
+            with open(os.path.join(ps, names[0], f)) as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+    cap, st = rd("capacity"), rd("status").lower()
+    if not cap:
+        return "Battery"
+    return f"Battery {cap}%" + (f", {st}" if st and st != "unknown" else "")
+
+
+def parse_status(text):
+    """aouateos-hw status -> dict."""
+    d = {}
+    for line in (text or "").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            d[k.strip()] = v.strip()
+    return d
+
+
+def menu_model(battery, profile, hw, have):
+    """What the menu shows: list of (kind, label, action). kind: info|radio|check|item|sep.
+    `have(cmd)` says whether a program exists."""
+    m = [("info", battery, None), ("sep", "", None)]
+    if have("powerprofilesctl"):
+        for key, label in PROFILES:
+            m.append(("radio", label, ("profile", key, profile == key)))
+        m.append(("sep", "", None))
+    saver = hw.get("tablet") == "on" or hw.get("laptopmode") == "on"
+    m.append(("check", "Battery saver mode (sleep on power button, Wi-Fi saving)", ("saver", "off" if saver else "on", saver)))
+    m.append(("sep", "", None))
+    m.append(("item", "Sleep now", ("cmd", ["systemctl", "suspend"], None)))
+    if have("xset"):
+        m.append(("item", "Turn the screen off", ("cmd", ["xset", "dpms", "force", "off"], None)))
+    m.append(("item", "Lock the screen", ("cmd", ["loginctl", "lock-session"], None)))
+    if have("xfce4-power-manager-settings"):
+        m.append(("sep", "", None))
+        m.append(("item", "Power settings...", ("cmd", ["xfce4-power-manager-settings"], None)))
+    return m
+
+
+def saver_command(value):
+    return ["pkexec", HW, "set", "tablet", value]
+
+
+def selftest():
+    bad = 0
+
+    def chk(ok, what):
+        nonlocal bad
+        print(("PASS: " if ok else "FAIL: ") + what)
+        bad += 0 if ok else 1
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:
+        chk(battery_line(t) == "No battery", "no battery")
+        os.makedirs(os.path.join(t, "BAT0"))
+        open(os.path.join(t, "BAT0", "capacity"), "w").write("72\n")
+        open(os.path.join(t, "BAT0", "status"), "w").write("Discharging\n")
+        chk(battery_line(t) == "Battery 72%, discharging", "battery line")
+    hw = parse_status("sleep=on\ntablet=on\nlaptopmode=on\n")
+    chk(hw["tablet"] == "on", "status parsed")
+    m = menu_model("Battery 50%", "balanced", hw, lambda c: True)
+    radios = [x for x in m if x[0] == "radio"]
+    chk(len(radios) == 3 and [r[2][2] for r in radios] == [False, True, False], "current profile is marked")
+    chk(any(x[0] == "check" and x[2] == ("saver", "off", True) for x in m), "saver mode is on, click turns it off")
+    m2 = menu_model("x", "", parse_status(""), lambda c: False)
+    chk(not any(x[0] == "radio" for x in m2) and any(x[1] == "Sleep now" for x in m2), "no profile daemon: no profile entries, sleep still there")
+    chk(any(x[0] == "check" and x[2] == ("saver", "on", False) for x in m2), "saver mode off, click turns it on")
+    chk(saver_command("on") == ["pkexec", HW, "set", "tablet", "on"], "saver command")
+    return bad
+
+
+def gtk_menu():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    def run(argv):
+        try:
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
+
+    def hw_status():
+        try:
+            r = subprocess.run([HW, "status"], capture_output=True, text=True, timeout=10, check=False)
+            return parse_status(r.stdout)
+        except (OSError, subprocess.SubprocessError):
+            return {}
+
+    profile = ""
+    if shutil.which("powerprofilesctl"):
+        try:
+            profile = subprocess.run(["powerprofilesctl", "get"], capture_output=True, text=True, timeout=5, check=False).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    model = menu_model(battery_line(), profile, hw_status(), lambda c: shutil.which(c) is not None)
+    menu = Gtk.Menu()
+    group = None
+    for kind, label, action in model:
+        if kind == "sep":
+            item = Gtk.SeparatorMenuItem()
+        elif kind == "info":
+            item = Gtk.MenuItem(label=label)
+            item.set_sensitive(False)
+        elif kind == "radio":
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, label)
+            group = group or item
+            item.set_active(action[2])
+            item.connect("activate", lambda w, k=action[1]: w.get_active() and run(["powerprofilesctl", "set", k]))
+        elif kind == "check":
+            item = Gtk.CheckMenuItem(label=label)
+            item.set_active(action[2])
+            item.connect("activate", lambda w, v=action[1]: run(saver_command(v)))
+        else:
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda w, c=action[1]: run(c))
+        menu.append(item)
+    menu.connect("selection-done", lambda *_: Gtk.main_quit())
+    menu.connect("deactivate", lambda *_: Gtk.main_quit())
+    menu.show_all()
+    menu.popup_at_pointer(None)
+    Gtk.main()
+    return 0
+
+
+def main(argv):
+    if argv and argv[0] in ("--selftest", "selftest"):
+        return 1 if selftest() else 0
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    try:
+        return gtk_menu()
+    except (ImportError, ValueError):
+        print("aouateos-power-menu: needs python3-gi (sudo apt install python3-gi gir1.2-gtk-3.0)", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

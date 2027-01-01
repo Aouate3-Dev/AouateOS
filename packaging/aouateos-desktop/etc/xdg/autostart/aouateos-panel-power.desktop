@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS power options button
+Comment=Adds a Power options button to the XFCE panel on laptops and tablets
+Exec=/usr/lib/aouateos/panel-power.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-Delay=13
+NoDisplay=true

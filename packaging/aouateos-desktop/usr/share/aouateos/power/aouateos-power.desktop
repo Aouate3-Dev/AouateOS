@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Power options
+Comment=Power profile, battery saver, sleep
+Exec=/usr/bin/aouateos-power-menu
+Icon=battery
+Terminal=false
+Categories=Utility;Settings;
