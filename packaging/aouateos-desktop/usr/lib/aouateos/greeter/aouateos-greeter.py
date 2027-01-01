@@ -57,8 +57,10 @@ def pin_backspace(cur):
 
 
 def dots(n):
-    """The PIN so far: a filled circle per digit, at least four circles shown."""
-    return "  ".join("\u25cf" if i < n else "\u25cb" for i in range(max(n, 4)))
+    """The PIN so far as eight fixed slots in two rows of four (a PIN is 4 to 8 digits), so the
+    field never changes size and nothing beside it moves while typing."""
+    cells = ["\u25cf" if i < n else "\u25cb" for i in range(MAXPIN)]
+    return "\n".join("  ".join(cells[r:r + 4]) for r in range(0, MAXPIN, 4))
 
 
 def can_submit(pin):
@@ -355,10 +357,10 @@ def run():
             left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(10), valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
             self.pin_name = self.title("")
             left.pack_start(self.pin_name, False, False, 0)
-            self.dots_lb = Gtk.Label(label=dots(0))
+            self.dots_lb = Gtk.Label(label=dots(0), justify=Gtk.Justification.CENTER)
             self.dots_lb.get_style_context().add_class("dots")
             left.pack_start(self.dots_lb, False, False, 0)
-            self.pin_err = Gtk.Label(label="", wrap=True, max_width_chars=22)
+            self.pin_err = Gtk.Label(label="", wrap=True, width_chars=22, max_width_chars=22)
             self.pin_err.get_style_context().add_class("err")
             left.pack_start(self.pin_err, False, False, 0)
             pw = Gtk.Button(label="Use password instead")

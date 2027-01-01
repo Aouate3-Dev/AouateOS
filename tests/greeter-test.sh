@@ -14,7 +14,7 @@ a = []
 def c(ok, msg): a.append(msg) if not ok else None
 c(m.pin_append("", "5") == "5" and m.pin_append("12345678", "9") == "12345678" and m.pin_append("1", "x") == "1", "pin_append")
 c(m.pin_backspace("123") == "12" and m.pin_backspace("") == "", "backspace")
-c(m.dots(0).count("\u25cb") == 4 and m.dots(6).count("\u25cf") == 6, "dots")
+c(m.dots(0).count("\u25cb") == 8 and m.dots(6).count("\u25cf") == 6 and len(m.dots(0)) == len(m.dots(8)) and m.dots(0).count("\n") == 1, "dots")
 c(not m.can_submit("123") and m.can_submit("1234") and m.can_submit("12345678") and not m.can_submit("123456789"), "can_submit")
 c(m.key_to_digit("7") == "7" and m.key_to_digit("KP_3") == "3" and m.key_to_digit("a") == "" and m.key_to_digit("KP_Enter") == "", "key_to_digit")
 open(t + "/pu", "w").write("chris\n\nburton\n")
