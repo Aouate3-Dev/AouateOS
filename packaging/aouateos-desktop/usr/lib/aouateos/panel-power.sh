@@ -7,7 +7,17 @@ ls "${AOUATEOS_POWER_SUPPLY:-/sys/class/power_supply}"/BAT* >/dev/null 2>&1 || e
 command -v xfconf-query >/dev/null 2>&1 || exit 0
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}
 marker=$cfg/aouateos/power-button.done
-[ -e "$marker" ] && exit 0
+icon=${AOUATEOS_POWER_ICON:-/usr/share/aouateos/power/aouateos-power.svg}
+if [ -e "$marker" ]; then
+    # An earlier version used a battery icon, which looks like the charge meter: swap it once.
+    changed=0
+    for f in "$cfg"/xfce4/panel/launcher-*/aouateos-power.desktop; do
+        [ -f "$f" ] && grep -q '^Icon=battery$' "$f" || continue
+        sed -i "s#^Icon=battery\$#Icon=$icon#" "$f" && changed=1
+    done
+    [ "$changed" = 1 ] && command -v xfce4-panel >/dev/null 2>&1 && { xfce4-panel -r >/dev/null 2>&1 & }
+    exit 0
+fi
 X="xfconf-query -c xfce4-panel"
 desktop=${AOUATEOS_POWER_DESKTOP:-/usr/share/aouateos/power/aouateos-power.desktop}
 [ -f "$desktop" ] || exit 0

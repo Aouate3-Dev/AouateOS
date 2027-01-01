@@ -224,5 +224,12 @@ exit 0
     n = len(open(calls).read().splitlines())
     subprocess.run(["bash", script], env=env, check=True)
     check(len(open(calls).read().splitlines()) == n, "power button: only once per user")
+    # a launcher from the first version (battery icon) is updated in place
+    lf = os.path.join(home, ".config/xfce4/panel/launcher-4/aouateos-power.desktop")
+    check("Icon=/usr/share/aouateos/power/aouateos-power.svg" in open(lf).read(), "power button: new launcher uses the dial icon")
+    txt = open(lf).read().replace("Icon=/usr/share/aouateos/power/aouateos-power.svg", "Icon=battery")
+    open(lf, "w").write(txt)
+    subprocess.run(["bash", script], env=env, check=True)
+    check("Icon=battery" not in open(lf).read() and "aouateos-power.svg" in open(lf).read(), "power button: old battery icon is replaced")
 
 sys.exit(fail)

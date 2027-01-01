@@ -3,6 +3,6 @@ Type=Application
 Name=Power options
 Comment=Power profile, battery saver, sleep
 Exec=/usr/bin/aouateos-power-menu
-Icon=battery
+Icon=/usr/share/aouateos/power/aouateos-power.svg
 Terminal=false
 Categories=Utility;Settings;
