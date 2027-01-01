@@ -208,6 +208,15 @@ aouateos-buttons events          # show raw presses for 20 seconds (for bug repo
 It needs the `input` group (administrators get it at first boot; log out and in once). A button that
 the kernel never reports (some vendor buttons need a driver) can't be learned.
 
+**Power button tune (for fun, servers included).** `sudo aouateos-hw set powerkey tune` makes the power
+button play a MIDI file on the motherboard's PC speaker instead of shutting down; `tune-poweroff`
+plays it and then powers off (pressing again while it plays stops the tune, or powers off at once in
+that mode). Put your file at `/rick/roll.mid` (the folder is created for you; administrators can write
+to it). The speaker plays one note at a time, so the melody is the highest note at each moment and the
+drum channel is skipped. Without the file a short built-in jingle plays. Try it with
+`sudo aouateos-hw tune-test`. Needs a machine with a PC speaker (the `pcspkr` module); many newer
+boards have none. `aouateos-hw set powerkey poweroff` turns it off again.
+
 **Update notifier (panel icon).** On a desktop, administrators get a small icon in the panel
 (`aouateos-update-tray`, started at login). About 90 seconds after login and every 30 minutes
 (`INTERVAL_MIN` in `~/.config/aouateos/update-tray.conf`) it runs `aouateos-autoupdate check`.

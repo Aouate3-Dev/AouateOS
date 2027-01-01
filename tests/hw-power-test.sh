@@ -15,7 +15,7 @@ cat "$T/cur" 2>/dev/null || echo balanced
 E
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/systemctl"
 chmod +x "$T/bin/powerprofilesctl" "$T/bin/systemctl"
-export PATH=$T/bin:$PATH AOUATEOS_HW_CONF=$T/hw.conf AOUATEOS_POWER_SUPPLY=$T/ps AOUATEOS_NM_CONF=$T/nm/ps.conf AOUATEOS_LOGIND_DROPIN=$T/logind.conf
+export PATH=$T/bin:$PATH AOUATEOS_HW_CONF=$T/hw.conf AOUATEOS_POWER_SUPPLY=$T/ps AOUATEOS_NM_CONF=$T/nm/ps.conf AOUATEOS_LOGIND_DROPIN=$T/logind.conf AOUATEOS_TUNE_DIR=$T/rick
 fail=0; chk() { if ! eval "$2"; then echo "FAIL $1"; fail=1; fi; }
 if [ "$(id -u)" != 0 ]; then echo "skipped: needs root"; exit 0; fi
 "$S" set laptop on
@@ -45,6 +45,16 @@ chk "no sleep: power button falls back to power off" 'grep -q "HandlePowerKey=po
 chk "suspend key refused while sleep is off" '! "$S" set powerkey suspend 2>/dev/null'
 "$S" set tablet off
 out=$("$S" status); chk "tablet preset off" '[[ $out == *"tablet=off"* && $out == *"powerkey=poweroff"* ]]'
+"$S" set powerkey tune >/dev/null
+out=$("$S" status)
+chk "tune mode: status" '[[ $out == *"powerkey=tune"* ]]'
+chk "tune mode: logind leaves the button alone" 'grep -q "HandlePowerKey=ignore" "$T/logind.conf"'
+chk "tune mode: folder and readme made" '[ -d "$T/rick" ] && grep -q roll.mid "$T/rick/README.txt"'
+"$S" set powerkey tune-poweroff >/dev/null
+chk "tune-poweroff accepted" 'grep -q "^powerkey=tune-poweroff" "$T/hw.conf"'
+"$S" set powerkey poweroff
+chk "back to power off: logind handles it again" 'grep -q "HandlePowerKey=poweroff" "$T/logind.conf"'
+chk "odd power key value refused" '! "$S" set powerkey rickroll 2>/dev/null'
 "$S" set laptop off
 out=$("$S" status)
 chk "laptop mode off" '[[ $out == *"laptopmode=off"* && $out == *"sleep=off"* && $out == *"wifisave=off"* ]]'

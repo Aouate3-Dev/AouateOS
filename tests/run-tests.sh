@@ -147,6 +147,7 @@ if out=$(timeout 60 tests/preflight-test.sh 2>&1); then pass "ISO build prefligh
 if out=$(timeout 60 tests/tablet-test.sh 2>&1); then pass "tablet LTE, RFID and rotation helpers"; else bad "tablet helpers: $out"; fi
 if out=$(timeout 60 python3 tests/touch-osk-test.py 2>&1); then pass "touch long-press, keyboard button"; else bad "touch long-press, keyboard button: $out"; fi
 if out=$(timeout 60 tests/update-tray-test.sh 2>&1); then pass "update notifier"; else bad "update notifier: $out"; fi
+if out=$(timeout 60 python3 packaging/aouateos-base/usr/lib/aouateos/powertune.py --selftest 2>&1); then pass "power button tune"; else bad "power button tune: $out"; fi
 if out=$(timeout 60 tests/buttons-test.sh 2>&1); then pass "hardware buttons"; else bad "hardware buttons: $out"; fi
 if out=$(timeout 60 tests/brand-test.sh 2>&1); then pass "branding codes and brands"; else bad "branding codes: $out"; fi
 if out=$(timeout 120 tests/autoinstall-test.sh 2>&1); then pass "unattended install config"; else bad "unattended install config: $out"; fi

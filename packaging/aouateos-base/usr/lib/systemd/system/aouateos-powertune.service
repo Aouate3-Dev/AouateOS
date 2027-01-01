@@ -1,0 +1,25 @@
+[Unit]
+Description=Power button tune (plays /rick/roll.mid on the PC speaker)
+Documentation=man:aouateos-hw(8)
+
+[Service]
+Type=simple
+ExecStartPre=-/sbin/modprobe pcspkr
+ExecStart=/usr/bin/python3 /usr/lib/aouateos/powertune.py watch
+Restart=on-failure
+RestartSec=5
+# Reads the power button and a MIDI file, writes to the speaker, asks systemd to power off:
+# nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

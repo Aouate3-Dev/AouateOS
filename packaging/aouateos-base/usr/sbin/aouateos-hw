@@ -10,8 +10,10 @@
 #
 # Keys:  sleep on|off            allow suspend and hibernate
 #        lid ignore|suspend      closing the lid (suspend needs sleep on)
-#        powerkey poweroff|suspend|ignore   short press of the power button
-#                                (suspend needs sleep on)
+#        powerkey poweroff|suspend|ignore|tune|tune-poweroff   short press of the power button
+#                                (suspend needs sleep on; tune plays /rick/roll.mid on the PC speaker,
+#                                tune-poweroff plays it and then powers off; see "tune-test")
+#        tune-test               play /rick/roll.mid (or the built-in jingle) on the PC speaker now
 #        tablet on|off           tablet preset: the laptop preset plus the power button
 #                                puts the machine to sleep (set automatically on touchscreen tablets)
 #        profile power-saver|balanced|performance
@@ -27,6 +29,8 @@ CONF=${AOUATEOS_HW_CONF:-/etc/aouateos/hw.conf}
 PS=${AOUATEOS_POWER_SUPPLY:-/sys/class/power_supply}
 NMCONF=${AOUATEOS_NM_CONF:-/etc/NetworkManager/conf.d/aouateos-powersave.conf}
 DROPIN=${AOUATEOS_LOGIND_DROPIN:-/etc/systemd/logind.conf.d/50-aouateos-power.conf}
+TUNE_DIR=${AOUATEOS_TUNE_DIR:-/rick}
+TUNE_PY=${AOUATEOS_TUNE_PY:-/usr/lib/aouateos/powertune.py}
 die() { echo "aouateos-hw: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || die "run with sudo"; }
 
@@ -46,6 +50,9 @@ apply_power() {
     [ "$sleep" = off ] && lid=ignore
     # Sleeping is switched off, so a "suspend" power button would do nothing: power off instead.
     [ "$sleep" = off ] && [ "$pk" = suspend ] && pk=poweroff
+    # The tune service handles the button itself; logind must leave it alone.
+    local logind_pk=$pk
+    case "$pk" in tune|tune-poweroff) logind_pk=ignore ;; esac
     install -d -m 0755 "$(dirname "$DROPIN")"
     {
         echo "# Written by aouateos-hw; change it on the panel's Settings page."
@@ -53,7 +60,7 @@ apply_power() {
         echo "HandleLidSwitch=$lid"
         echo "HandleLidSwitchExternalPower=$lid"
         echo "HandleLidSwitchDocked=ignore"
-        echo "HandlePowerKey=$pk"
+        echo "HandlePowerKey=$logind_pk"
         echo "HandleSuspendKey=$([ "$sleep" = on ] && echo suspend || echo ignore)"
         echo "HandleHibernateKey=ignore"
         echo "IdleAction=ignore"
@@ -64,6 +71,29 @@ apply_power() {
         systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
     fi
     if [ -d /run/systemd/system ]; then systemctl kill -s HUP systemd-logind 2>/dev/null || true; fi
+    tune_service "$pk"
+}
+
+# The folder for the power-button tune, made once: administrators may drop roll.mid into it.
+setup_tune_dir() {
+    if [ ! -d "$TUNE_DIR" ]; then
+        if getent group admins >/dev/null 2>&1; then
+            install -d -m 2775 -o root -g admins "$TUNE_DIR"
+        else
+            install -d -m 0755 "$TUNE_DIR"
+        fi
+    fi
+    if [ ! -e "$TUNE_DIR/README.txt" ]; then
+        printf 'Put a MIDI file called roll.mid here. Pressing the power button plays it on the PC speaker\n(one note at a time: the highest note wins). Without it a short built-in jingle plays.\nSettings: sudo aouateos-hw set powerkey tune | tune-poweroff | poweroff\n' > "$TUNE_DIR/README.txt"
+    fi
+}
+
+tune_service() { # $1 = the power-key setting
+    [ -d /run/systemd/system ] || return 0
+    case "$1" in
+        tune|tune-poweroff) systemctl enable --now aouateos-powertune.service >/dev/null 2>&1 || echo "aouateos-hw: couldn't start the tune service" >&2 ;;
+        *) systemctl disable --now aouateos-powertune.service >/dev/null 2>&1 || true ;;
+    esac
 }
 
 ac_online() { # 1 on mains power, 0 on battery, empty when there is no mains supply to read
@@ -184,6 +214,9 @@ set)
         powerkey:suspend)
             [ "$(val sleep off)" = on ] || die "turn sleep on first; suspend is off"
             save powerkey suspend; apply_power ;;
+        powerkey:tune|powerkey:tune-poweroff)
+            setup_tune_dir; save powerkey "$v"; apply_power
+            echo "Put your MIDI file at $TUNE_DIR/roll.mid (without it a short built-in jingle plays). Test: sudo aouateos-hw tune-test" ;;
         profile:power-saver|profile:balanced|profile:performance)
             command -v powerprofilesctl >/dev/null 2>&1 || die "power profiles aren't available on this machine"
             powerprofilesctl set "$v" || die "this machine doesn't support the $v profile"
@@ -227,6 +260,9 @@ set)
         *) die "unknown setting or value: $key $v" ;;
     esac
     ;;
+tune-test)
+    need_root
+    python3 "$TUNE_PY" play ;;
 firmware)
     need_root
     command -v fwupdmgr >/dev/null 2>&1 || die "fwupd isn't installed"
