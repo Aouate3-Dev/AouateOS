@@ -29,7 +29,7 @@ window.aou .card { background-color: alpha($bg, 0.82); border: 1px solid alpha($
 window.aou button { background-image: none; background-color: alpha(#ffffff, 0.08); color: #eef1f7; border: 1px solid alpha(#ffffff, 0.18);
                     border-radius: $p12; padding: $p8 $p16; box-shadow: none; text-shadow: none; font-size: $p15; }
 window.aou button:hover, window.aou button:active { background-color: alpha($a1, 0.25); }
-window.aou button.key { font-size: $p26; font-weight: bold; min-width: $p86; min-height: $p60; }
+window.aou button.key { font-size: $p26; font-weight: bold; min-width: $p80; min-height: $p56; }
 window.aou button.go { background-color: $a1; color: #160f00; border-color: $a1; }
 window.aou button.link { background-color: transparent; border-color: transparent; color: #c4cbdb; }
 window.aou button.tile { min-width: $p150; padding: $p14; }
@@ -106,10 +106,10 @@ def read_brand(directory=None):
 
 def compute_scale(width_px, height_px, width_mm):
     """How much bigger than a normal 96 dpi desktop to draw: a small, dense tablet screen needs ~2x.
-    Never so large that the PIN pad (about 620 design pixels tall) stops fitting."""
+    Never so large that the PIN card (about 340 design pixels tall, shown in the lower half) stops fitting."""
     dpi = width_px / (width_mm / 25.4) if width_mm and width_mm > 50 else 96.0
     s = max(1.0, dpi / 96.0)
-    s = min(s, 2.6, max(1.0, height_px / 640.0))
+    s = min(s, 2.6, max(1.0, height_px / 700.0))
     return round(s * 4) / 4        # quarter steps keep sizes tidy
 
 
@@ -117,7 +117,7 @@ def make_css(brand, scale, image=None):
     from string import Template
     vals = {"a1": brand["accent"], "a2": brand["accent2"], "bg": brand["bg"],
             "bgimg": f'url("{image}")' if image else "none"}
-    for n in (8, 10, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 36, 40, 44, 60, 80, 86, 150):
+    for n in (8, 10, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 36, 40, 44, 56, 60, 80, 86, 150):
         vals[f"p{n}"] = f"{round(n * scale)}px"
     return Template(CSS).substitute(vals).encode()
 
@@ -173,18 +173,21 @@ def run():
             head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(4), halign=Gtk.Align.CENTER)
             logo = os.path.join(BRAND_DIR, "logo-256.png")
             try:
+                if os.path.exists(image):
+                    raise OSError("the login picture already shows the brand's mark")
                 from gi.repository import GdkPixbuf
                 size = self.px(88)
                 head.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(logo, size, size)), False, False, 0)
             except Exception:  # noqa: BLE001 - a missing logo is not worth a crash
                 pass
-            bn = Gtk.Label(label=self.brand["name"])
-            bn.get_style_context().add_class("brandname")
-            head.pack_start(bn, False, False, 0)
-            if self.brand["tagline"]:
-                tg = Gtk.Label(label=self.brand["tagline"])
-                tg.get_style_context().add_class("tagline")
-                head.pack_start(tg, False, False, 0)
+            if not os.path.exists(image):
+                bn = Gtk.Label(label=self.brand["name"])
+                bn.get_style_context().add_class("brandname")
+                head.pack_start(bn, False, False, 0)
+                if self.brand["tagline"]:
+                    tg = Gtk.Label(label=self.brand["tagline"])
+                    tg.get_style_context().add_class("tagline")
+                    head.pack_start(tg, False, False, 0)
             root.pack_start(head, False, False, self.px(6))
 
             self.stack = Gtk.Stack()
@@ -242,8 +245,9 @@ def run():
             lb.get_style_context().add_class(cls)
             return lb
 
-        def page(self):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(12), halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        def page(self, orientation=Gtk.Orientation.VERTICAL):
+            box = Gtk.Box(orientation=orientation, spacing=self.px(12), halign=Gtk.Align.CENTER, valign=Gtk.Align.END,
+                          margin_bottom=self.px(10))
             box.get_style_context().add_class("card")
             return box
 
@@ -292,15 +296,26 @@ def run():
             self.stack.add_named(box, "other")
 
         def build_pin(self):
-            box = self.page()
+            box = self.page(Gtk.Orientation.HORIZONTAL)
+            box.set_spacing(self.px(28))
+            left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(10), valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
             self.pin_name = self.title("")
-            box.pack_start(self.pin_name, False, False, 0)
+            left.pack_start(self.pin_name, False, False, 0)
             self.dots_lb = Gtk.Label(label=dots(0))
             self.dots_lb.get_style_context().add_class("dots")
-            box.pack_start(self.dots_lb, False, False, 0)
-            self.pin_err = Gtk.Label(label="")
+            left.pack_start(self.dots_lb, False, False, 0)
+            self.pin_err = Gtk.Label(label="", wrap=True, max_width_chars=22)
             self.pin_err.get_style_context().add_class("err")
-            box.pack_start(self.pin_err, False, False, 0)
+            left.pack_start(self.pin_err, False, False, 0)
+            pw = Gtk.Button(label="Use password instead")
+            pw.get_style_context().add_class("link")
+            pw.connect("clicked", lambda _b: self.show_page("password"))
+            bk = Gtk.Button(label="Not you?")
+            bk.get_style_context().add_class("link")
+            bk.connect("clicked", lambda _b: self.back())
+            left.pack_start(pw, False, False, 0)
+            left.pack_start(bk, False, False, 0)
+            box.pack_start(left, False, False, 0)
             grid = Gtk.Grid(column_spacing=self.px(10), row_spacing=self.px(10), halign=Gtk.Align.CENTER)
             keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK"]
             for i, k in enumerate(keys):
@@ -311,16 +326,6 @@ def run():
                 b.connect("clicked", self.on_pad, k)
                 grid.attach(b, i % 3, i // 3, 1, 1)
             box.pack_start(grid, False, False, 0)
-            row = Gtk.Box(spacing=self.px(8), halign=Gtk.Align.CENTER)
-            pw = Gtk.Button(label="Use password instead")
-            pw.get_style_context().add_class("link")
-            pw.connect("clicked", lambda _b: self.show_page("password"))
-            bk = Gtk.Button(label="Not you?")
-            bk.get_style_context().add_class("link")
-            bk.connect("clicked", lambda _b: self.back())
-            row.pack_start(pw, False, False, 0)
-            row.pack_start(bk, False, False, 0)
-            box.pack_start(row, False, False, 0)
             self.stack.add_named(box, "pin")
 
         def build_password(self):
