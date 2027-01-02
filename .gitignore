@@ -3,3 +3,4 @@ build/
 *.qcow2
 __pycache__/
 *.pyc
+/panel/panel
