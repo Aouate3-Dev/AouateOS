@@ -308,6 +308,8 @@ def run(argv):
 
         def do_activate(self):
             if self.win is not None and self.win.get_visible():   # already open: the Start button closes it
+                if GLib.get_monotonic_time() < self.settle_until + 400000:
+                    return          # the same tap arriving twice (press and release) must not close it again
                 self.close()
                 return
             if self.win is not None:               # left over from a close that didn't finish: start clean
