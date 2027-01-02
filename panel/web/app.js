@@ -232,7 +232,7 @@ function table(heads, rows, empty) {
 }
 // Replace an element's children, skipping null/false so a conditional
 // part doesn't render as the text "null".
-function put(el, ...kids) { el.replaceChildren(...kids.filter(k => k != null && k !== false)); }
+function put(el, ...kids) { el.replaceChildren(...kids.flat().filter(k => k != null && k !== false)); }
 function field(label, input) { return h("div", null, h("label", null, label), input); }
 
 function spark(values, color) {
