@@ -1821,6 +1821,19 @@ PAGES.remote = el => {
 };
 
 PAGES.logs = el => {
+  function supportBundle() {
+    modal("Support bundle", h("p", { class: "muted" }, "Collects logs, disk, network and firewall state and service status into one .tar.gz file, for finding a problem. Passwords, keys and tokens are not included and lines that look like one are blanked. It is plain text: read it before you send it to anyone. It can take a minute."),
+      [{ label: "Cancel" }, { label: "Make and download", primary: true, fn: async () => {
+        try {
+          const r = await fetch("/api/support", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: "{}" });
+          if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) { /* not json */ } throw new Error(d.error || `Request failed (${r.status})`); }
+          const url = URL.createObjectURL(await r.blob());
+          const a = h("a", { href: url, download: `aouateos-support-${new Date().toISOString().slice(0, 10)}.tar.gz` });
+          document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+          toast("Support bundle saved");
+        } catch (e) { toast(e.message, true); return false; }
+      } }]);
+  }
   const units = ["kernel", "aouateos-firstboot", "aouateos-backup", "aouateos-panel"];
   let sv = [];
   (async () => {
@@ -1836,7 +1849,7 @@ PAGES.logs = el => {
     };
     sel.onchange = n.onchange = load;
     put(el, h("h1", null, "Logs"), h("p", { class: "sub" }, "Recent messages from the system journal."),
-      h("div", { class: "toolbar" }, h("div", { style: "width:260px" }, sel), h("div", { style: "width:140px" }, n), h("button", { onclick: load }, "Refresh")), pre);
+      h("div", { class: "toolbar" }, h("div", { style: "width:260px" }, sel), h("div", { style: "width:140px" }, n), h("button", { onclick: load }, "Refresh"), h("button", { onclick: supportBundle, title: "Logs and settings in one file, without passwords, for finding a problem" }, "Support bundle…")), pre);
     load();
   })();
 };

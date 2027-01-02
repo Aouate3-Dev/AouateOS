@@ -1,0 +1,101 @@
+#!/bin/bash
+# aouateos-support: collect a support bundle (logs and state, secrets removed) into one .tar.gz.
+#
+#   sudo aouateos-support [--out DIR] [--lines N]     prints the path of the bundle
+#   aouateos-support-gui                              same, with windows (menu entry "Support bundle")
+#
+# The bundle holds: system and package versions, disks and mounts (by label, no data),
+# network state, the firewall rules, failed services, the journal of the AouateOS services
+# and this boot's warnings, first-boot and update logs, SMART summaries, and aouateos-check.
+# It never holds: passwords, keys, tokens, /etc/shadow, the panel's state directory, Wi-Fi
+# or VPN settings, backup passwords, or any of your files. Lines that look like a secret are
+# blanked anyway (see scrub). Read it before you send it to anyone: it is plain text in a tar.
+#
+# Test hooks: AOUATEOS_SUPPORT_OUT (output dir), AOUATEOS_SUPPORT_ROOT (prefix for /etc, /var/log).
+set -u
+OUT=${AOUATEOS_SUPPORT_OUT:-/var/lib/aouateos/support}
+ROOT=${AOUATEOS_SUPPORT_ROOT:-}
+LINES_=500
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --out) OUT=${2:?--out DIR}; shift 2 ;;
+    --lines) LINES_=${2:?--lines N}; shift 2 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+case "$LINES_" in ''|*[!0-9]*) echo "--lines must be a number" >&2; exit 2 ;; esac
+[ "$LINES_" -le 5000 ] || LINES_=5000
+
+# Lines that look like secrets are blanked; this is a second net, not the first (the first is not collecting them).
+scrub() {
+    sed -E \
+        -e 's/((pass(word|wd)?|secret|token|api[_-]?key|private[_-]?key|psk|auth[_-]?key|credential)[A-Za-z_]*[[:space:]]*[=:][[:space:]]*).*/\1<removed>/I' \
+        -e 's/(BEGIN [A-Z ]*PRIVATE KEY).*/\1 <removed>/' \
+        -e 's/(\$[0-9a-z]+\$[A-Za-z0-9.\/$+-]{8,})/<hash removed>/g'
+}
+
+umask 077
+mkdir -p "$OUT" || { echo "cannot create $OUT" >&2; exit 1; }
+chmod 700 "$OUT" 2>/dev/null || true
+stamp=$(date +%Y%m%d-%H%M%S)
+host=$(hostname 2>/dev/null | tr -c 'A-Za-z0-9.-' '_')
+name="aouateos-support-${host:-host}-$stamp"
+work=$(mktemp -d "${TMPDIR:-/tmp}/aouateos-support.XXXXXX") || exit 1
+trap 'rm -rf "${work:?}"' EXIT
+d=$work/$name; mkdir -p "$d"
+
+# run LABEL cmd...   : output to LABEL.txt, scrubbed; never fails the whole bundle
+run() {
+    f=$1; shift
+    { echo "\$ $*"; timeout 60 "$@" 2>&1; echo "[exit $?]"; } | scrub > "$d/$f.txt"
+}
+# copyf LABEL path   : a file, scrubbed, when it exists
+copyf() {
+    [ -r "$2" ] || return 0
+    tail -n 3000 "$2" 2>/dev/null | scrub > "$d/$1.txt"
+}
+
+cat > "$d/README.txt" <<EOF
+AouateOS support bundle, made $(date -Is) on $(hostname 2>/dev/null)
+Secrets are not collected, and anything that looks like one is blanked. Read the files before sharing.
+EOF
+run system uname -a
+copyf os-release "$ROOT/etc/os-release"
+copyf aouateos-version "$ROOT/etc/aouateos/version"
+run uptime uptime
+run packages sh -c "dpkg-query -W -f='\${Package} \${Version}\n' 'aouateos*' plexmediaserver samba libvirt-daemon-system podman nftables 2>/dev/null"
+run disks lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINTS,MODEL,TRAN,ROTA
+run df df -hT -x tmpfs -x devtmpfs
+copyf fstab "$ROOT/etc/fstab"
+run controllers sh -c "lspci -nn 2>/dev/null | grep -Ei 'sas|raid|sata|scsi|non-volatile|ethernet|network'"
+run network-addr ip -br addr
+run network-route ip route
+run network-links ip -d link show
+copyf bonding "$ROOT/proc/net/bonding/bond0"
+run networkd networkctl status --no-pager
+run listening ss -ltnup
+run firewall nft list ruleset
+run failed-units systemctl --failed --no-pager
+run aouateos-units sh -c "systemctl list-units --no-pager 'aouateos-*' 'plexmediaserver*' 'smbd*' 'libvirtd*' 2>&1"
+run check aouateos-check
+run smart-summary sh -c "for d in /dev/sd? /dev/nvme?n1; do [ -b \$d ] || continue; echo == \$d; smartctl -H -A -n standby \$d 2>&1 | head -40; done"
+run spindown aouateos-spindown status
+run snapshots aouateos-snapshot list
+run memory free -h
+run temps sensors
+run journal-aouateos sh -c "journalctl --no-pager -n $LINES_ -u 'aouateos-*' 2>&1"
+run journal-warnings journalctl --no-pager -b -p warning -n "$LINES_"
+run journal-previous-boot sh -c "journalctl --no-pager -b -1 -p err -n 200 2>&1"
+run dmesg-errors sh -c "dmesg --level=err,warn 2>&1 | tail -n 300"
+copyf firstboot-log "$ROOT/var/log/aouateos-firstboot.log"
+copyf update-log "$ROOT/var/log/aouateos-update.log"
+copyf smartd.conf "$ROOT/etc/smartd.conf"
+copyf spindown.conf "$ROOT/etc/aouateos/spindown.conf"
+
+( cd "$work" && tar -czf "$OUT/$name.tar.gz" "$name" ) || { echo "could not write the bundle" >&2; exit 1; }
+chmod 600 "$OUT/$name.tar.gz" 2>/dev/null || true
+# keep the last five bundles only
+# shellcheck disable=SC2012
+ls -1t "$OUT"/aouateos-support-*.tar.gz 2>/dev/null | tail -n +6 | while IFS= read -r old; do rm -f "${old:?}"; done
+echo "$OUT/$name.tar.gz"

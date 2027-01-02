@@ -11,7 +11,7 @@
 #
 #   aouateos-autoconf.sh --check FILE     validate FILE and print what it would do
 #
-# Test hooks (environment): AOUATEOS_CMDLINE, AOUATEOS_CONF_FILE, AOUATEOS_SYS (/sys/block),
+# Test hooks (environment): AOUATEOS_DEVROOT, AOUATEOS_CMDLINE, AOUATEOS_CONF_FILE, AOUATEOS_SYS (/sys/block),
 # AOUATEOS_TEMPLATES, DEBCONF_SET_SELECTIONS, DEBCONF_SET, AOUATEOS_AUTO_DIR.
 CMDLINE=${AOUATEOS_CMDLINE:-/proc/cmdline}
 SYSBLOCK=${AOUATEOS_SYS:-/sys/block}
@@ -21,6 +21,7 @@ SETONE=${DEBCONF_SET:-debconf-set}
 AUTODIR=${AOUATEOS_AUTO_DIR:-/tmp}
 CONF=${AOUATEOS_CONF_FILE:-}
 CHECK=0
+DEVROOT=${AOUATEOS_DEVROOT:-}   # test hook: prefix for /dev paths
 [ "${1:-}" = --check ] && { CHECK=1; CONF=${2:?usage: --check FILE}; AOUATEOS_NO_CONSOLE=1; }
 
 DEBUGTTY=$(sed -n 's/.*aouateos\.debugtty=\([^ ]*\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1)
@@ -218,8 +219,41 @@ elif [ "$(lower "$DISK")" = auto ]; then
     DISK=/dev/$cands
 else
     need "$DISK" '^/dev/[A-Za-z0-9/_.-]+$' DISK
-    [ "$CHECK" = 1 ] || [ -b "$DISK" ] || bail "DISK $DISK does not exist"
+    [ "$CHECK" = 1 ] || [ -b "$DEVROOT$DISK" ] || { [ -n "$DEVROOT" ] && [ -e "$DEVROOT$DISK" ]; } || bail "DISK $DISK does not exist"
     [ "${DISK#/dev/}" != "$MEDIUM_DEV" ] || bail "DISK $DISK is the install medium itself"
+fi
+
+# ---- a named disk that already holds data must be confirmed by its serial number ----
+# (DISK=auto only works with exactly one internal disk, so nothing else can be hit.)
+disk_serial() { # kernel name -> serial number, or nothing
+    sn=$(tr -d ' \n' < "$SYSBLOCK/$1/device/serial" 2>/dev/null)
+    if [ -z "$sn" ] && [ -z "${AOUATEOS_SYS:-}" ] && command -v udevadm >/dev/null 2>&1; then
+        sn=$(udevadm info --query=property --name="/dev/$1" 2>/dev/null | sed -n 's/^ID_SERIAL_SHORT=//p' | head -n 1)
+    fi
+    printf '%s' "$sn"
+}
+disk_has_data() { # kernel name -> true when it has partitions
+    for q in "$SYSBLOCK/$1/$1"*; do [ -e "$q" ] && return 0; done
+    return 1
+}
+CONFIRM=$(get CONFIRM_SERIAL "")
+if [ "$CHECK" != 1 ] && [ "$(lower "$DISK")" != auto ]; then
+    tn=$(basename "$(readlink -f "$DEVROOT$DISK" 2>/dev/null)")
+    if [ -d "$SYSBLOCK/$tn" ]; then
+        tser=$(disk_serial "$tn")
+        if [ -n "$CONFIRM" ]; then
+            [ -n "$tser" ] || bail "CONFIRM_SERIAL is set but $DISK reports no serial number, so it cannot be confirmed"
+            [ "$(lower "$CONFIRM")" = "$(lower "$tser")" ] \
+                || bail "CONFIRM_SERIAL does not match $DISK (this disk's serial is '$tser'): wrong disk?"
+        elif disk_has_data "$tn"; then
+            bail "$DISK already holds data. Add CONFIRM_SERIAL=${tser:-<its serial>} to the file to confirm you mean this disk"
+        fi
+        for d in $(internal_disks); do
+            [ "$d" = "$tn" ] || ! disk_has_data "$d" || log "note: $d also holds data and will NOT be touched"
+        done
+    fi
+elif [ "$CHECK" = 1 ] && [ -n "$CONFIRM" ]; then
+    need "$CONFIRM" '^[A-Za-z0-9_.-]{1,64}$' CONFIRM_SERIAL
 fi
 
 # ---- all good: hand the answers to the installer ----

@@ -113,6 +113,19 @@ rm -rf "$t/sys/sda" "$t/sys/nvme0n1"
 echo "$good" | conf; refuse "DISK=auto with no internal disk (only a USB stick)"
 mkdir -p "$t/sys/nvme0n1"; echo 0 > "$t/sys/nvme0n1/removable"; echo 1000000 > "$t/sys/nvme0n1/size"
 
+# --- a named disk that holds data needs its serial number ---
+mkdir -p "$t/dev/dev" "$t/sys/nvme0n1/nvme0n1p1" "$t/sys/nvme0n1/device"; : > "$t/dev/dev/nvme0n1"; echo "SER123ABC" > "$t/sys/nvme0n1/device/serial"
+namedconf() { sed 's|^DISK=.*|DISK=/dev/nvme0n1|' <<<"$good"; [ -z "${1:-}" ] || echo "CONFIRM_SERIAL=$1"; }
+nrefused() { rc=$(run "$t/c.conf" "$@"); [ "$rc" = 0 ] && [ ! -e "$t/out/selections" ] && grep -q 'debconf/priority high' "$t/out/set" 2>/dev/null; }
+namedconf | conf; nrefused AOUATEOS_DEVROOT="$t/dev" && grep -q 'CONFIRM_SERIAL=SER123ABC' "$t/out.log" && ok "named disk with partitions and no serial: refused, and the log says which serial to use" || bad "no-serial case: $(tail -2 "$t/out.log")"
+namedconf WRONG999 | conf; nrefused AOUATEOS_DEVROOT="$t/dev" && grep -q 'does not match' "$t/out.log" && ok "wrong serial: refused" || bad "wrong serial: $(tail -2 "$t/out.log")"
+namedconf ser123abc | conf; [ "$(run "$t/c.conf" AOUATEOS_DEVROOT="$t/dev")" = 0 ] && grep -qx 'd-i partman-auto/disk string /dev/nvme0n1' "$t/out/selections" && ok "right serial (any case): installs on the named disk" || bad "right serial: $(tail -2 "$t/out.log")"
+rmdir "$t/sys/nvme0n1/nvme0n1p1"
+namedconf | conf; [ "$(run "$t/c.conf" AOUATEOS_DEVROOT="$t/dev")" = 0 ] && ok "named empty disk: no serial needed" || bad "empty named disk: $(tail -2 "$t/out.log")"
+namedconf WRONG999 | conf; nrefused AOUATEOS_DEVROOT="$t/dev" && ok "a wrong serial is refused even on an empty disk" || bad "wrong serial on empty disk accepted"
+rm -f "$t/sys/nvme0n1/device/serial"; namedconf X1 | conf; nrefused AOUATEOS_DEVROOT="$t/dev" && ok "serial given but the disk reports none: refused" || bad "accepted with no disk serial"
+rm -rf "$t/sys/nvme0n1/device"
+
 # --- not asked to run ---
 echo "auto=true priority=critical ---" > "$t/cmdline"
 echo "$good" | conf

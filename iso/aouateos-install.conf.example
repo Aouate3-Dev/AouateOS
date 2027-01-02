@@ -10,6 +10,10 @@ ERASE_DISK=no
 # auto = use the one internal disk (refused if there are zero or several).
 # Or name it: /dev/nvme0n1, /dev/sda, /dev/disk/by-id/... (see: lsblk)
 DISK=auto
+# When you name a disk that already holds partitions, confirm it by serial number
+# (lsblk -o NAME,SERIAL,SIZE,MODEL, or: udevadm info --query=property --name=/dev/sda).
+# A wrong serial, or a missing one on a disk with data, stops the install and asks normally.
+CONFIRM_SERIAL=
 
 # ---- the machine -----------------------------------------------------------------
 HOSTNAME=aouateos

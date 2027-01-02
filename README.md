@@ -340,6 +340,15 @@ address when it asks for the network. Otherwise the import step sets it afterwar
 A bundle is treated as data from a drive, not as trusted: it can only write to `/etc`, `/opt`, `/srv`,
 `/home`, `/root`, `/usr/local` and the cron spool, and a changed or damaged bundle is refused.
 
+## Support bundle
+
+When something is wrong, **Logs → Support bundle…** in the panel (or the **Support bundle** menu entry, or
+`sudo aouateos-support`) collects one `.tar.gz`: versions, disks and controllers, network and firewall state,
+failed services, the AouateOS journal, this boot's warnings, first-boot and update logs, SMART summaries and
+`aouateos-check`. Passwords, keys and tokens are never collected, lines that look like one are blanked anyway,
+and it is plain text, so you can read it before you send it. The last five are kept in
+`/var/lib/aouateos/support` (root only).
+
 ## The "Not secure" browser warning
 
 The panel makes its own small certificate authority the first time it starts (or after this update), and
@@ -504,6 +513,11 @@ Safety rules, because this erases a disk without asking:
   say so on the console and **ask its normal questions instead** of guessing.
 - After an unattended install a marker is left on the machine's EFI partition, so a stick
   left in the port does not install again; the normal boot menu appears instead.
+- **A named disk that already holds partitions must be confirmed by its serial number**: add
+  `CONFIRM_SERIAL=<serial>` (`lsblk -o NAME,SERIAL`). Without it, or with a wrong one, the
+  installer refuses and asks its normal questions; the message shows the serial it found.
+  (`DISK=auto` is safe without it: it only works when there is exactly one internal disk.)
+  Other internal disks that hold data are logged and never touched.
 - The password is in the file, and anyone with the stick can read it. Use `PASSWORD_HASH`
   (made with `openssl passwd -6`) or `FORCE_PASSWORD_CHANGE=yes` so the user must pick a new
   one at first login. There is no disk encryption in this mode (use `aouateos-disk` later).

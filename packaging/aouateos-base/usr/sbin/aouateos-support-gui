@@ -1,0 +1,16 @@
+#!/bin/sh
+# Desktop window for aouateos-support: makes the bundle (asks for your password once) and shows where it is.
+if ! command -v zenity >/dev/null 2>&1; then echo "zenity is needed for the window; run: sudo aouateos-support" >&2; exit 1; fi
+zenity --question --title="Support bundle" --width=420 \
+    --text="This collects logs and settings about this machine into one file, to help find a problem.\n\nPasswords and keys are not included. You can read the file before you send it to anyone." \
+    --ok-label="Make the bundle" --cancel-label="Cancel" || exit 0
+if ! out=$(pkexec /usr/sbin/aouateos-support 2>&1); then
+    zenity --error --title="Support bundle" --width=420 --text="Could not make the bundle:\n\n$out"; exit 1
+fi
+f=$(printf '%s\n' "$out" | tail -n 1)
+dest="${XDG_DOCUMENTS_DIR:-$HOME}"; [ -d "$dest" ] || dest=$HOME
+if pkexec /bin/sh -c 'cp -- "$1" "$2" && chown "$3" "$2/$(basename "$1")"' sh "$f" "$dest" "$(id -u):$(id -g)" 2>/dev/null; then
+    zenity --info --title="Support bundle" --width=420 --text="Saved to:\n$dest/$(basename "$f")"
+else
+    zenity --info --title="Support bundle" --width=420 --text="Saved to:\n$f\n(only an administrator can open that folder)"
+fi

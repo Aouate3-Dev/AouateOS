@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Support bundle
+Comment=Collect logs and settings (no passwords) into one file to help find a problem
+Exec=/usr/sbin/aouateos-support-gui
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Settings;System;
