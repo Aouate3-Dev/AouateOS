@@ -761,6 +761,15 @@ mute whole kinds (backups, services, disks, power, system) for all of them at on
 - **Webhook**: every alert is also POSTed as JSON `{host, title, message, priority, kind}` to an https address
   you choose (Home Assistant, n8n, Discord bridges). `sudo aouateos-notify --webhook URL` / `--webhook off`.
 
+## Weekly security report
+
+Every Sunday night (and on demand: **Security → Weekly security report → Run**, or `sudo aouateos-secreport run`)
+the server audits itself with **Lynis** (a hardening score out of 100, warnings and suggestions) and **debsecan**
+(installed packages that have a known vulnerability with a fix available). The result is on the Security page;
+`sudo aouateos-secreport text` prints it. If there are warnings or packages to update, an alert goes to your phone,
+email or webhook. It only reads the system and changes nothing; debsecan downloads Debian's public vulnerability
+list, so it needs internet. Security updates themselves still install automatically every day.
+
 ## Tailscale
 
 **Remote access** also has Tailscale: no router port to open. Press Connect,

@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly AouateOS security report (Lynis and debsecan)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aouateos-secreport run --notify
+Nice=15
+IOSchedulingClass=idle
+ProtectHome=yes
+PrivateTmp=yes

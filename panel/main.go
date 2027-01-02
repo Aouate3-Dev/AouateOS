@@ -211,6 +211,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/network/team", s.auth(s.handleNetworkTeam))
 	mux.HandleFunc("POST /api/config/export", s.auth(s.handleConfigExport))
 	mux.HandleFunc("POST /api/support", s.auth(s.handleSupport))
+	mux.HandleFunc("GET /api/secreport", s.auth(s.handleSecReport))
+	mux.HandleFunc("POST /api/secreport", s.auth(s.handleSecReportRun))
 	mux.HandleFunc("POST /api/config/import", s.auth(s.handleConfigImport))
 	mux.HandleFunc("GET /api/sources", s.auth(s.handleSources))
 	mux.HandleFunc("POST /api/sources", s.auth(s.handleSourcesSet))

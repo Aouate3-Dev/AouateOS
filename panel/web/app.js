@@ -1448,6 +1448,24 @@ PAGES.notifications = el => {
 PAGES.security = el => {
   const load = live(el, 15000, async () => {
     const d = await api("/api/2fa");
+    let rep = { none: true }; try { rep = await api("/api/secreport"); } catch (e) { /* no report yet */ }
+    const lyn = rep.lynis || {}, vul = rep.vulnerabilities || {};
+    const reportCard = h("div", { class: "card" }, h("div", { class: "toolbar" },
+      h("div", { class: "grow" }, h("strong", null, "Weekly security report")),
+      h("button", { onclick: () => startJob("/api/secreport", {}, "Security report", () => load()) }, rep.none ? "Run the first report" : "Run again")),
+      rep.none ? h("p", { class: "muted", style: "font-size:.9rem" }, "Checks how hardened this server is (Lynis) and which installed packages have a known security fix waiting (debsecan). It runs every Sunday night and only reads the system. Running it now takes a few minutes.")
+        : h("div", null,
+          h("p", { class: "muted", style: "font-size:.85rem" }, `Last run ${rep.time || "?"}.`),
+          h("div", { class: "row wrap" },
+            lyn.error ? badge("Hardening audit unavailable", "warn") : badge(`Hardening index ${lyn.index ?? "?"}/100`, (lyn.index ?? 0) >= 70 ? "ok" : "warn"),
+            lyn.error ? null : badge(`${(lyn.warnings || []).length} warning${(lyn.warnings || []).length === 1 ? "" : "s"}`, (lyn.warnings || []).length ? "warn" : "ok"),
+            vul.error ? badge("Vulnerability list unavailable", "warn") : badge(`${vul.package_count || 0} package${vul.package_count === 1 ? "" : "s"} to update`, vul.package_count ? "warn" : "ok")),
+          lyn.error ? h("p", { class: "muted", style: "font-size:.85rem" }, lyn.error) : null,
+          vul.error ? h("p", { class: "muted", style: "font-size:.85rem" }, vul.error) : null,
+          (lyn.warnings || []).length ? h("div", null, h("strong", null, "Warnings"), h("ul", { style: "font-size:.9rem" }, (lyn.warnings || []).map(w => h("li", null, `${w.text} `, h("span", { class: "muted" }, `(${w.id})`))))) : null,
+          (vul.packages || []).length ? h("div", null, h("strong", null, "Packages with a fix waiting"), h("p", { class: "muted", style: "font-size:.85rem" }, "Security updates install by themselves every day; anything still listed after a few days usually needs a restart or a newer Debian release."),
+            h("ul", { style: "font-size:.9rem" }, (vul.packages || []).slice(0, 15).map(pk => h("li", null, `${pk.name}: ${pk.cves} issue${pk.cves === 1 ? "" : "s"}, e.g. ${(pk.examples || []).join(", ")}`)))) : null,
+          (lyn.suggestion_count || 0) ? h("p", { class: "muted", style: "font-size:.85rem" }, `${lyn.suggestion_count} hardening suggestions are in the full report (sudo aouateos-secreport text shows warnings and packages).`) : null));
     put(el, h("h1", null, "Security"), h("p", { class: "sub" }, "Protect your administrator sign-in."),
       h("div", { class: "card" }, h("div", { class: "toolbar" },
         h("div", { class: "grow" }, h("strong", null, "Two-factor sign-in is "), badge(d.enabled ? "on" : "off", d.enabled ? "ok" : "warn")),
@@ -1455,6 +1473,7 @@ PAGES.security = el => {
         h("p", { class: "muted", style: "font-size:.9rem" }, "After your password you also enter a 6-digit code from an authenticator app (Aegis, Google Authenticator, Bitwarden, 1Password and others). This applies to your account only."),
         d.enabled ? h("p", { class: "muted", style: "font-size:.9rem" }, `${d.recoveryLeft} recovery code${d.recoveryLeft === 1 ? "" : "s"} left. If you lose your phone, run on the server: sudo aouateos-2fa reset ${me}`) : null),
       h("div", { class: "gap" }),
+      reportCard, h("div", { class: "gap" }),
       h("div", { class: "card" }, h("strong", null, "Get rid of the “Not secure” warning"),
         h("p", { class: "muted", style: "font-size:.9rem" }, "This panel signs its own HTTPS certificate with a small certificate authority that lives only on this computer, and that can only vouch for this computer's own names and private addresses. Browsers show a warning until you tell them to trust it. Download it and install it once on each device (the private key never leaves this computer):"),
         h("div", { class: "row wrap" }, h("a", { class: "btn primary", href: "/ca.crt", download: "aouateos-panel-ca.crt" }, "Download the certificate")),

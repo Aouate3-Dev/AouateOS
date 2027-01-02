@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly AouateOS security report
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00
+RandomizedDelaySec=60min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""aouateos-secreport: a weekly security report from Lynis (hardening audit) and debsecan
+(installed packages with known, fixable vulnerabilities).
+
+  sudo aouateos-secreport run [--notify]   make a new report (takes a few minutes), print the summary
+  aouateos-secreport show                  the last report as JSON
+  aouateos-secreport text                  the last report as readable text
+
+The report is kept in /var/lib/aouateos/secreport/latest.json (root only). It only reads the system;
+it changes nothing. debsecan downloads Debian's public vulnerability list, so it needs internet.
+Test hooks: AOUATEOS_SECREPORT_DIR, AOUATEOS_LYNIS, AOUATEOS_DEBSECAN, AOUATEOS_LYNIS_REPORT,
+AOUATEOS_NOTIFY, AOUATEOS_SUITE.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+DIR = os.environ.get("AOUATEOS_SECREPORT_DIR", "/var/lib/aouateos/secreport")
+LYNIS = os.environ.get("AOUATEOS_LYNIS", "lynis")
+DEBSECAN = os.environ.get("AOUATEOS_DEBSECAN", "debsecan")
+LYNIS_REPORT = os.environ.get("AOUATEOS_LYNIS_REPORT", "/var/log/lynis-report.dat")
+NOTIFY = os.environ.get("AOUATEOS_NOTIFY", "/usr/sbin/aouateos-notify")
+CVE_RE = re.compile(r"^(CVE-\d{4}-\d{4,7}|TEMP-\d+-[0-9A-Fa-f-]+|DSA-[\d-]+|DLA-[\d-]+)$")
+PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.:-]{0,100}$")
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def die(msg, code=1):
+    print("aouateos-secreport: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def suite():
+    s = os.environ.get("AOUATEOS_SUITE")
+    if s:
+        return s
+    try:
+        for line in open("/etc/os-release"):
+            if line.startswith("VERSION_CODENAME="):
+                return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return "trixie"
+
+
+def run(cmd, timeout):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace")
+        return p.returncode, p.stdout, p.stderr
+    except FileNotFoundError:
+        return 127, "", "%s is not installed" % cmd[0]
+    except subprocess.TimeoutExpired:
+        return 124, "", "%s took too long" % cmd[0]
+
+
+def text(v, limit=300):
+    return CTRL.sub(" ", str(v))[:limit].strip()
+
+
+def parse_lynis(path):
+    """Hardening index, warnings and suggestions from Lynis's report file."""
+    out = {"index": None, "warnings": [], "suggestions": [], "tests": None}
+    try:
+        lines = open(path, errors="replace").read().splitlines()
+    except OSError:
+        return None
+    for ln in lines:
+        k, _, v = ln.partition("=")
+        if k == "hardening_index":
+            try:
+                out["index"] = int(v)
+            except ValueError:
+                pass
+        elif k == "lynis_tests_done":
+            try:
+                out["tests"] = int(v)
+            except ValueError:
+                pass
+        elif k in ("warning[]", "suggestion[]"):
+            parts = v.split("|")
+            item = {"id": text(parts[0], 40), "text": text(parts[1] if len(parts) > 1 else "")}
+            if k == "warning[]":
+                out["warnings"].append(item)
+            else:
+                out["suggestions"].append(item)
+    out["suggestion_count"] = len(out["suggestions"])
+    out["suggestions"] = out["suggestions"][:40]
+    return out
+
+
+def parse_debsecan(stdout):
+    """'simple' format: one '<CVE id> <package>' per line."""
+    cves, pkgs = set(), {}
+    for ln in stdout.splitlines():
+        f = ln.split()
+        if len(f) < 2 or not CVE_RE.match(f[0]) or not PKG_RE.match(f[1]):
+            continue
+        cves.add(f[0])
+        pkgs.setdefault(f[1], set()).add(f[0])
+    top = sorted(pkgs.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:30]
+    return {"cve_count": len(cves), "package_count": len(pkgs),
+            "packages": [{"name": n, "cves": len(c), "examples": sorted(c)[:3]} for n, c in top]}
+
+
+def make():
+    report = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "host": os.uname().nodename, "suite": suite()}
+    try:
+        os.unlink(LYNIS_REPORT)  # never read a stale file as if it were new
+    except OSError:
+        pass
+    rc, _, err = run([LYNIS, "audit", "system", "--quick", "--no-colors", "--quiet"], 900)
+    lyn = parse_lynis(LYNIS_REPORT) if rc in (0, 1) else None
+    report["lynis"] = lyn if lyn else {"error": text(err or "Lynis produced no report") or "Lynis failed"}
+    rc, so, err = run([DEBSECAN, "--suite", report["suite"], "--only-fixed", "--format", "simple"], 600)
+    if rc == 0:
+        report["vulnerabilities"] = parse_debsecan(so)
+    else:
+        report["vulnerabilities"] = {"error": text(err or "debsecan failed (no internet?)")}
+    return report
+
+
+def save(rep):
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    os.chmod(DIR, 0o700)
+    tmp = os.path.join(DIR, "latest.json.new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(rep, f)
+    os.replace(tmp, os.path.join(DIR, "latest.json"))
+
+
+def load():
+    try:
+        with open(os.path.join(DIR, "latest.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def summary(rep):
+    lines = ["Security report for %s (%s)" % (rep.get("host", "?"), rep.get("time", "?"))]
+    l = rep.get("lynis", {})
+    if "error" in l:
+        lines.append("Hardening audit: not available (%s)" % l["error"])
+    else:
+        lines.append("Hardening index: %s/100, %d warning(s), %s suggestion(s)" % (
+            l.get("index", "?"), len(l.get("warnings", [])), l.get("suggestion_count", 0)))
+    v = rep.get("vulnerabilities", {})
+    if "error" in v:
+        lines.append("Known vulnerabilities: not available (%s)" % v["error"])
+    else:
+        lines.append("Packages with a known, fixable vulnerability: %d (%d CVEs)" % (v.get("package_count", 0), v.get("cve_count", 0)))
+    return lines
+
+
+def main(argv):
+    if not argv:
+        die("usage: aouateos-secreport run [--notify] | show | text", 2)
+    a = argv[0]
+    if a == "run":
+        if os.geteuid() != 0 and not os.environ.get("AOUATEOS_SECREPORT_DIR"):
+            die("run with sudo")
+        rep = make()
+        save(rep)
+        print("\n".join(summary(rep)))
+        if "--notify" in argv[1:]:
+            v = rep.get("vulnerabilities", {})
+            l = rep.get("lynis", {})
+            bad = v.get("package_count", 0) > 0 or len(l.get("warnings", [])) > 0
+            if bad:
+                try:
+                    subprocess.run([NOTIFY, "Security report: needs a look", "\n".join(summary(rep)[1:])], timeout=60)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+    elif a == "show":
+        rep = load()
+        print(json.dumps(rep if rep else {"none": True}))
+    elif a == "text":
+        rep = load()
+        if not rep:
+            die("no report yet: sudo aouateos-secreport run")
+        print("\n".join(summary(rep)))
+        for w in rep.get("lynis", {}).get("warnings", []):
+            print("  WARNING  %s  %s" % (w["id"], w["text"]))
+        for p in rep.get("vulnerabilities", {}).get("packages", []):
+            print("  UPDATE   %s (%d CVEs, e.g. %s)" % (p["name"], p["cves"], ", ".join(p["examples"])))
+    else:
+        die("unknown command", 2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

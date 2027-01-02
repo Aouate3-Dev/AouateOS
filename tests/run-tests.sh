@@ -157,6 +157,7 @@ if out=$(timeout 120 tests/disk-test.sh 2>&1); then pass "disks: mount, format, 
 if out=$(timeout 120 tests/support-test.sh 2>&1); then pass "support bundle (secrets blanked, last five kept)"; else bad "support bundle: $out"; fi
 if out=$(timeout 60 tests/recovery-test.sh 2>&1); then pass "recovery tool (network, firewall, panel, 2FA, rollback, mounts)"; else bad "recovery tool: $out"; fi
 if out=$(timeout 90 tests/notify-test.sh 2>&1); then pass "alerts: phone, webhook and email delivery"; else bad "alerts: $out"; fi
+if out=$(timeout 60 tests/secreport-test.sh 2>&1); then pass "security report (Lynis + debsecan)"; else bad "security report: $out"; fi
 if out=$(timeout 60 tests/smartd-test.sh 2>&1); then pass "drive monitoring setup (smartd)"; else bad "smartd: $out"; fi
 if out=$(timeout 120 python3 -I tests/spindown-test.py 2>&1); then pass "drive spin-down (SATA timer, SAS idle watcher)"; else bad "spin-down: $out"; fi
 if out=$(timeout 90 tests/net-team-test.sh 2>&1); then pass "NIC teaming (bond under br0, undo)"; else bad "NIC teaming: $out"; fi
