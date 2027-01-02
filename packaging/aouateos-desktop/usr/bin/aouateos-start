@@ -375,7 +375,10 @@ def run(argv):
             # Ignore all pointer and touch input for a moment after opening.
             self.settle_until = GLib.get_monotonic_time() + 900000
             self.swallow = False
-            w.connect("captured-event", self.on_captured)
+            try:
+                Gdk.event_handler_set(self.on_event, None)
+            except Exception as e:                  # the menu still works without it
+                self.trace("no input settling: %s" % e)
             w.connect("destroy", lambda w_, *_: self.quit() if w_ is self.win else None)
             try:
                 mon = Gdk.Display.get_default().get_primary_monitor() or Gdk.Display.get_default().get_monitor(0)
@@ -448,7 +451,15 @@ def run(argv):
         def px(self, n):
             return max(1, round(n * self.scale))
 
-        def on_captured(self, _w, ev):
+        def on_event(self, ev, _data=None):
+            try:
+                drop = self.settling(ev)
+            except Exception:
+                drop = False
+            if not drop:
+                Gtk.main_do_event(ev)
+
+        def settling(self, ev):
             t = ev.type
             now = GLib.get_monotonic_time()
             ET = Gdk.EventType
