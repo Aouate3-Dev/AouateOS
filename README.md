@@ -285,6 +285,12 @@ How it is kept safe:
 
 Virtual machines already have their own console under Virtual machines.
 
+## Drives and network ports (web panel)
+
+**Disks** page: every drive and partition, with its size, model, serial and SMART health (a SAS card's drives show a SAS tag; *Health* shows the full report). *Mount…* puts a partition at `/mnt/<name>`, and *at every boot* adds a by-UUID entry with `nofail`, so a changed `/dev/sdX` letter or a missing drive never stops the server from starting. *Format…* erases a drive or partition and makes ext4, xfs or btrfs (a whole drive becomes one partition); the system disk and drives in use are refused. *Rescan for new drives* asks the SAS/SATA controllers to look for hot-plugged drives without a reboot. *Browse* opens a mounted drive in the **File manager**. The same actions are available as `sudo aouateos-disk mount|unmount|format|rescan|forget`.
+
+**Network** page > *NIC teaming*: joins two or more wired ports into one connection under the `br0` bridge, so the server keeps its address and MAC (and VMs keep working). Modes: *failover* (works with any switch), *failover + load balancing*, and *LACP* (the switch must be set up for it). The team has to include the port you are connected through, and a change is undone automatically after 90 seconds unless you press *Keep it*. Command line: `sudo aouateos-net team create --try 90 active-backup eno1 eno2` / `team remove` / `team status`. Teaming needs systemd-networkd (the server default).
+
 ## Moving from another server (aouateos-migrate)
 
 Replacing a server that already works (say, a Plex box on plain Debian)? `aouateos-migrate` carries

@@ -10,18 +10,25 @@
 #   aouateos-net set [--try SECS] static ADDR/CIDR GATEWAY "DNS DNS"
 #   aouateos-net confirm | revert            keep or undo a change made with --try
 #   aouateos-net use networkmanager|networkd [--detach]
+#   aouateos-net team create [--try SECS] MODE NIC NIC...   join 2+ network ports into one (systemd-networkd)
+#       MODE: active-backup (any switch), balance-alb (any switch, uses both), 802.3ad (switch must do LACP)
+#   aouateos-net team remove [--try SECS]                   go back to a single port
+#   aouateos-net team status
 #   aouateos-net check-args dhcp|static ...  validate input only (for tests)
 set -uo pipefail
 # shellcheck source=/dev/null
 . /usr/lib/aouateos/lib.sh
 
-NETDIR=/etc/systemd/network
+NETDIR=${AOUATEOS_NET_DIR:-/etc/systemd/network}
+SYSNET=${AOUATEOS_NET_SYS:-/sys/class/net}
 NMCONF=/etc/NetworkManager/conf.d
 BR_CON=aouateos-br0
 PORT_CON=aouateos-br0-port
 BACKUP=$AOUATEOS_STATE/net-backup
 PENDING=$AOUATEOS_STATE/net-pending
 SELF=/usr/sbin/aouateos-net
+TEAM_PENDING=$AOUATEOS_STATE/net-team-pending
+TEAM_PREV=$BACKUP/team-prev
 
 die() { echo "aouateos-net: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run this as root (sudo)"; }
@@ -217,8 +224,8 @@ cmd_apply_now() {
 
 cmd_confirm() {
     need_root
-    systemctl stop aouateos-net-revert.timer >/dev/null 2>&1
-    if [ -e "$PENDING" ]; then rm -f "$PENDING"; echo "Network change kept."; else echo "Nothing to confirm."; fi
+    systemctl stop aouateos-net-revert.timer aouateos-net-team-revert.timer >/dev/null 2>&1
+    if [ -e "$PENDING" ] || [ -e "$TEAM_PENDING" ]; then rm -f "${PENDING:?}" "${TEAM_PENDING:?}"; echo "Network change kept."; else echo "Nothing to confirm."; fi
 }
 
 do_revert() {
@@ -231,7 +238,12 @@ do_revert() {
     apply_settings "$PREV_MODE" "$PREV_ADDR" "$PREV_GW" "$PREV_DNS" || die "couldn't restore the old settings"
     echo "Network change undone."
 }
-cmd_revert() { need_root; systemctl stop aouateos-net-revert.timer >/dev/null 2>&1; do_revert; }
+cmd_revert() {
+    need_root
+    systemctl stop aouateos-net-revert.timer aouateos-net-team-revert.timer >/dev/null 2>&1
+    if [ -e "$TEAM_PENDING" ]; then cmd_team revert-now; return; fi
+    do_revert
+}
 cmd_revert_now() { need_root; do_revert; }
 
 cmd_status() {
@@ -243,6 +255,7 @@ cmd_status() {
     echo "gateway=$CFG_GW"
     echo "dns=$CFG_DNS"
     if command -v nmcli >/dev/null 2>&1; then echo "nm_installed=yes"; else echo "nm_installed=no"; fi
+    cmd_team status
     if [ -r "$PENDING" ]; then
         local left
         # shellcheck source=/dev/null
@@ -250,6 +263,231 @@ cmd_status() {
         [ "$left" -gt 0 ] && echo "pending=$left"
     fi
     return 0
+}
+
+# ---- NIC teaming (a bond under br0) ----
+#
+# br0 keeps its MAC address (so a DHCP reservation and the server's identity don't change); the bond
+# carries the ports and is itself a port of br0:   NIC + NIC -> bond0 -> br0 -> VMs and the address.
+
+TEAM_FILES="10-br0.netdev 11-bond0.netdev 20-uplink.network 21-bond0.network 30-br0.network"
+
+team_mode_ok() { case ${1:-} in active-backup|balance-alb|802.3ad) return 0 ;; *) return 1 ;; esac; }
+
+uplink_nics() { awk -F= '$1 == "Name" {print $2; exit}' "$NETDIR/20-uplink.network" 2>/dev/null; }
+
+team_active() { [ -e "$NETDIR/11-bond0.netdev" ]; }
+
+# The single port the server used before teaming (remembered in the uplink file).
+team_origin() {
+    local o
+    o=$(sed -n 's/^# origin=//p' "$NETDIR/20-uplink.network" 2>/dev/null | head -1)
+    if [ -n "$o" ] && [ -e "$SYSNET/$o" ]; then echo "$o"; return; fi
+    uplink_nics | awk '{print $1}'
+}
+
+team_mode() { sed -n 's/^Mode=//p' "$NETDIR/11-bond0.netdev" 2>/dev/null | head -1; }
+
+# A NIC that can join a team: a real wired port that nothing else (but br0) is using.
+team_nic_ok() { # NIC
+    local n=$1 m
+    [[ $n =~ ^[a-z0-9][a-z0-9_.-]{0,14}$ ]] || die "not a network port name: $n"
+    [ -e "$SYSNET/$n" ] || die "there is no network port called $n"
+    [ -e "$SYSNET/$n/device" ] || die "$n isn't a physical network port"
+    if [ -e "$SYSNET/$n/wireless" ] || [ -e "$SYSNET/$n/phy80211" ]; then die "$n is Wi-Fi, which can't be teamed"; fi
+    [ ! -e "$SYSNET/$n/bridge" ] || die "$n is a bridge"
+    if [ -e "$SYSNET/$n/master" ]; then
+        m=$(basename "$(readlink -f "$SYSNET/$n/master")")
+        case $m in br0|bond0) ;; *) die "$n is already in use by $m" ;; esac
+    fi
+    return 0
+}
+
+team_check() { # MODE NIC... (validate only)
+    local mode=$1 n seen=" " have_uplink=no u
+    shift
+    team_mode_ok "$mode" || die "mode must be active-backup, balance-alb or 802.3ad"
+    [ $# -ge 2 ] || die "a team needs at least 2 network ports"
+    [ $# -le 8 ] || die "a team can have at most 8 ports"
+    for n in "$@"; do
+        case $seen in *" $n "*) die "$n is listed twice" ;; esac
+        seen="$seen$n "
+        team_nic_ok "$n"
+    done
+    if [ "$(backend)" = networkd ]; then
+        for u in $(uplink_nics); do
+            for n in "$@"; do [ "$n" = "$u" ] && have_uplink=yes; done
+        done
+        [ "$have_uplink" = yes ] || die "the team must include the port this server is connected through ($(uplink_nics)), so you don't lose access"
+    fi
+}
+
+team_write() { # MODE ORIGIN NIC...
+    local mode=$1 origin=$2 mac n
+    shift 2
+    mac=$(cat "$SYSNET/br0/address" 2>/dev/null)
+    [ -n "$mac" ] || mac=$(cat "$SYSNET/$origin/address")
+    {
+        echo "# Managed by AouateOS (NIC teaming)."
+        echo "[NetDev]"; echo "Name=bond0"; echo "Kind=bond"; echo "MACAddress=$mac"; echo
+        echo "[Bond]"; echo "Mode=$mode"; echo "MIIMonitorSec=100ms"
+        case $mode in
+            active-backup) echo "PrimaryReselectPolicy=failure" ;;
+            802.3ad) echo "LACPTransmitRate=fast"; echo "TransmitHashPolicy=layer3+4" ;;
+        esac
+    } > "$NETDIR/11-bond0.netdev.new"
+    {
+        echo "# Managed by AouateOS (NIC teaming)."
+        echo "# origin=$origin"
+        echo "[Match]"; echo "Name=$*"; echo; echo "[Network]"; echo "Bond=bond0"
+    } > "$NETDIR/20-uplink.network.new"
+    {
+        echo "# Managed by AouateOS (NIC teaming)."
+        echo "[Match]"; echo "Name=bond0"; echo; echo "[Network]"; echo "Bridge=br0"
+    } > "$NETDIR/21-bond0.network.new"
+    for n in 11-bond0.netdev 20-uplink.network 21-bond0.network; do
+        chmod 0644 "$NETDIR/$n.new"
+        mv "$NETDIR/$n.new" "$NETDIR/$n"
+    done
+}
+
+team_unwrite() { # ORIGIN
+    printf '# Managed by AouateOS.\n[Match]\nName=%s\n\n[Network]\nBridge=br0\n' "$1" > "$NETDIR/20-uplink.network"
+    rm -f "${NETDIR:?}/11-bond0.netdev" "${NETDIR:?}/21-bond0.network"
+}
+
+# Let networkd pick the new layout up: free the ports from whatever held them first.
+team_reload() { # NIC...
+    local n
+    for n in "$@"; do
+        ip link set "$n" nomaster 2>/dev/null
+        ip link set "$n" down 2>/dev/null
+    done
+    if ! team_active; then ip link delete bond0 2>/dev/null; fi
+    systemctl restart systemd-networkd.service
+    wait_ipv4 br0 60
+}
+
+team_backup() {
+    local f
+    [ -d "${TEAM_PREV:?}" ] && rm -rf "${TEAM_PREV:?}"
+    mkdir -p "$TEAM_PREV"
+    for f in $TEAM_FILES; do
+        if [ -e "$NETDIR/$f" ]; then cp -a "$NETDIR/$f" "$TEAM_PREV/$f"; else : > "$TEAM_PREV/$f.absent"; fi
+    done
+    uplink_nics > "$TEAM_PREV/nics"
+}
+
+team_restore() {
+    [ -d "$TEAM_PREV" ] || return 1
+    local f
+    for f in $TEAM_FILES; do
+        if [ -e "$TEAM_PREV/$f" ]; then cp -a "$TEAM_PREV/$f" "$NETDIR/$f"; else rm -f "${NETDIR:?}/$f"; fi
+    done
+    # shellcheck disable=SC2046
+    team_reload $(cat "$TEAM_PREV/nics") $(uplink_nics)
+}
+
+team_arm() { # SECS  (automatic undo)
+    local try=$1
+    [ "$try" -gt 0 ] || return 0
+    ( umask 077; echo "DEADLINE=$(( $(date +%s) + try + 3 ))" > "$TEAM_PENDING" )
+    systemctl stop aouateos-net-team-revert.timer aouateos-net-team-revert.service >/dev/null 2>&1
+    if ! systemd-run --quiet --on-active=$((try + 3)) --unit=aouateos-net-team-revert --collect \
+            "$SELF" team revert-now >/dev/null 2>&1; then
+        rm -f "${TEAM_PENDING:?}"
+        die "couldn't arm the automatic undo; nothing was changed"
+    fi
+}
+
+team_try_arg() { # parses [--try SECS]; sets TEAM_TRY and TEAM_SHIFT
+    TEAM_TRY=0 TEAM_SHIFT=0
+    if [ "${1:-}" = --try ]; then
+        TEAM_TRY=${2:-}
+        { [[ $TEAM_TRY =~ ^[0-9]{2,3}$ ]] && [ "$TEAM_TRY" -ge 20 ]; } || die "--try needs 20 or more seconds"
+        TEAM_SHIFT=2
+    fi
+}
+
+team_schedule() { # ARGS for 'aouateos-net team ...' run in a moment
+    systemctl stop aouateos-net-team.timer aouateos-net-team.service >/dev/null 2>&1
+    if ! systemd-run --quiet --on-active=3 --unit=aouateos-net-team --collect "$SELF" team "$@" >/dev/null 2>&1; then
+        systemctl stop aouateos-net-team-revert.timer >/dev/null 2>&1
+        rm -f "${TEAM_PENDING:?}"
+        die "couldn't schedule the change"
+    fi
+}
+
+cmd_team() {
+    local sub=${1:-} mode origin old left
+    shift 2>/dev/null || true
+    case $sub in
+    status)
+        if team_active; then
+            echo "team=yes"; echo "team_mode=$(team_mode)"; echo "team_nics=$(uplink_nics | tr ' ' ',')"
+        else
+            echo "team=no"
+        fi
+        if [ -r "$TEAM_PENDING" ]; then
+            # shellcheck source=/dev/null
+            left=$( . "$TEAM_PENDING"; echo $(( DEADLINE - $(date +%s) )) )
+            [ "$left" -le 0 ] || echo "team_pending=$left"
+        fi
+        ;;
+    check-args) team_check "$@"; echo ok ;;
+    create)
+        need_root
+        team_try_arg "$@"; shift "$TEAM_SHIFT"
+        mode=${1:-}
+        shift 2>/dev/null || true
+        team_check "$mode" "$@"
+        [ "$(backend)" = networkd ] || die "teaming needs systemd-networkd to run the LAN (Network page > Network manager)"
+        { [ ! -e "$PENDING" ] && [ ! -e "$TEAM_PENDING" ]; } || die "an earlier change is waiting: confirm or undo it first"
+        team_backup
+        team_arm "$TEAM_TRY"
+        team_schedule apply-now "$mode" "$@"
+        if [ "$TEAM_TRY" -gt 0 ]; then echo "Applying in a few seconds. Confirm within $TEAM_TRY seconds or it is undone automatically."; else echo "Applying in a few seconds."; fi
+        ;;
+    remove)
+        need_root
+        team_try_arg "$@"; shift "$TEAM_SHIFT"
+        team_active || die "there is no team to remove"
+        { [ ! -e "$PENDING" ] && [ ! -e "$TEAM_PENDING" ]; } || die "an earlier change is waiting: confirm or undo it first"
+        team_backup
+        team_arm "$TEAM_TRY"
+        team_schedule remove-now
+        if [ "$TEAM_TRY" -gt 0 ]; then echo "Applying in a few seconds. Confirm within $TEAM_TRY seconds or it is undone automatically."; else echo "Applying in a few seconds."; fi
+        ;;
+    apply-now)
+        need_root
+        mode=${1:-}
+        shift 2>/dev/null || true
+        team_check "$mode" "$@"
+        origin=$(team_origin)
+        [ -n "$origin" ] || origin=$1
+        old=$(uplink_nics)
+        team_write "$mode" "$origin" "$@"
+        # shellcheck disable=SC2086
+        team_reload $old "$@" || die "br0 didn't come back; the automatic undo restores the old setup if it is armed"
+        ;;
+    remove-now)
+        need_root
+        origin=$(team_origin)
+        old=$(uplink_nics)
+        team_unwrite "$origin"
+        # shellcheck disable=SC2086
+        team_reload $old "$origin" || die "br0 didn't come back"
+        ;;
+    revert-now)
+        need_root
+        [ -d "$TEAM_PREV" ] || { echo "Nothing to undo."; return 0; }
+        rm -f "${TEAM_PENDING:?}"
+        log "undoing the last team change"
+        team_restore
+        echo "Team change undone."
+        ;;
+    *) die "usage: aouateos-net team create [--try SECS] MODE NIC NIC... | remove [--try SECS] | status" ;;
+    esac
 }
 
 # ---- switching between networkd and NetworkManager ----
@@ -318,6 +556,7 @@ use_nm() {
         networkd) ;;
         *) die "the br0 bridge isn't set up, so there is nothing to hand over" ;;
     esac
+    team_active && die "NIC teaming is on; remove the team first (Network page)"
     read_cfg
     local nic mac
     nic=$(awk -F= '$1 == "Name" {print $2; exit}' "$NETDIR/20-uplink.network" 2>/dev/null)
@@ -424,6 +663,7 @@ case "${1:-}" in
     revert) cmd_revert ;;
     revert-now) cmd_revert_now ;;
     use) shift; cmd_use "$@" ;;
+    team) shift; cmd_team "$@" ;;
     check-args) shift
         case ${1:-} in
             dhcp) ;;

@@ -1,6 +1,11 @@
 #!/bin/bash
 # aouateos-disk — put a spare data disk to work, encrypted.
 #
+#   sudo aouateos-disk mount DEVICE [NAME] [--persist]   mount a partition at /mnt/NAME (at every boot with --persist)
+#   sudo aouateos-disk unmount NAME|MOUNTPOINT [--forget]
+#   sudo aouateos-disk forget MOUNTPOINT                 drop a boot entry this tool added
+#   sudo aouateos-disk format DEVICE ext4|xfs|btrfs LABEL [--wipe]   ERASES; a whole disk gets one partition
+#   sudo aouateos-disk rescan                            look for new SAS/SATA drives without rebooting
 #   sudo aouateos-disk encrypt DEVICE NAME [--wipe]
 #       Formats DEVICE (a whole disk, e.g. /dev/sdb) with LUKS2 encryption and
 #       btrfs, mounts it at /srv/NAME, and unlocks it automatically at boot.
@@ -16,7 +21,186 @@ KEYDIR=/etc/aouateos/keys
 die() { echo "aouateos-disk: $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "run with sudo"
 
-[ "${1:-}" = encrypt ] || die "usage: $0 encrypt DEVICE NAME [--wipe]"
+# ---- mounting, formatting and rescanning (used by the web panel's Disks page) ----
+
+FSTAB=${AOUATEOS_FSTAB:-/etc/fstab}
+MNT=${AOUATEOS_MNT:-/mnt}
+TAG="# aouateos-disk"
+DEVRE='^/dev/(sd[a-z]{1,2}[0-9]{0,3}|vd[a-z]{1,2}[0-9]{0,3}|nvme[0-9]{1,2}n[0-9]{1,2}(p[0-9]{1,3})?|md[0-9]{1,3}(p[0-9]{1,3})?|mapper/[A-Za-z0-9_.-]{1,60})$'
+
+dev_ok() { # DEV  (exists, is a block device, looks like a disk/partition)
+    [[ $1 =~ $DEVRE ]] || die "not a disk or partition name: $1"
+    [ -b "$1" ] || die "$1 doesn't exist"
+}
+
+# true when DEV, or any disk it sits on, carries the running system
+in_system() {
+    local d s m src
+    s=""
+    for m in / /boot /boot/efi /var /home /usr /srv; do
+        src=$(findmnt -no SOURCE "$m" 2>/dev/null) || continue
+        src=${src%%\[*}
+        [ -b "$src" ] || continue
+        s="$s $(lsblk -nsro NAME "$src" 2>/dev/null | tr '\n' ' ')"
+    done
+    for d in $(lsblk -nsro NAME "$1" 2>/dev/null); do
+        case " $s " in *" $d "*) return 0 ;; esac
+    done
+    return 1
+}
+
+mount_name() { # DEV -> a folder name
+    local label uuid n
+    label=$(blkid -o value -s LABEL "$1" 2>/dev/null | head -n1)
+    uuid=$(blkid -o value -s UUID "$1" 2>/dev/null | head -n1)
+    n=$(printf '%s' "$label" | tr 'A-Z ' 'a-z-' | tr -c 'a-z0-9._\n-' '-' | sed 's/^[-.]*//' | cut -c1-30)
+    [ -n "$n" ] || n="disk-$(printf '%s' "$uuid" | tr -dc 'A-Za-z0-9' | cut -c1-8 | tr 'A-Z' 'a-z')"
+    echo "$n"
+}
+
+mount_opts() { # FSTYPE
+    case $1 in
+        ext2|ext3|ext4|xfs|btrfs) echo "nosuid,nodev" ;;
+        vfat|exfat|ntfs|ntfs3) echo "nosuid,nodev,noexec,umask=022" ;;
+        *) echo "nosuid,nodev" ;;
+    esac
+}
+
+fstab_forget() { # MOUNTPOINT  (only lines this tool added)
+    [ -f "$FSTAB" ] || return 0
+    awk -v mp="$1" -v tag="$TAG" '!(index($0, tag) && $2 == mp)' "$FSTAB" > "$FSTAB.aouateos-new" \
+        && cat "$FSTAB.aouateos-new" > "$FSTAB"
+    rm -f "${FSTAB:?}.aouateos-new"
+}
+
+cmd_mount() { # DEV [NAME] [--persist]
+    local dev name="" persist=no a
+    for a in "$@"; do
+        case $a in --persist) persist=yes ;; *) if [ -z "${dev:-}" ]; then dev=$a; elif [ -z "$name" ]; then name=$a; fi ;; esac
+    done
+    [ -n "${dev:-}" ] || die "usage: aouateos-disk mount DEVICE [NAME] [--persist]"
+    dev_ok "$dev"
+    in_system "$dev" && die "$dev is part of the system disk; mounting it from here isn't allowed"
+    local fs uuid
+    fs=$(blkid -o value -s TYPE "$dev" 2>/dev/null | head -n1)
+    [ -n "$fs" ] || die "$dev has no filesystem I recognise. Format it first (Disks page > Format)"
+    case $fs in
+        swap) die "$dev is swap" ;;
+        LVM2_member|linux_raid_member|zfs_member|crypto_LUKS|bcache|isw_raid_member) die "$dev is a $fs member; set up or unlock it with its own tools first" ;;
+    esac
+    findmnt -rno TARGET -S "$dev" 2>/dev/null | grep -q . && die "$dev is already mounted at $(findmnt -rno TARGET -S "$dev" | head -n1)"
+    [ -n "$name" ] || name=$(mount_name "$dev")
+    [[ $name =~ ^[a-z0-9][a-z0-9._-]{0,30}$ ]] || die "folder name: lowercase letters, digits, dots, dashes"
+    local mp="$MNT/$name" opts
+    if mountpoint -q "$mp" 2>/dev/null; then die "$mp is already in use"; fi
+    if [ -d "$mp" ] && [ -n "$(ls -A "$mp" 2>/dev/null)" ]; then die "$mp isn't empty"; fi
+    opts=$(mount_opts "$fs")
+    uuid=$(blkid -o value -s UUID "$dev" 2>/dev/null | head -n1)
+    if [ "$persist" = yes ]; then
+        [ -n "$uuid" ] || die "$dev has no UUID, so it can't be mounted reliably at boot"
+        awk -v mp="$mp" '$1 !~ /^#/ && $2 == mp {f = 1} END {exit !f}' "$FSTAB" 2>/dev/null && die "$mp is already listed in $FSTAB"
+    fi
+    mkdir -p "$mp"
+    mount -o "$opts" "$dev" "$mp" || { rmdir "$mp" 2>/dev/null; die "couldn't mount $dev (is it damaged? try: dmesg | tail)"; }
+    if [ "$persist" = yes ]; then
+        cp -a "$FSTAB" "$FSTAB.aouateos-bak" 2>/dev/null
+        printf 'UUID=%s %s %s %s,nofail,x-systemd.device-timeout=10 0 0 %s\n' "$uuid" "$mp" "$fs" "$opts" "$TAG" >> "$FSTAB"
+        systemctl daemon-reload >/dev/null 2>&1
+    fi
+    echo "Mounted $dev ($fs) at $mp$([ "$persist" = yes ] && echo ", and it will mount at every boot")."
+}
+
+cmd_unmount() { # PATH-or-NAME [--forget]
+    local t=${1:-} forget=no a mp
+    for a in "$@"; do [ "$a" = --forget ] && forget=yes; done
+    [ -n "$t" ] && [ "$t" != --forget ] || die "usage: aouateos-disk unmount MOUNTPOINT [--forget]"
+    case $t in /*) mp=$t ;; *) mp="$MNT/$t" ;; esac
+    mp=$(realpath -m "$mp")
+    case $mp in "$MNT"/*) ;; *) die "only drives mounted under $MNT can be unmounted from here" ;; esac
+    [[ ${mp#"$MNT"/} != */* ]] || die "give the drive's own folder, like $MNT/media"
+    if mountpoint -q "$mp"; then
+        umount "$mp" || die "couldn't unmount $mp: something is using it (a share, Plex, a terminal). Stop that and try again"
+    fi
+    rmdir "$mp" 2>/dev/null
+    if [ "$forget" = yes ]; then fstab_forget "$mp"; systemctl daemon-reload >/dev/null 2>&1; fi
+    echo "Unmounted $mp$([ "$forget" = yes ] && echo ", and it won't mount at boot any more")."
+}
+
+cmd_forget() { # MOUNTPOINT
+    local mp
+    mp=$(realpath -m "${1:-/nonexistent}")
+    case $mp in "$MNT"/*) ;; *) die "usage: aouateos-disk forget MOUNTPOINT (under $MNT)" ;; esac
+    fstab_forget "$mp"
+    systemctl daemon-reload >/dev/null 2>&1
+    echo "Removed the boot entry for $mp."
+}
+
+cmd_rescan() {
+    # Ask every storage controller (SAS/SATA host) to look for new or removed drives.
+    local h n=0
+    for h in /sys/class/scsi_host/host*; do
+        [ -w "$h/scan" ] || continue
+        echo "- - -" > "$h/scan" 2>/dev/null && n=$((n + 1))
+    done
+    for h in /sys/class/scsi_device/*/device/rescan; do
+        [ -w "$h" ] && echo 1 > "$h" 2>/dev/null
+    done
+    udevadm settle --timeout=20 2>/dev/null
+    echo "Asked $n storage controller(s) to look for drives."
+}
+
+cmd_format() { # DEV FS LABEL [--wipe]   (ERASES)
+    local dev=${1:-} fs=${2:-} label=${3:-} wipe=no part a
+    for a in "${@:4}"; do [ "$a" = --wipe ] && wipe=yes; done
+    [ -n "$dev" ] && [ -n "$fs" ] && [ -n "$label" ] || die "usage: aouateos-disk format DEVICE ext4|xfs|btrfs LABEL [--wipe]"
+    dev_ok "$dev"
+    case $fs in ext4|xfs|btrfs) ;; *) die "filesystem must be ext4, xfs or btrfs" ;; esac
+    [[ $label =~ ^[A-Za-z0-9._-]{1,12}$ ]] || die "label: up to 12 letters, digits, dots, dashes"
+    in_system "$dev" && die "$dev is part of the system disk"
+    if lsblk -rno MOUNTPOINTS "$dev" 2>/dev/null | grep -q .; then die "$dev (or something on it) is mounted; unmount it first"; fi
+    if [ -r /proc/mdstat ] && grep -qw "$(basename "$dev")" /proc/mdstat; then die "$dev is part of a RAID array"; fi
+    if lsblk -rno FSTYPE "$dev" 2>/dev/null | grep -qE 'LVM2_member|linux_raid_member|zfs_member|crypto_LUKS'; then
+        die "$dev is part of a RAID, LVM, ZFS or encrypted set"
+    fi
+    if [ "$wipe" = no ] && { lsblk -rno FSTYPE "$dev" 2>/dev/null | grep -q . || [ -n "$(wipefs -n "$dev" 2>/dev/null)" ] || [ "$(lsblk -rno NAME "$dev" | wc -l)" -gt 1 ]; }; then
+        die "$dev already holds data or partitions. Check it is the right drive, then confirm the erase"
+    fi
+    case $(lsblk -dno TYPE "$dev") in
+    disk)
+        echo "Erasing $dev and making one $fs partition..."
+        wipefs -a "$dev" >/dev/null || die "couldn't clear $dev"
+        parted -s "$dev" mklabel gpt mkpart data 1MiB 100% >/dev/null 2>&1 || die "couldn't partition $dev"
+        partprobe "$dev" >/dev/null 2>&1
+        udevadm settle --timeout=20 2>/dev/null
+        part=""
+        for _ in $(seq 1 20); do
+            part=$(lsblk -nlo PATH,TYPE "$dev" 2>/dev/null | awk '$2 == "part" {print $1; exit}')
+            [ -b "${part:-/nonexistent}" ] && break
+            sleep 1
+        done
+        [ -b "${part:-/nonexistent}" ] || die "the new partition didn't appear"
+        ;;
+    part|md|lvm)
+        echo "Erasing $dev..."
+        wipefs -a "$dev" >/dev/null || die "couldn't clear $dev"
+        part=$dev
+        ;;
+    *) die "$dev isn't a disk or partition" ;;
+    esac
+    case $fs in
+        ext4) mkfs.ext4 -q -F -m 0 -L "$label" "$part" ;;
+        xfs) mkfs.xfs -q -f -L "$label" "$part" ;;
+        btrfs) mkfs.btrfs -q -f -L "$label" "$part" ;;
+    esac || die "mkfs failed on $part"
+    udevadm settle --timeout=20 2>/dev/null
+    echo "Done: $part is a new $fs drive named $label. Mount it from the Disks page."
+}
+
+case "${1:-}" in
+    mount|unmount|format|rescan|forget) sub=$1; shift; "cmd_$sub" "$@"; exit $? ;;
+esac
+
+[ "${1:-}" = encrypt ] || die "usage: $0 encrypt|mount|unmount|forget|format|rescan ..."
 shift
 [ $# -ge 2 ] || die "usage: $0 encrypt DEVICE NAME [--wipe]"
 DEV=$1; NAME=$2; WIPE=no

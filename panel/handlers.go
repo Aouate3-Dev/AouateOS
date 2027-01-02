@@ -87,7 +87,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, ss *sess
 // ---- storage ----
 
 func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request, ss *session) {
-	out, err := s.cmd(10*time.Second, "lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,SERIAL,ROTA,TRAN,LABEL")
+	out, err := s.cmd(10*time.Second, "lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,SERIAL,ROTA,TRAN,LABEL,UUID,WWN,VENDOR,HCTL,PARTLABEL,RM,RO")
 	res := map[string]any{}
 	if err != nil {
 		res["lsblkError"] = err.Error()
@@ -96,6 +96,8 @@ func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request, ss *sessi
 	}
 	res["mdstat"] = readTrim("/proc/mdstat")
 	res["smart"] = s.smartHealth()
+	res["controllers"] = s.storageControllers()
+	res["persist"] = persistedMounts(fstabPath)
 	writeJSON(w, 200, res)
 }
 

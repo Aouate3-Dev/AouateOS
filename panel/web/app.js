@@ -431,15 +431,19 @@ PAGES.dashboard = el => {
 };
 
 PAGES.storage = el => {
-  live(el, 15000, async () => {
+  const load = live(el, 15000, async () => {
     const d = await api("/api/storage");
     const rows = [];
+    const persist = new Set(d.persist || []);
     const inUse = n => !!n.mountpoint || (n.children || []).some(inUse);
+    const SKIP_FS = ["swap", "LVM2_member", "linux_raid_member", "zfs_member", "crypto_LUKS", "bcache"];
+    const mntName = mp => (/^\/mnt\/[^/]+$/.test(mp || "") ? mp.slice(5) : "");
+    const sizeOf = n => bytes(Number(n.size)) + (n.model ? ", " + n.model : "");
     const encryptForm = n => {
       const name = h("input", { placeholder: "backup-disk", autocomplete: "off" }), conf = h("input", { class: "mono", placeholder: n.path, autocomplete: "off" }), wipe = h("input", { type: "checkbox" });
       const hasData = (n.children || []).length > 0 || !!n.fstype;
       modal(`Encrypt ${n.path}`, h("div", null,
-        h("div", { class: "banner" }, `This ERASES everything on ${n.path} (${bytes(Number(n.size))}${n.model ? ", " + n.model : ""}).`),
+        h("div", { class: "banner" }, `This ERASES everything on ${n.path} (${sizeOf(n)}).`),
         field("Name for the new storage (it will be at /srv/name)", name),
         hasData ? h("label", { class: "chk" }, wipe, "This disk already has data or partitions, and I want it erased") : null,
         field(`Type ${n.path} to confirm`, conf),
@@ -448,21 +452,75 @@ PAGES.storage = el => {
           const r = await act(() => api("/api/storage/encrypt", { device: n.path, name: name.value.trim(), confirm: conf.value.trim(), wipe: wipe.checked }));
           if (r && r.job) { close(); jobModal(r.job, `Encrypting ${n.path}`, () => {}); } return false; } }], true);
     };
+    const formatForm = n => {
+      const fs = h("select", null, [["ext4", "ext4 (the safe default)"], ["xfs", "xfs (big media drives)"], ["btrfs", "btrfs (snapshots, checksums)"]].map(([v, t]) => h("option", { value: v }, t)));
+      const label = h("input", { placeholder: "media1", maxlength: 12, autocomplete: "off" }), conf = h("input", { class: "mono", placeholder: n.path, autocomplete: "off" }), wipe = h("input", { type: "checkbox" });
+      const hasData = (n.children || []).length > 0 || !!n.fstype;
+      modal(`Format ${n.path}`, h("div", null,
+        h("div", { class: "banner" }, `This ERASES everything on ${n.path} (${sizeOf(n)}${n.serial ? ", serial " + n.serial : ""}).`),
+        n.type === "disk" ? h("p", { class: "muted", style: "font-size:.85rem" }, "The whole drive becomes one partition.") : null,
+        field("Filesystem", fs), field("Name (up to 12 characters)", label),
+        hasData ? h("label", { class: "chk" }, wipe, "This drive already has data or partitions, and I want it erased") : null,
+        field(`Type ${n.path} to confirm`, conf)),
+        [{ label: "Cancel" }, { label: "Erase and format", danger: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/storage/format", { device: n.path, fs: fs.value, label: label.value.trim(), confirm: conf.value.trim(), wipe: wipe.checked }));
+          if (r && r.job) { close(); jobModal(r.job, `Formatting ${n.path}`, load); } return false; } }], true);
+    };
+    const mountForm = n => {
+      const name = h("input", { class: "mono", placeholder: (n.label || "media").toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), autocomplete: "off" });
+      const boot = h("input", { type: "checkbox", checked: true });
+      modal(`Mount ${n.path}`, h("div", null,
+        field("Folder name (it will be at /mnt/name; blank = from the drive's name)", name),
+        h("label", { class: "chk" }, boot, "Mount it automatically at every boot"),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "Drives are found by their unique ID, so a changed /dev/sdX letter doesn't matter. If the drive is missing at boot, the server still starts.")),
+        [{ label: "Cancel" }, { label: "Mount", primary: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/storage/mount", { device: n.path, name: name.value.trim(), persist: boot.checked }));
+          if (r) { toast(r.message || "Mounted"); close(); load(); } return false; } }]);
+    };
+    const unmountBox = n => {
+      const boot = persist.has(n.mountpoint);
+      confirmBox(`Unmount ${n.mountpoint}?`, "Anything using the drive (shares, Plex, a terminal) must stop first." + (boot ? " It also stops mounting at boot." : ""), "Unmount",
+        async () => { const r = await act(() => api("/api/storage/unmount", { path: n.mountpoint, forget: boot })); if (r) { toast(r.message || "Unmounted"); load(); } });
+    };
+    const smartView = n => {
+      const pre = h("pre", { class: "log" }, "Reading…");
+      modal(`Health report: ${n.path}`, h("div", null,
+        h("dl", { class: "kv" }, h("dt", null, "Model"), h("dd", null, [n.vendor, n.model].filter(Boolean).join(" ").trim() || "–"),
+          h("dt", null, "Serial"), h("dd", { class: "mono" }, n.serial || "–"), h("dt", null, "WWN"), h("dd", { class: "mono" }, n.wwn || "–"),
+          h("dt", null, "Connection"), h("dd", null, (n.tran || "").toUpperCase() || "–"), h("dt", null, "Controller address"), h("dd", { class: "mono" }, n.hctl || "–")),
+        pre), [{ label: "Close" }], true);
+      api("/api/storage/smart?dev=" + encodeURIComponent(n.path)).then(r => { pre.textContent = r.report || "No report."; }).catch(e => { pre.textContent = String(e.message || e); });
+    };
+    const browse = n => { try { sessionStorage.setItem("fmStart", JSON.stringify({ root: "mnt", path: mntName(n.mountpoint) })); } catch (e) { /* fine */ } location.hash = "#fm"; };
     const walk = (n, depth) => {
       const health = d.smart && d.smart[n.path];
+      const busy = inUse(n), acts = [];
+      const mn = mntName(n.mountpoint);
+      if (mn) { acts.push(h("button", { class: "sm", onclick: () => browse(n) }, "Browse"), " ", h("button", { class: "sm", onclick: () => unmountBox(n) }, "Unmount")); }
+      else if (n.fstype && !n.mountpoint && !SKIP_FS.includes(n.fstype) && n.type !== "crypt") acts.push(h("button", { class: "sm primary", onclick: () => mountForm(n) }, "Mount…"));
+      if (n.type === "disk") acts.push(" ", h("button", { class: "sm", onclick: () => smartView(n) }, "Health"));
+      if ((n.type === "disk" || n.type === "part") && !busy && !SKIP_FS.includes(n.fstype || "")) acts.push(" ", h("button", { class: "sm", onclick: () => formatForm(n) }, "Format…"));
+      if (n.type === "disk" && !busy) acts.push(" ", h("button", { class: "sm", onclick: () => encryptForm(n) }, "Encrypt…"));
+      if (n.type === "crypt") acts.push(badge("Encrypted", "ok"));
       rows.push(h("tr", null,
-        h("td", { style: `padding-left:${16 + depth * 22}px` }, n.name),
-        h("td", null, bytes(Number(n.size))), h("td", null, n.type), h("td", null, n.fstype || ""),
-        h("td", null, n.mountpoint || ""), h("td", null, [n.model, n.tran].filter(Boolean).join(" · ")),
+        h("td", { style: `padding-left:${16 + depth * 22}px` }, n.name, n.tran === "sas" && n.type === "disk" ? [" ", badge("SAS")] : null),
+        h("td", null, bytes(Number(n.size))), h("td", null, n.type),
+        h("td", null, n.fstype || "", n.label ? h("div", { class: "muted" }, n.label) : null),
+        h("td", null, n.mountpoint || "", persist.has(n.mountpoint) ? [" ", badge("At boot", "ok")] : null),
+        h("td", null, [n.model, n.tran].filter(Boolean).join(" · "), n.serial && n.type === "disk" ? h("div", { class: "muted mono" }, n.serial) : null),
         h("td", null, health ? badge(health === "PASSED" ? "Healthy" : health === "FAILED" ? "FAILING" : "No data", health === "PASSED" ? "ok" : health === "FAILED" ? "bad" : "") : ""),
-        h("td", { class: "act" }, n.type === "disk" && !inUse(n) ? h("button", { class: "sm", onclick: () => encryptForm(n) }, "Encrypt…") : (n.type === "crypt" ? badge("Encrypted", "ok") : ""))));
+        h("td", { class: "act" }, acts)));
       (n.children || []).forEach(c => walk(c, depth + 1));
     };
     ((d.lsblk && d.lsblk.blockdevices) || []).filter(n => n.type !== "loop" && n.type !== "rom").forEach(n => walk(n, 0));
     const md = /^md\d+/m.test(d.mdstat || "");
-    put(el, h("h1", null, "Disks"), h("p", { class: "sub" }, "Drives, partitions and their health (SMART)."),
+    const rescan = async () => { const r = await act(() => api("/api/storage/rescan", {})); if (r) { toast(r.message || "Done"); setTimeout(load, 2500); } };
+    put(el, h("h1", null, "Disks"), h("p", { class: "sub" }, "Drives, partitions and their health. Mount a drive to use it, or format a new one."),
       d.lsblkError ? h("div", { class: "banner" }, d.lsblkError) : null,
+      h("div", { class: "toolbar" }, h("button", { onclick: rescan }, "Rescan for new drives"),
+        h("span", { class: "muted grow", style: "align-self:center" }, "Plugged a drive into the SAS/SATA card? Rescan finds it without a reboot.")),
       h("div", { class: "card tight" }, table(["Device", "Size", "Type", "Filesystem", "Mounted at", "Model", "Health", ""], rows, "No disks found.")),
+      (d.controllers || []).length ? h("div", { class: "card", style: "margin-top:16px" }, h("h2", null, "Storage controllers"), h("ul", { class: "plain" }, d.controllers.map(c => h("li", null, c)))) : null,
       md ? h("div", { class: "card", style: "margin-top:16px" }, h("h2", null, "RAID"), h("pre", { class: "log" }, d.mdstat)) : null);
   });
 };
@@ -857,6 +915,7 @@ PAGES.cbackups = el => {
 
 PAGES.fm = el => {
   let root = "", path = "";
+  try { const st = JSON.parse(sessionStorage.getItem("fmStart") || "null"); if (st) { root = st.root; path = st.path; sessionStorage.removeItem("fmStart"); } } catch (e) { /* open at the top */ }
   const q = () => `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`;
   const join = n => (path ? path + "/" : "") + n;
   const op = (body, ok) => act(() => api("/api/fm/op", Object.assign({ root, path }, body)), ok);
@@ -1476,8 +1535,49 @@ PAGES.network = el => {
             "The connection drops for up to a minute while it switches, then comes back at the same address. If it can't, it goes back automatically. Shut down your virtual machines first.",
             "Switch", async () => { const r = await act(() => api("/api/network/backend", { backend: other })); if (r) toast(r.message || "Switching…"); }) }, `Switch to ${BACKENDS[other]}`) : null)),
       ...wifiCard,
+      ...teamCard(),
       h("div", { class: "gap" }), h("h2", null, "Interfaces"),
       h("div", { class: "card tight" }, table(["Name", "Type", "State", "Address", "MAC"], rows, "No interfaces found.")));
+    function teamCard() {
+      const t = n.team || {};
+      const wired = n.ifaces.filter(i => i.kind === "ethernet");
+      if (!canEdit && !t.enabled) return [];
+      const head = h("div", { class: "row sp" }, h("h2", { style: "margin:0" }, "NIC teaming"),
+        canEdit && n.backend === "networkd" ? (t.enabled
+          ? h("span", null, h("button", { class: "sm", onclick: () => teamForm() }, "Change"), " ", h("button", { class: "sm danger", onclick: () => confirmBox("Remove the team?", "The server goes back to a single network port. The connection drops for a few seconds; if it can't come back, the old setup returns by itself.", "Remove team", async () => { const r = await act(() => api("/api/network/team", { action: "remove" })); if (r) { toast("Applying. Press Keep it within " + r.seconds + " seconds."); setTimeout(load, 6000); } }) }, "Remove"))
+          : (wired.length >= 2 ? h("button", { class: "sm primary", onclick: () => teamForm() }, "Set up a team") : null)) : null);
+      let body;
+      if (t.enabled) {
+        const ports = (t.ports || []).map(p => h("tr", null, h("td", { class: "mono" }, p.name), h("td", null, badge(p.up ? "Link up" : "No link", p.up ? "ok" : "bad")),
+          h("td", null, p.speed || "–"), h("td", null, p.active ? badge("Carrying traffic", "ok") : "")));
+        body = [h("dl", { class: "kv", style: "margin-top:12px" }, h("dt", null, "Mode"), h("dd", null, (t.modes || {})[t.mode] || t.mode),
+          h("dt", null, "Ports"), h("dd", { class: "mono" }, (t.nics || []).join(", "))),
+          ports.length ? h("div", { class: "card tight" }, table(["Port", "Link", "Speed", ""], ports, "")) : null];
+      } else if (n.backend !== "networkd") {
+        body = [h("p", { class: "muted", style: "margin-top:10px" }, "Teaming runs on systemd-networkd. Switch to it under Network manager above first.")];
+      } else if (wired.length < 2) {
+        body = [h("p", { class: "muted", style: "margin-top:10px" }, "Teaming needs two wired network ports; only one was found.")];
+      } else {
+        body = [h("p", { class: "muted", style: "margin-top:10px" }, "Join both network ports into one connection. The server keeps its address; if one cable or switch port fails, the other takes over.")];
+      }
+      return [h("div", { class: "gap" }), h("div", { class: "card" }, head, ...body)];
+    }
+    function teamForm() {
+      const t = n.team || {};
+      const wired = n.ifaces.filter(i => i.kind === "ethernet");
+      const used = new Set(t.enabled ? t.nics : wired.filter(i => i.master === "br0").map(i => i.name));
+      const boxes = wired.map(i => { const c = h("input", { type: "checkbox", checked: used.has(i.name) }); c.dataset.nic = i.name; return h("label", { class: "chk" }, c, h("span", { class: "mono" }, i.name), ` ${i.state === "up" ? "(cable connected)" : "(no link)"}${used.has(i.name) ? " – in use now" : ""}`); });
+      const sel = h("select", null, Object.entries(t.modes || {}).map(([k, v]) => h("option", { value: k, selected: k === (t.mode || "active-backup") }, v)));
+      modal(t.enabled ? "Change the team" : "Set up NIC teaming", h("div", null,
+        field("Ports in the team (keep the one you are connected through)", h("div", null, boxes)),
+        field("How to share the ports", sel),
+        h("p", { class: "muted", style: "font-size:.85rem" }, "Plug both ports into your network first. “Failover” needs nothing on the switch. LACP needs a matching link-aggregation group set up on it, or the server drops off the network. If you can't reach this page after the change, the old setup returns by itself after 90 seconds; otherwise press Keep it.")),
+        [{ label: "Cancel" }, { label: "Apply", primary: true, close: false, fn: async close => {
+          const nics = boxes.map(b => b.querySelector("input")).filter(c => c.checked).map(c => c.dataset.nic);
+          if (nics.length < 2) { toast("Choose at least two ports"); return false; }
+          const r = await act(() => api("/api/network/team", { action: "create", mode: sel.value, nics }));
+          if (r) { close(); toast("Applying. Press Keep it within " + r.seconds + " seconds."); setTimeout(load, 6000); } return false; } }]);
+    }
     function editForm() {
       const cur = (n.ifaces.find(i => i.name === "br0") || { addrs: [] }).addrs[0] || "";
       const dhcp = h("input", { type: "radio", name: "m", checked: n.mode !== "static" }), stat = h("input", { type: "radio", name: "m", checked: n.mode === "static" });

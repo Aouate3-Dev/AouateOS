@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -103,6 +104,9 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request, ss *sessi
 		}
 	}
 	pending, _ := strconv.Atoi(cfg["pending"])
+	if tp, _ := strconv.Atoi(cfg["team_pending"]); tp > pending {
+		pending = tp
+	}
 	res := map[string]any{
 		"backend":     cfg["backend"],
 		"mode":        cfg["mode"],
@@ -114,6 +118,7 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request, ss *sessi
 		"resolvers":   resolvers(),
 		"ifaces":      []netIface{},
 		"routeVia":    "",
+		"team":        teamInfo(cfg),
 	}
 	if out, err := s.cmd(10*time.Second, "ip", "-j", "addr", "show"); err == nil {
 		res["ifaces"] = parseIfaces(out)
@@ -240,4 +245,112 @@ func (s *Server) handleNetworkBackend(w http.ResponseWriter, r *http.Request, ss
 		return
 	}
 	writeJSON(w, 200, map[string]string{"message": strings.TrimSpace(out)})
+}
+
+// ---- NIC teaming (a bond under br0) ----
+
+var teamModes = map[string]string{
+	"active-backup": "Failover (works with any switch)",
+	"balance-alb":   "Failover + load balancing (works with any switch)",
+	"802.3ad":       "LACP / link aggregation (the switch must be set up for it)",
+}
+
+var nicNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,14}$`)
+
+type teamPort struct {
+	Name   string `json:"name"`
+	Up     bool   `json:"up"`
+	Speed  string `json:"speed,omitempty"`
+	Active bool   `json:"active,omitempty"`
+}
+
+// parseBonding reads /proc/net/bonding/bond0.
+func parseBonding(txt string) (mode string, ports []teamPort) {
+	active := ""
+	var cur *teamPort
+	for _, l := range strings.Split(txt, "\n") {
+		k, v, ok := strings.Cut(l, ":")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		switch k {
+		case "Bonding Mode":
+			mode = v
+		case "Currently Active Slave":
+			active = v
+		case "Slave Interface":
+			ports = append(ports, teamPort{Name: v})
+			cur = &ports[len(ports)-1]
+		case "MII Status":
+			if cur != nil {
+				cur.Up = v == "up"
+			}
+		case "Speed":
+			if cur != nil && v != "Unknown" {
+				cur.Speed = v
+			}
+		}
+	}
+	for i := range ports {
+		ports[i].Active = ports[i].Name == active
+	}
+	return
+}
+
+func teamInfo(cfg map[string]string) map[string]any {
+	t := map[string]any{"enabled": cfg["team"] == "yes", "modes": teamModes}
+	if cfg["team"] == "yes" {
+		t["mode"] = cfg["team_mode"]
+		t["nics"] = strings.Split(cfg["team_nics"], ",")
+		if b, err := os.ReadFile("/proc/net/bonding/bond0"); err == nil {
+			live, ports := parseBonding(string(b))
+			t["liveMode"], t["ports"] = live, ports
+		}
+	}
+	return t
+}
+
+func (s *Server) handleNetworkTeam(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct {
+		Action, Mode string
+		NICs         []string
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	args := []string{"team"}
+	switch in.Action {
+	case "remove":
+		args = append(args, "remove", "--try", strconv.Itoa(netTryAfter))
+	case "create":
+		if _, ok := teamModes[in.Mode]; !ok {
+			fail(w, 400, "choose a teaming mode")
+			return
+		}
+		if len(in.NICs) < 2 || len(in.NICs) > 8 {
+			fail(w, 400, "choose at least 2 network ports")
+			return
+		}
+		seen := map[string]bool{}
+		for _, n := range in.NICs {
+			if !nicNameRe.MatchString(n) || seen[n] {
+				fail(w, 400, "bad or repeated network port: "+n)
+				return
+			}
+			seen[n] = true
+		}
+		args = append(args, "create", "--try", strconv.Itoa(netTryAfter), in.Mode)
+		args = append(args, in.NICs...)
+	default:
+		fail(w, 400, "action must be create or remove")
+		return
+	}
+	s.audit(ss, r, "network team "+in.Action+" "+in.Mode+" "+strings.Join(in.NICs, ","))
+	out, err := s.cmd(20*time.Second, netTool, args...)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"message": strings.TrimSpace(out), "seconds": netTryAfter})
 }
