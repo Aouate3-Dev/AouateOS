@@ -1390,9 +1390,9 @@ PAGES.settings = el => {
 PAGES.notifications = el => {
   const KINDS = [["backup", "Backups", "A backup failed or is overdue"], ["service", "Services", "Plex, Pi-hole, Samba and other key services stop"], ["disk", "Disks", "Disk health warnings, RAID problems, a disk nearly full"], ["ups", "Power", "The UPS runs on battery or power returns"], ["system", "System", "First-boot problems and other system messages"]];
   const load = live(el, 30000, async () => {
-    const d = await api("/api/notify"), muted = new Set(d.mute || []), on = !!d.url;
+    const d = await api("/api/notify"), muted = new Set(d.mute || []), on = !!d.url, mail = d.mail || {}, anyOn = on || !!d.webhook || !!mail.configured;
     const save = async k => { const m = new Set(muted); m.has(k) ? m.delete(k) : m.add(k); await act(() => api("/api/notify", { action: "mute", mute: [...m] }), "Saved"); load(); };
-    put(el, h("h1", null, "Alerts"), h("p", { class: "sub" }, "Get a message on your phone when something needs you. Everything is also kept in the system log."),
+    put(el, h("h1", null, "Alerts"), h("p", { class: "sub" }, "Get a message on your phone, by email or to a webhook when something needs you. Everything is also kept in the system log."),
       h("div", { class: "card" }, h("div", { class: "toolbar" },
         h("div", { class: "grow" }, h("strong", null, "Phone alerts are "), badge(on ? "on" : "off", on ? "ok" : "warn")),
         on ? [h("button", { onclick: async () => { await act(() => api("/api/notify", { action: "test" }), "Test alert sent"); } }, "Send a test"),
@@ -1402,10 +1402,41 @@ PAGES.notifications = el => {
         on ? h("div", null, h("p", { class: "muted", style: "font-size:.9rem;margin:8px 0 4px" }, "Install the free ntfy app on your phone and subscribe to this topic:"), h("code", { class: "mono", style: "word-break:break-all" }, d.url))
           : h("p", { class: "muted", style: "font-size:.9rem" }, "Turning on creates a private topic on ntfy.sh. Anyone who knows its address can read the alerts, so keep it to yourself.")),
       h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Email alerts are "), badge(mail.configured ? "on" : "off", mail.configured ? "ok" : "warn")),
+        mail.configured ? [h("button", { onclick: async () => { await act(() => api("/api/notify", { action: "mail-test" }), "Test email sent"); } }, "Send a test"),
+          h("button", { onclick: mailForm }, "Change…"),
+          h("button", { class: "danger", onclick: () => confirmBox("Turn off email alerts?", "The mail server settings, including the saved password, are forgotten.", "Turn off", async () => { await act(() => api("/api/notify", { action: "mail-off" }), "Email alerts off"); load(); }) }, "Turn off")]
+          : h("button", { class: "primary", onclick: mailForm }, "Set up email…")),
+        mail.configured ? h("p", { class: "muted", style: "font-size:.9rem" }, `Sent through ${mail.host}:${mail.port} (${mail.security}) from ${mail.from} to ${(mail.to || []).join(", ")}.`)
+          : h("p", { class: "muted", style: "font-size:.9rem" }, "Use any mail account that allows SMTP (your provider's, or a mail server on your network). The password is stored on this server, readable only by the administrator account, and is never shown again. Use an app password if your provider offers one.")),
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Webhook is "), badge(d.webhook ? "on" : "off", d.webhook ? "ok" : "warn")),
+        d.webhook ? h("button", { class: "danger", onclick: async () => { await act(() => api("/api/notify", { action: "webhook", url: "" }), "Webhook off"); load(); } }, "Turn off") : null,
+        h("button", { class: d.webhook ? "" : "primary", onclick: hookForm }, d.webhook ? "Change…" : "Set up webhook…")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "Every alert is also sent as a small JSON message (host, title, message, priority, kind) to this address, for Discord-style bridges, Home Assistant, n8n and similar. Anyone who knows the address can post to it, so keep it private."),
+        d.webhook ? h("code", { class: "mono", style: "word-break:break-all" }, d.webhook) : null),
+      h("div", { class: "gap" }),
       h("div", { class: "card" }, h("h2", null, "What to tell me about"),
         KINDS.map(([k, name, blurb]) => h("label", { class: "chk", style: "display:flex;gap:10px;align-items:flex-start;margin:10px 0" },
-          h("input", { type: "checkbox", checked: !muted.has(k), disabled: !on, onchange: () => save(k) }),
+          h("input", { type: "checkbox", checked: !muted.has(k), disabled: !anyOn, onchange: () => save(k) }),
           h("span", null, h("strong", null, name), h("div", { class: "muted", style: "font-size:.88rem" }, blurb))))));
+    function hookForm() {
+      const url = h("input", { class: "mono", placeholder: "https://hooks.example.com/alerts", value: d.webhook || "" });
+      modal("Webhook", h("div", null, field("Address (https://…)", url)),
+        [{ label: "Cancel" }, { label: "Save", primary: true, close: false, fn: async close => { const r = await act(() => api("/api/notify", { action: "webhook", url: url.value.trim() }), "Saved"); if (r) { close(); load(); } } }]);
+    }
+    function mailForm() {
+      const host = h("input", { placeholder: "smtp.example.com", value: mail.host || "" }), port = h("input", { type: "number", value: mail.port || 587, style: "width:110px" });
+      const sec = h("select", null, [["starttls", "STARTTLS (usually port 587)"], ["ssl", "SSL/TLS (usually port 465)"], ["none", "None (only on your own network)"]].map(([v, t]) => h("option", { value: v, selected: (mail.security || "starttls") === v }, t)));
+      const user = h("input", { autocomplete: "off", value: mail.user || "", placeholder: "Usually your email address" }), pw = h("input", { type: "password", autocomplete: "new-password", placeholder: mail.configured ? "Leave empty to keep the saved one" : "" });
+      const from = h("input", { value: mail.from || "", placeholder: "alerts@example.com" }), to = h("input", { value: (mail.to || []).join(", "), placeholder: "you@example.com (up to five, separated by commas)" });
+      modal("Email alerts", h("div", null, field("Mail server", host), field("Port", port), field("Security", sec), field("User name (leave empty if the server needs none)", user), field("Password", pw), field("Send from", from), field("Send to", to)),
+        [{ label: "Cancel" }, { label: "Save", primary: true, close: false, fn: async close => {
+          const r = await act(() => api("/api/notify", { action: "mail-set", host: host.value.trim(), port: parseInt(port.value, 10) || 0, security: sec.value, user: user.value.trim(), password: pw.value, from: from.value.trim(), to: to.value.trim() }), "Saved. Send a test to check it");
+          if (r) { close(); load(); } } }]);
+    }
     function ownServer() {
       const url = h("input", { class: "mono", placeholder: "https://ntfy.example.com/my-topic" });
       modal("Your own ntfy server", h("div", null, h("p", { class: "muted" }, "The full address of a topic on a ntfy server you run or trust."), field("Topic address", url)),

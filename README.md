@@ -750,8 +750,16 @@ overdue backup.
 
 ## Alerts
 
-**Alerts** turns on phone notifications (ntfy), sends a test, and lets you
-mute whole kinds: backups, services, disks, power, system.
+**Alerts** turns on phone notifications (ntfy), **email** and a **webhook**, sends a test, and lets you
+mute whole kinds (backups, services, disks, power, system) for all of them at once.
+
+- **Email** goes through any SMTP server you give it (`aouateos-mail`): STARTTLS or SSL, certificates always
+  checked; unencrypted mail is accepted only to a server on your own network. The password is stored in
+  `/etc/aouateos/mail.conf` (root only, mode 600), is sent to the tool on standard input, and is never shown
+  again. Leaving the password empty when you change the settings keeps the saved one. Use an app password
+  if your provider has them.
+- **Webhook**: every alert is also POSTed as JSON `{host, title, message, priority, kind}` to an https address
+  you choose (Home Assistant, n8n, Discord bridges). `sudo aouateos-notify --webhook URL` / `--webhook off`.
 
 ## Tailscale
 

@@ -7,12 +7,14 @@
 #   aouateos-notify --status             url=... and mute=... lines
 #   sudo aouateos-notify --mute LIST     comma list of: backup,service,disk,ups,system ("" = none)
 #   sudo aouateos-notify --off           stop phone alerts (the journal still gets them)
+#   sudo aouateos-notify --webhook URL   also POST each alert as JSON to URL ("" or off = stop)
+#   (email: aouateos-mail set|off|status; alerts go there too once it is set up)
 #
-# Config: /etc/aouateos/notify.conf  NTFY_URL=https://ntfy.sh/<private-topic>
+# Config: /etc/aouateos/notify.conf  NTFY_URL=https://ntfy.sh/<private-topic>  WEBHOOK_URL=https://...
 # (any self-hosted ntfy server works too). Without a config, alerts only go
 # to the journal (journalctl -t aouateos-notify).
 set -uo pipefail
-CONF=/etc/aouateos/notify.conf
+CONF=${AOUATEOS_NOTIFY_CONF:-/etc/aouateos/notify.conf}
 
 if [ "${1:-}" = --setup ]; then
     [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
@@ -30,8 +32,10 @@ if [ "${1:-}" = --setup ]; then
         url="https://ntfy.sh/$topic"
     fi
     mute=$(sed -n 's/^MUTE=//p' "$CONF" 2>/dev/null | head -n1)
+    hook=$(sed -n 's/^WEBHOOK_URL=//p' "$CONF" 2>/dev/null | head -n1)
     ( umask 077; printf '# AouateOS alerts. Subscribe to this URL in the ntfy app.\nNTFY_URL=%s\n' "$url" > "$CONF"
-      [ -z "$mute" ] || printf 'MUTE=%s\n' "$mute" >> "$CONF" )
+      [ -z "$mute" ] || printf 'MUTE=%s\n' "$mute" >> "$CONF"
+      [ -z "$hook" ] || printf 'WEBHOOK_URL=%s\n' "$hook" >> "$CONF" )
     echo "Alerts will go to: $url"
     echo "Install the ntfy app on your phone and subscribe to that topic."
     exit 0
@@ -40,6 +44,24 @@ fi
 if [ "${1:-}" = --status ]; then
     echo "url=$(sed -n 's/^NTFY_URL=//p' "$CONF" 2>/dev/null | head -n1)"
     echo "mute=$(sed -n 's/^MUTE=//p' "$CONF" 2>/dev/null | head -n1)"
+    echo "webhook=$(sed -n 's/^WEBHOOK_URL=//p' "$CONF" 2>/dev/null | head -n1)"
+    exit 0
+fi
+if [ "${1:-}" = --webhook ]; then
+    [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+    url=${2:-}
+    [ "$url" != off ] || url=""
+    case "$url" in
+        "") ;;
+        http://*|https://*)
+            case "$url" in
+                *[[:space:]\"\'\`\$\\]*) echo "URL contains characters that aren't allowed" >&2; exit 1 ;;
+            esac ;;
+        *) echo "not an http(s) URL: $url" >&2; exit 1 ;;
+    esac
+    touch "$CONF"; chmod 0600 "$CONF"
+    { grep -v '^WEBHOOK_URL=' "$CONF" || true; [ -z "$url" ] || echo "WEBHOOK_URL=$url"; } > "$CONF.new"
+    mv "$CONF.new" "$CONF"; chmod 0600 "$CONF"
     exit 0
 fi
 if [ "${1:-}" = --mute ]; then
@@ -68,7 +90,9 @@ msg=${2:-}
 logger -t aouateos-notify -p "user.$( [ "$prio" = high ] || [ "$prio" = urgent ] && echo warning || echo notice)" "$title: $msg"
 
 NTFY_URL=$(sed -n 's/^NTFY_URL=//p' "$CONF" 2>/dev/null | head -n1)
-[ -n "$NTFY_URL" ] || exit 0
+WEBHOOK_URL=$(sed -n 's/^WEBHOOK_URL=//p' "$CONF" 2>/dev/null | head -n1)
+MAILCONF=${AOUATEOS_MAIL_CONF:-/etc/aouateos/mail.conf}
+[ -n "$NTFY_URL" ] || [ -n "$WEBHOOK_URL" ] || [ -s "$MAILCONF" ] || exit 0
 
 # Alert type, from the title; the user can mute types on the Notifications page.
 case "$title" in
@@ -83,9 +107,22 @@ if [ "$title" != "Test alert" ]; then
     case ",$MUTE," in *",$kind,"*) exit 0 ;; esac
 fi
 
-curl -fsS -m 15 --retry 2 \
-    -H "Title: [$(hostname)] $title" \
-    -H "Priority: $prio" \
-    -H "Tags: $( [ "$prio" = high ] || [ "$prio" = urgent ] && echo warning || echo computer)" \
-    -d "$msg" "$NTFY_URL" >/dev/null || logger -t aouateos-notify "ntfy delivery failed"
+if [ -n "$NTFY_URL" ]; then
+    curl -fsS -m 15 --retry 2 \
+        -H "Title: [$(hostname)] $title" \
+        -H "Priority: $prio" \
+        -H "Tags: $( [ "$prio" = high ] || [ "$prio" = urgent ] && echo warning || echo computer)" \
+        -d "$msg" "$NTFY_URL" >/dev/null || logger -t aouateos-notify "ntfy delivery failed"
+fi
+if [ -n "$WEBHOOK_URL" ]; then
+    # JSON built by jq so quotes in a message can never break out of it.
+    jq -nc --arg host "$(hostname)" --arg title "$title" --arg message "$msg" --arg priority "$prio" --arg kind "$kind" \
+        '{host:$host,title:$title,message:$message,priority:$priority,kind:$kind}' \
+      | curl -fsS -m 15 --retry 2 -H 'Content-Type: application/json' -d @- "$WEBHOOK_URL" >/dev/null \
+      || logger -t aouateos-notify "webhook delivery failed"
+fi
+if [ -s "$MAILCONF" ]; then
+    "${AOUATEOS_MAIL_BIN:-/usr/sbin/aouateos-mail}" send "[$(hostname)] $title" "$msg" >/dev/null 2>&1 \
+        || logger -t aouateos-notify "email delivery failed"
+fi
 exit 0

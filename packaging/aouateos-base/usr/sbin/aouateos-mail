@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""aouateos-mail: send AouateOS alerts by email through an SMTP server you give it (stdlib only).
+
+  sudo aouateos-mail set          reads JSON on stdin: host, port, security (starttls|ssl|none),
+                                  user, password, from, to   (the password never goes on a command line)
+  aouateos-mail status            JSON without the password ({"configured": false} when off)
+  sudo aouateos-mail off          forget the settings
+  aouateos-mail send SUBJECT BODY
+  aouateos-mail test
+
+Settings live in /etc/aouateos/mail.conf (JSON, root only, mode 600). Security "none" is only
+accepted for servers on this machine or the local network, because it sends the password unencrypted.
+Certificates are always checked. Test hook: AOUATEOS_MAIL_CONF.
+"""
+import ipaddress
+import json
+import os
+import re
+import smtplib
+import socket
+import ssl
+import sys
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+
+CONF = os.environ.get("AOUATEOS_MAIL_CONF", "/etc/aouateos/mail.conf")
+HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$")
+ADDR_RE = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}$")
+TIMEOUT = 20
+
+
+def die(msg, code=1):
+    print("aouateos-mail: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def private_host(host):
+    """True for localhost and private or link-local addresses/names (a server on this LAN)."""
+    if host in ("localhost",) or host.endswith(".lan") or host.endswith(".local") or "." not in host:
+        return True
+    try:
+        a = ipaddress.ip_address(host)
+        return a.is_loopback or a.is_private or a.is_link_local
+    except ValueError:
+        return False
+
+
+def clean(v, what, limit=254):
+    if not isinstance(v, str) or not v or len(v) > limit or re.search(r"[\x00-\x1f\x7f]", v):
+        die("%s is missing or has invalid characters" % what, 2)
+    return v
+
+
+def validate(d):
+    out = {}
+    out["host"] = clean(d.get("host"), "host")
+    if not HOST_RE.match(out["host"]):
+        die("host is not a valid server name", 2)
+    try:
+        out["port"] = int(d.get("port"))
+    except (TypeError, ValueError):
+        die("port must be a number", 2)
+    if not 1 <= out["port"] <= 65535:
+        die("port must be between 1 and 65535", 2)
+    out["security"] = d.get("security", "starttls")
+    if out["security"] not in ("starttls", "ssl", "none"):
+        die("security must be starttls, ssl or none", 2)
+    if out["security"] == "none" and not private_host(out["host"]):
+        die("unencrypted mail is only allowed to a server on this network; use starttls or ssl", 2)
+    user = d.get("user") or ""
+    pw = d.get("password") or ""
+    if user:
+        out["user"] = clean(user, "user")
+        out["password"] = clean(pw, "password", 500) if pw else ""
+    out["from"] = clean(d.get("from"), "from address")
+    if not ADDR_RE.match(out["from"]):
+        die("the from address is not valid", 2)
+    to = [x.strip() for x in str(d.get("to", "")).split(",") if x.strip()]
+    if not 1 <= len(to) <= 5 or not all(ADDR_RE.match(x) for x in to):
+        die("to must be one to five valid addresses, separated by commas", 2)
+    out["to"] = to
+    return out
+
+
+def load():
+    try:
+        with open(CONF) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def cmd_set():
+    data = validate(json.loads(sys.stdin.read() or "{}"))
+    if os.geteuid() != 0 and not os.environ.get("AOUATEOS_MAIL_CONF"):
+        die("run with sudo")
+    old = load() or {}
+    if "user" in data and not data.get("password") and old.get("user") == data["user"]:
+        data["password"] = old.get("password", "")
+    if "user" in data and not data.get("password"):
+        die("enter the password for " + data["user"], 2)
+    tmp = CONF + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, CONF)
+    os.chmod(CONF, 0o600)
+    print("saved")
+
+
+def cmd_status():
+    c = load()
+    if not c:
+        print(json.dumps({"configured": False}))
+        return
+    print(json.dumps({"configured": True, "host": c["host"], "port": c["port"], "security": c["security"],
+                      "user": c.get("user", ""), "from": c["from"], "to": c["to"]}))
+
+
+def cmd_off():
+    try:
+        os.unlink(CONF)
+    except FileNotFoundError:
+        pass
+    print("off")
+
+
+def send(subject, body):
+    c = load()
+    if not c:
+        die("email is not set up")
+    msg = EmailMessage()
+    msg["Subject"] = re.sub(r"[\r\n]+", " ", subject)[:200]
+    msg["From"] = c["from"]
+    msg["To"] = ", ".join(c["to"])
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=socket.getfqdn() or "localhost")
+    msg.set_content(body)
+    ctx = ssl.create_default_context()
+    if c["security"] == "ssl":
+        s = smtplib.SMTP_SSL(c["host"], c["port"], timeout=TIMEOUT, context=ctx)
+    else:
+        s = smtplib.SMTP(c["host"], c["port"], timeout=TIMEOUT)
+    try:
+        s.ehlo()
+        if c["security"] == "starttls":
+            s.starttls(context=ctx)
+            s.ehlo()
+        if c.get("user"):
+            s.login(c["user"], c.get("password", ""))
+        s.send_message(msg)
+    finally:
+        try:
+            s.quit()
+        except Exception:
+            pass
+
+
+def main(argv):
+    if not argv:
+        die("usage: aouateos-mail set|status|off|send|test", 2)
+    a = argv[0]
+    if a == "set":
+        cmd_set()
+    elif a == "status":
+        cmd_status()
+    elif a == "off":
+        cmd_off()
+    elif a == "send" and len(argv) >= 2:
+        try:
+            send(argv[1], argv[2] if len(argv) > 2 else "")
+        except (OSError, smtplib.SMTPException) as e:
+            die("could not send: %s" % e)
+    elif a == "test":
+        try:
+            send("AouateOS test email", "Email alerts work on %s." % socket.gethostname())
+        except (OSError, smtplib.SMTPException) as e:
+            die("could not send: %s" % e)
+        print("sent")
+    else:
+        die("unknown command", 2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
