@@ -62,7 +62,7 @@ def drives():
         if d.get("type") != "disk" or str(rota) not in ("1", "True", "true") or not DEVRE.match(d.get("path", "")):
             continue
         tran = (d.get("tran") or "").lower()
-        if tran == "usb":
+        if tran == "usb" or re.match(r"^/dev/(vd|xvd)", d["path"]):  # USB, and virtual disks (no real motor)
             continue
         kind = "ata" if tran in ("sata", "ata") else "scsi"
         res.append({"path": d["path"], "model": (d.get("model") or "").strip(), "serial": (d.get("serial") or "").strip(),
