@@ -491,6 +491,26 @@ PAGES.storage = el => {
         pre), [{ label: "Close" }], true);
       api("/api/storage/smart?dev=" + encodeURIComponent(n.path)).then(r => { pre.textContent = r.report || "No report."; }).catch(e => { pre.textContent = String(e.message || e); });
     };
+    const sleepForm = n => {
+      const sl = (d.sleep || {})[n.path] || {};
+      if (sl.system) { toast("This drive holds the system and must stay awake"); return; }
+      const sel = h("select", null, [[0, "Never (always spinning)"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [240, "4 hours"]]
+        .map(([v, t]) => h("option", { value: v, selected: v === (sl.minutes || 0) }, t)));
+      const sas = sl.kind === "scsi";
+      modal(`Sleep: ${n.path}`, h("div", null,
+        h("dl", { class: "kv" }, h("dt", null, "Drive"), h("dd", null, [n.model, n.serial].filter(Boolean).join(" ")), h("dt", null, "Now"), h("dd", null, sl.state === "asleep" ? "Asleep" : sl.state === "spinning" ? "Spinning" : "Unknown")),
+        field("Sleep after no use for", sel),
+        h("p", { class: "muted", style: "font-size:.85rem" }, sas
+          ? "SAS drive: the server watches it and stops it when idle. The next read wakes it, which takes 10 to 20 seconds, so a playing video may pause once. Try “Sleep now” and then open a file from it before relying on this."
+          : "SATA drive: the drive sleeps by itself and wakes when used (a few seconds)."),
+        h("div", { class: "row wrap", style: "gap:8px" },
+          h("button", { class: "sm", onclick: async () => { const r = await act(() => api("/api/storage/sleep", { action: "now", device: n.path })); if (r) { toast(r.message || "Going to sleep"); setTimeout(load, 3000); } } }, "Sleep now (test)"),
+          h("button", { class: "sm", onclick: async () => { const r = await act(() => api("/api/storage/sleep", { action: "wake", device: n.path })); if (r) { toast(r.message || "Awake"); setTimeout(load, 1500); } } }, "Wake now"))),
+        [{ label: "Cancel" }, { label: "Save", primary: true, close: false, fn: async close => {
+          const m = Number(sel.value);
+          const r = await act(() => api("/api/storage/sleep", m ? { action: "set", device: n.path, minutes: m } : { action: "clear", device: n.path }));
+          if (r) { toast(r.message || "Saved"); close(); load(); } return false; } }]);
+    };
     const browse = n => { try { sessionStorage.setItem("fmStart", JSON.stringify({ root: "mnt", path: mntName(n.mountpoint) })); } catch (e) { /* fine */ } location.hash = "#fm"; };
     const walk = (n, depth) => {
       const health = d.smart && d.smart[n.path];
@@ -499,6 +519,7 @@ PAGES.storage = el => {
       if (mn) { acts.push(h("button", { class: "sm", onclick: () => browse(n) }, "Browse"), " ", h("button", { class: "sm", onclick: () => unmountBox(n) }, "Unmount")); }
       else if (n.fstype && !n.mountpoint && !SKIP_FS.includes(n.fstype) && n.type !== "crypt") acts.push(h("button", { class: "sm primary", onclick: () => mountForm(n) }, "Mount…"));
       if (n.type === "disk") acts.push(" ", h("button", { class: "sm", onclick: () => smartView(n) }, "Health"));
+      if (n.type === "disk" && (d.sleep || {})[n.path]) acts.push(" ", h("button", { class: "sm", onclick: () => sleepForm(n) }, "Sleep…"));
       if ((n.type === "disk" || n.type === "part") && !busy && !SKIP_FS.includes(n.fstype || "")) acts.push(" ", h("button", { class: "sm", onclick: () => formatForm(n) }, "Format…"));
       if (n.type === "disk" && !busy) acts.push(" ", h("button", { class: "sm", onclick: () => encryptForm(n) }, "Encrypt…"));
       if (n.type === "crypt") acts.push(badge("Encrypted", "ok"));
@@ -508,7 +529,12 @@ PAGES.storage = el => {
         h("td", null, n.fstype || "", n.label ? h("div", { class: "muted" }, n.label) : null),
         h("td", null, n.mountpoint || "", persist.has(n.mountpoint) ? [" ", badge("At boot", "ok")] : null),
         h("td", null, [n.model, n.tran].filter(Boolean).join(" · "), n.serial && n.type === "disk" ? h("div", { class: "muted mono" }, n.serial) : null),
-        h("td", null, health ? badge(health === "PASSED" ? "Healthy" : health === "FAILED" ? "FAILING" : "No data", health === "PASSED" ? "ok" : health === "FAILED" ? "bad" : "") : ""),
+        h("td", null, (d.sleep || {})[n.path] && (d.sleep[n.path].state === "asleep" ? !(health && health.asleep) : false) ? [badge("Asleep"), " "] : null,
+          (d.sleep || {})[n.path] && d.sleep[n.path].minutes ? h("div", { class: "muted" }, `sleeps after ${d.sleep[n.path].minutes} min`) : null,
+          health ? [badge(health.level === "ok" ? "Healthy" : health.level === "warn" ? "Warning" : health.level === "bad" ? "FAILING" : health.level === "asleep" ? "Asleep" : "No data", health.level === "ok" ? "ok" : health.level === "warn" ? "warn" : health.level === "bad" ? "bad" : ""),
+          health.asleep && health.level !== "asleep" ? [" ", badge("Asleep")] : null,
+          health.tempC ? h("div", { class: "muted" }, `${health.tempC} °C${health.hours ? " · " + Math.round(health.hours / 24) + " days on" : ""}`) : null,
+          (health.notes || []).map(t => h("div", { class: "muted", style: "max-width:260px;white-space:normal" }, t))] : null),
         h("td", { class: "act" }, acts)));
       (n.children || []).forEach(c => walk(c, depth + 1));
     };

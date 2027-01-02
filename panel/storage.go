@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -187,4 +189,68 @@ func (s *Server) handleStorageSmart(w http.ResponseWriter, r *http.Request, ss *
 		out = out[:60000]
 	}
 	writeJSON(w, 200, map[string]string{"report": out})
+}
+
+// ---- drive sleep (aouateos-spindown) ----
+
+const spindownTool = "/usr/sbin/aouateos-spindown"
+
+// sleepStatus asks the tool about every hard drive: its setting and whether it is asleep. It never
+// wakes a drive to find out.
+func (s *Server) sleepStatus() map[string]json.RawMessage {
+	res := map[string]json.RawMessage{}
+	out, err := s.cmd(25*time.Second, spindownTool, "status", "--json")
+	if err != nil {
+		return res
+	}
+	var list []map[string]json.RawMessage
+	if json.Unmarshal([]byte(out), &list) != nil {
+		return res
+	}
+	for _, d := range list {
+		var dev string
+		if json.Unmarshal(d["device"], &dev) == nil && dev != "" {
+			b, _ := json.Marshal(d)
+			res[dev] = b
+		}
+	}
+	return res
+}
+
+func (s *Server) handleSpindown(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct {
+		Action, Device string
+		Minutes        int
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !smartDevRe.MatchString(in.Device) || strings.HasPrefix(in.Device, "/dev/nvme") {
+		fail(w, 400, "choose a hard drive such as /dev/sdb")
+		return
+	}
+	var args []string
+	switch in.Action {
+	case "set":
+		if in.Minutes < 5 || in.Minutes > 600 {
+			fail(w, 400, "minutes must be between 5 and 600")
+			return
+		}
+		args = []string{"set", in.Device, strconv.Itoa(in.Minutes)}
+	case "clear", "now", "wake":
+		args = []string{in.Action, in.Device}
+	default:
+		fail(w, 400, "action must be set, clear, now or wake")
+		return
+	}
+	s.audit(ss, r, "drive sleep "+in.Action+" "+in.Device+" "+strconv.Itoa(in.Minutes))
+	out, err := s.cmd(120*time.Second, spindownTool, args...)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	smartMu.Lock()
+	smartCache = nil
+	smartMu.Unlock()
+	writeJSON(w, 200, map[string]string{"message": strings.TrimSpace(out)})
 }

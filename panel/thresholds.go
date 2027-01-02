@@ -72,9 +72,12 @@ func (a *alerter) evalAlerts(disks []diskUse, temps []temp, now time.Time) []ale
 
 func (s *Server) alertLoop() {
 	a := newAlerter()
+	smartSent := map[string]time.Time{}
 	time.Sleep(time.Minute)
 	for {
-		for _, m := range a.evalAlerts(diskUsage(), temperatures(), time.Now()) {
+		msgs := a.evalAlerts(diskUsage(), temperatures(), time.Now())
+		msgs = append(msgs, smartAlerts(s.smartInfo(), smartSent, time.Now())...)
+		for _, m := range msgs {
 			_, _ = s.cmd(15*time.Second, notifyTool, "-p", m.Prio, m.Title, m.Body)
 		}
 		time.Sleep(alertCheckEvery)

@@ -95,9 +95,10 @@ func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request, ss *sessi
 		res["lsblk"] = rawJSON(out)
 	}
 	res["mdstat"] = readTrim("/proc/mdstat")
-	res["smart"] = s.smartHealth()
+	res["smart"] = s.smartInfo()
 	res["controllers"] = s.storageControllers()
 	res["persist"] = persistedMounts(fstabPath)
+	res["sleep"] = s.sleepStatus()
 	writeJSON(w, 200, res)
 }
 

@@ -191,6 +191,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/storage/unmount", s.auth(s.handleStorageUnmount))
 	mux.HandleFunc("POST /api/storage/format", s.auth(s.handleStorageFormat))
 	mux.HandleFunc("POST /api/storage/rescan", s.auth(s.handleStorageRescan))
+	mux.HandleFunc("POST /api/storage/sleep", s.auth(s.handleSpindown))
 	mux.HandleFunc("GET /api/storage/smart", s.auth(s.handleStorageSmart))
 	mux.HandleFunc("GET /api/files", s.auth(s.handleFiles))
 	mux.HandleFunc("GET /api/links", s.auth(s.handleLinks))

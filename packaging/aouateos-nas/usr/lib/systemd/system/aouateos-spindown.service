@@ -1,0 +1,16 @@
+[Unit]
+Description=AouateOS hard-drive sleep (SATA timers at boot, idle watcher for SAS drives)
+Documentation=man:hdparm(8) man:sdparm(8)
+ConditionPathExists=/etc/aouateos/spindown.conf
+After=local-fs.target systemd-udev-settle.service
+
+[Service]
+ExecStartPre=/usr/sbin/aouateos-spindown apply
+ExecStart=/usr/sbin/aouateos-spindown daemon
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

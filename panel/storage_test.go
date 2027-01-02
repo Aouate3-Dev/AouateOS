@@ -65,3 +65,17 @@ func TestControllersFromLspci(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestSleepRequestChecks(t *testing.T) {
+	// the same patterns the handler uses: whole SATA/SAS disks only, never NVMe or partitions
+	for _, ok := range []string{"/dev/sda", "/dev/sdb", "/dev/sdaa"} {
+		if !smartDevRe.MatchString(ok) {
+			t.Errorf("rejected %q", ok)
+		}
+	}
+	for _, bad := range []string{"/dev/sda1", "/dev/sda;reboot", "/dev/../sda", "sda", ""} {
+		if smartDevRe.MatchString(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

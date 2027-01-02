@@ -1,0 +1,371 @@
+#!/usr/bin/python3
+"""aouateos-spindown: let idle hard drives sleep (and save power, heat and noise).
+
+  aouateos-spindown status [--json]      each hard drive, its sleep setting and whether it is asleep
+  aouateos-spindown set DEVICE MINUTES   sleep after MINUTES without use (5 to 600)
+  aouateos-spindown clear DEVICE         never sleep
+  aouateos-spindown now DEVICE           put the drive to sleep right now (a test)
+  aouateos-spindown wake DEVICE          wake it
+  aouateos-spindown apply                (boot) set the timers SATA drives keep themselves
+  aouateos-spindown daemon               (service) put idle SAS drives to sleep
+
+SATA drives use their own built-in timer (hdparm -S) and wake by themselves when used. SAS drives have
+no such timer that works everywhere, so the service watches their activity and stops them when they
+have been idle, and the next read wakes them (it can take ten to twenty seconds). Nothing sleeps unless
+you turn it on for that drive, and drives holding the system are refused. Settings are kept by the
+drive's permanent ID (WWN or serial), so a changed /dev/sdX letter doesn't matter.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+CONF = os.environ.get("AOUATEOS_SPINDOWN_CONF", "/etc/aouateos/spindown.conf")
+BYID = os.environ.get("AOUATEOS_BYID", "/dev/disk/by-id")
+SYSBLK = os.environ.get("AOUATEOS_SYSBLOCK", "/sys/block")
+DEVRE = re.compile(r"^/dev/(sd[a-z]{1,2}|vd[a-z]{1,2})$")
+SYSTEM_MOUNTS = ("/", "/boot", "/boot/efi", "/var", "/usr")
+POLL = int(os.environ.get("AOUATEOS_SPINDOWN_POLL", "30"))
+
+
+def die(msg):
+    print("aouateos-spindown: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def run(*cmd, timeout=60):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr)
+    except FileNotFoundError:
+        return 127, cmd[0] + ": not installed"
+    except subprocess.TimeoutExpired:
+        return 124, "timed out"
+
+
+# ---- drives ----
+
+def drives():
+    """Whole spinning disks: path, model, serial, kind (ata or scsi), mountpoints."""
+    rc, out = run("lsblk", "-J", "-d", "-o", "PATH,TYPE,ROTA,TRAN,MODEL,SERIAL,VENDOR,SIZE", "-b")
+    res = []
+    if rc != 0:
+        return res
+    try:
+        devs = json.loads(out)["blockdevices"]
+    except (ValueError, KeyError):
+        return res
+    for d in devs:
+        rota = d.get("rota")
+        if d.get("type") != "disk" or str(rota) not in ("1", "True", "true") or not DEVRE.match(d.get("path", "")):
+            continue
+        tran = (d.get("tran") or "").lower()
+        if tran == "usb":
+            continue
+        kind = "ata" if tran in ("sata", "ata") else "scsi"
+        res.append({"path": d["path"], "model": (d.get("model") or "").strip(), "serial": (d.get("serial") or "").strip(),
+                    "tran": tran, "kind": kind, "size": d.get("size")})
+    return res
+
+
+def stable_id(path):
+    """The drive's permanent name: a WWN if it has one, else its ata-/scsi- ID."""
+    best = None
+    try:
+        names = os.listdir(BYID)
+    except OSError:
+        return None
+    base = os.path.basename(path)
+    for n in sorted(names):
+        if re.search(r"-part\d+$", n):
+            continue
+        try:
+            tgt = os.path.basename(os.path.realpath(os.path.join(BYID, n)))
+        except OSError:
+            continue
+        if tgt != base:
+            continue
+        if n.startswith("wwn-"):
+            return n
+        if n.startswith(("ata-", "scsi-")) and best is None:
+            best = n
+    return best
+
+
+def resolve(ident):
+    p = os.path.join(BYID, ident)
+    return os.path.realpath(p) if os.path.exists(p) else None
+
+
+def in_system(path):
+    rc, out = run("lsblk", "-rno", "MOUNTPOINTS", path)
+    mps = set(out.split()) if rc == 0 else set()
+    return bool(mps & set(SYSTEM_MOUNTS)) or "[SWAP]" in mps
+
+
+# ---- settings ----
+
+def load_conf():
+    res = {}
+    try:
+        with open(CONF) as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                parts = line.split()
+                if len(parts) == 2 and re.match(r"^[A-Za-z0-9._:+-]{1,200}$", parts[0]) and parts[1].isdigit():
+                    res[parts[0]] = int(parts[1])
+    except OSError:
+        pass
+    return res
+
+
+def save_conf(conf, names=None):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    tmp = CONF + ".new"
+    with open(tmp, "w") as f:
+        f.write("# Managed by AouateOS (aouateos-spindown): drive ID, minutes idle before sleeping.\n")
+        for k in sorted(conf):
+            f.write("%s %d%s\n" % (k, conf[k], ("   # " + names[k]) if names and k in names else ""))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, CONF)
+
+
+# ---- drive commands ----
+
+def ata_code(minutes):
+    """hdparm -S value: 1..240 are 5-second steps, 241..251 are 30-minute steps."""
+    if minutes <= 20:
+        return max(1, round(minutes * 12))
+    return min(251, 240 + -(-minutes // 30))
+
+
+def power_state(d):
+    if d["kind"] == "ata":
+        rc, out = run("hdparm", "-C", d["path"], timeout=15)
+        m = re.search(r"drive state is:\s*(\S+)", out)
+        if not m:
+            return "unknown"
+        return "asleep" if m.group(1).startswith("standby") or m.group(1) == "sleeping" else "spinning"
+    rc, out = run("sdparm", "--command=ready", d["path"], timeout=15)
+    if rc == 0:
+        return "spinning"
+    low = out.lower()
+    return "asleep" if ("not ready" in low or "stopped" in low or "initializing command" in low) else "unknown"
+
+
+def sleep_now(d):
+    if d["kind"] == "ata":
+        rc, out = run("hdparm", "-y", d["path"])
+    else:
+        rc, out = run("sdparm", "--command=stop", d["path"])
+    return rc == 0, out.strip()
+
+
+def wake(d):
+    if d["kind"] == "ata":
+        rc, out = run("dd", "if=" + d["path"], "of=/dev/null", "bs=4096", "count=1", "iflag=direct", timeout=90)
+    else:
+        rc, out = run("sdparm", "--command=start", d["path"], timeout=90)
+    return rc == 0, out.strip()
+
+
+def set_ata_timer(d, minutes):
+    code = ata_code(minutes) if minutes else 0
+    rc, out = run("hdparm", "-S", str(code), d["path"])
+    return rc == 0
+
+
+# ---- commands ----
+
+def find(dev):
+    if not DEVRE.match(dev or ""):
+        die("give a whole drive such as /dev/sdb")
+    for d in drives():
+        if d["path"] == dev:
+            return d
+    die("%s isn't a hard drive this tool can manage (SSDs, NVMe and USB drives never need it)" % dev)
+
+
+def status():
+    conf = load_conf()
+    out = []
+    for d in drives():
+        ident = stable_id(d["path"])
+        out.append({"device": d["path"], "id": ident, "model": d["model"], "serial": d["serial"], "kind": d["kind"],
+                    "minutes": conf.get(ident, 0) if ident else 0, "state": power_state(d), "system": in_system(d["path"])})
+    return out
+
+
+def cmd_status(args):
+    st = status()
+    if "--json" in args:
+        print(json.dumps(st))
+        return 0
+    if not st:
+        print("No hard drives found.")
+    for s in st:
+        print("%-10s %-28s %-8s sleeps after %s  (%s)" % (s["device"], (s["model"] or "?")[:28], s["state"],
+              ("%d min" % s["minutes"]) if s["minutes"] else "never", "SATA" if s["kind"] == "ata" else "SAS"))
+    return 0
+
+
+def service_poke():
+    run("systemctl", "enable", "aouateos-spindown.service", timeout=20)
+    run("systemctl", "restart", "aouateos-spindown.service", timeout=30)
+
+
+def cmd_set(args):
+    if os.geteuid() != 0:
+        die("run this as root (sudo)")
+    if len(args) != 2 or not args[1].isdigit():
+        die("usage: aouateos-spindown set DEVICE MINUTES")
+    d, minutes = find(args[0]), int(args[1])
+    if not 5 <= minutes <= 600:
+        die("MINUTES must be between 5 and 600")
+    if in_system(d["path"]):
+        die("%s holds the operating system; it must stay awake" % d["path"])
+    ident = stable_id(d["path"])
+    if not ident:
+        die("%s has no permanent ID (no WWN or serial), so a setting for it couldn't be kept" % d["path"])
+    conf = load_conf()
+    conf[ident] = minutes
+    save_conf(conf, {ident: (d["model"] + " " + d["serial"]).strip()})
+    if d["kind"] == "ata":
+        if not set_ata_timer(d, minutes):
+            die("the drive didn't accept the sleep timer")
+    else:
+        if run("sdparm", "--command=ready", d["path"], timeout=15)[0] == 127:
+            die("sdparm isn't installed (sudo apt install sdparm)")
+    service_poke()
+    print("%s will sleep after %d minutes without use." % (d["path"], minutes))
+    return 0
+
+
+def cmd_clear(args):
+    if os.geteuid() != 0:
+        die("run this as root (sudo)")
+    if len(args) != 1:
+        die("usage: aouateos-spindown clear DEVICE")
+    d = find(args[0])
+    ident = stable_id(d["path"])
+    conf = load_conf()
+    if ident in conf:
+        del conf[ident]
+        save_conf(conf)
+    if d["kind"] == "ata":
+        set_ata_timer(d, 0)
+    service_poke()
+    print("%s will stay awake." % d["path"])
+    return 0
+
+
+def cmd_now(args):
+    if os.geteuid() != 0:
+        die("run this as root (sudo)")
+    if len(args) != 1:
+        die("usage: aouateos-spindown now DEVICE")
+    d = find(args[0])
+    if in_system(d["path"]):
+        die("%s holds the operating system" % d["path"])
+    ok, out = sleep_now(d)
+    if not ok:
+        die("the drive didn't go to sleep: " + out[:200])
+    print("%s is going to sleep. Use it, or press Wake, to spin it up again." % d["path"])
+    return 0
+
+
+def cmd_wake(args):
+    if os.geteuid() != 0:
+        die("run this as root (sudo)")
+    if len(args) != 1:
+        die("usage: aouateos-spindown wake DEVICE")
+    d = find(args[0])
+    ok, out = wake(d)
+    if not ok:
+        die("couldn't wake it: " + out[:200])
+    print("%s is awake." % d["path"])
+    return 0
+
+
+def cmd_apply(args):
+    """At boot: the timer inside SATA drives is forgotten when they lose power."""
+    conf = load_conf()
+    by_id = {}
+    for d in drives():
+        ident = stable_id(d["path"])
+        if ident:
+            by_id[ident] = d
+    for ident, minutes in conf.items():
+        d = by_id.get(ident)
+        if d and d["kind"] == "ata" and not in_system(d["path"]):
+            print("%s: sleep after %d minutes (%s)" % (d["path"], minutes, "ok" if set_ata_timer(d, minutes) else "refused"))
+    return 0
+
+
+def activity(path):
+    """Reads + writes completed, so any use of the drive changes it."""
+    try:
+        with open(os.path.join(SYSBLK, os.path.basename(path), "stat")) as f:
+            v = f.read().split()
+        return int(v[0]) + int(v[4]) + int(v[2]) + int(v[6])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def daemon_step(state, now):
+    """One look at the SAS drives; state keeps the last activity per drive. Returns messages."""
+    msgs = []
+    conf = load_conf()
+    seen = set()
+    for d in drives():
+        if d["kind"] != "scsi":
+            continue
+        ident = stable_id(d["path"])
+        minutes = conf.get(ident, 0) if ident else 0
+        if not minutes or in_system(d["path"]):
+            continue
+        seen.add(ident)
+        a = activity(d["path"])
+        if a is None:
+            continue
+        s = state.setdefault(ident, {"act": a, "since": now, "stopped": False})
+        if a != s["act"]:
+            if s["stopped"]:
+                msgs.append("%s woke up" % d["path"])
+            s.update(act=a, since=now, stopped=False)
+        elif not s["stopped"] and now - s["since"] >= minutes * 60:
+            ok, out = sleep_now(d)
+            msgs.append("%s idle for %d minutes: %s" % (d["path"], minutes, "stopped" if ok else "couldn't stop (" + out[:100] + ")"))
+            s["stopped"] = ok
+            if ok:
+                s["act"] = activity(d["path"]) or a  # our own command may count as activity
+            else:
+                s["since"] = now  # try again after another idle period
+    for k in list(state):
+        if k not in seen:
+            del state[k]
+    return msgs
+
+
+def cmd_daemon(args):
+    state = {}
+    print("watching SAS drives for idle time", flush=True)
+    while True:
+        for m in daemon_step(state, time.time()):
+            print(m, flush=True)
+        time.sleep(POLL)
+
+
+def main():
+    cmds = {"status": cmd_status, "set": cmd_set, "clear": cmd_clear, "now": cmd_now, "wake": cmd_wake,
+            "apply": cmd_apply, "daemon": cmd_daemon}
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+        print(__doc__.strip())
+        return 2
+    return cmds[sys.argv[1]](sys.argv[2:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
