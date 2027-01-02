@@ -27,13 +27,13 @@ svc; [ "$(runs)" = 1 ] && ok "first failure: tried" || no "first run: $(runs)"
 svc; [ "$(runs)" = 2 ] && ok "second boot retries once more straight away" || no "second: $(runs)"
 svc; [ "$(runs)" = 2 ] && ok "then it waits (an hour) instead of stalling every boot" || no "third: $(runs)"
 [ -s "$T/state/50-bad.failed" ] && ok "failure count is remembered" || no "no .failed file"
-INVOCATION_ID= bash "$T/runner" >/dev/null 2>&1; [ "$(runs)" = 3 ] && ok "running it by hand always tries" || no "manual: $(runs)"
+INVOCATION_ID='' bash "$T/runner" >/dev/null 2>&1; [ "$(runs)" = 3 ] && ok "running it by hand always tries" || no "manual: $(runs)"
 # After the wait the step runs again.
 echo "3 $(( $(date +%s) - 25000 ))" > "$T/state/50-bad.failed"
 svc; [ "$(runs)" = 4 ] && ok "after the wait it is tried again" || no "after wait: $(runs)"
 # A success clears the record.
 printf '#!/bin/bash\nexit 0\n' > "$T/steps/50-bad.sh"
-INVOCATION_ID= bash "$T/runner" >/dev/null 2>&1
+INVOCATION_ID='' bash "$T/runner" >/dev/null 2>&1
 [ -e "$T/state/50-bad.done" ] && [ ! -e "$T/state/50-bad.failed" ] && ok "success marks it done and forgets the failures" || no "success"
 [ "$fail" = 0 ] && echo "firstboot back-off: all good"
 exit $fail
