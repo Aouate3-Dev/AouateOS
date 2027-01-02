@@ -9,7 +9,8 @@ fb=${AOUATEOS_FB:-/dev/fb0}
 X11VNC=${AOUATEOS_X11VNC:-x11vnc}
 
 command -v "$X11VNC" >/dev/null 2>&1 || { echo "x11vnc is not installed (sudo apt install x11vnc)" >&2; exit 78; }
-"$X11VNC" -help 2>&1 | grep -q -- '-unixsockonly' || {
+# `-unixsock PATH -rfbport 0` = listen on the socket and on no TCP port at all (shown in x11vnc's own help).
+"$X11VNC" -help 2>&1 | grep -q -- '-rfbport 0' || {
     echo "this x11vnc can't listen on a private socket only; not sharing the screen over the network" >&2
     exit 78
 }
@@ -30,9 +31,9 @@ if [ "$mode" = x ]; then
         [ -n "$d" ] && break
         sleep 2
     done
-    exec "$X11VNC" -display ":$d" -auth guess -unixsockonly "$sock" -localhost -nopw -forever -shared \
+    exec "$X11VNC" -display ":$d" -auth guess -unixsock "$sock" -rfbport 0 -noipv6 -localhost -nopw -forever -shared \
         -xkb -xrandr -repeat -quiet
 else
     while [ ! -e "$fb" ]; do sleep 2; done
-    exec "$X11VNC" -rawfb console -pipeinput UINPUT -unixsockonly "$sock" -localhost -nopw -forever -shared -quiet
+    exec "$X11VNC" -rawfb console -pipeinput UINPUT -unixsock "$sock" -rfbport 0 -noipv6 -localhost -nopw -forever -shared -quiet
 fi

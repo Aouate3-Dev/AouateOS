@@ -13,7 +13,7 @@ no() { echo "  FAIL  $1"; fail=1; }
 mkdir -p "$T/bin" "$T/etc" "$T/x11" "$T/run" "$T/novnc"
 cat > "$T/bin/x11vnc" <<'EOF'
 #!/bin/sh
-if [ "$1" = "-help" ]; then echo "  -unixsock path"; [ -z "${NO_ONLY:-}" ] && echo "  -unixsockonly path"; exit 0; fi
+if [ "$1" = "-help" ]; then echo "  -unixsock str"; [ -z "${NO_ONLY:-}" ] && echo "   x11vnc -unixsock ~/s/mysock -rfbport 0 ..."; exit 0; fi
 echo "$@" > "$ARGS_OUT"
 EOF
 chmod +x "$T/bin/x11vnc"
@@ -25,16 +25,16 @@ AOUATEOS_SCREEN_MODE=x sh "$RUN" 2>"$T/err"
 a=$(cat "$ARGS_OUT" 2>/dev/null)
 case "$a" in *"-display :0 "*) ok "shares the lowest display (:0)";; *) no "display: $a";; esac
 case "$a" in *"-auth guess"*) ok "finds the login screen's or the user's X authority";; *) no "auth: $a";; esac
-case "$a" in *"-unixsockonly $T/run/s/screen.sock"*"-localhost"*) ok "private socket only, and localhost just in case";; *) no "socket: $a";; esac
+case "$a" in *"-unixsock $T/run/s/screen.sock -rfbport 0 "*"-localhost"*) ok "private socket, TCP port 0 (none), localhost just in case";; *) no "socket: $a";; esac
 case "$a" in *"-nopw"*) ok "no VNC password (the socket is root-only)";; *) no "nopw";; esac
 [ "$(stat -c %a "$T/run/s")" = 700 ] && ok "socket folder is private (umask 077)" || no "folder mode $(stat -c %a "$T/run/s")"
-case "$a" in *"-rfbport"*) no "must not pick a TCP port: $a";; *) ok "no TCP port option";; esac
+case "$a" in *"-rfbport 5"*|*"-rfbport 1"*) no "must not pick a TCP port: $a";; *) ok "no TCP port chosen";; esac
 
 # service runner: no desktop -> text console
 rm -f "$ARGS_OUT"
 AOUATEOS_SCREEN_MODE=console sh "$RUN" 2>/dev/null
 a=$(cat "$ARGS_OUT" 2>/dev/null)
-case "$a" in *"-rawfb console"*"-pipeinput UINPUT"*"-unixsockonly"*) ok "headless machine shares the text console";; *) no "console: $a";; esac
+case "$a" in *"-rawfb console"*"-pipeinput UINPUT"*"-unixsock "*"-rfbport 0"*) ok "headless machine shares the text console";; *) no "console: $a";; esac
 
 # refuses when this x11vnc can't do socket-only
 rm -f "$ARGS_OUT"
