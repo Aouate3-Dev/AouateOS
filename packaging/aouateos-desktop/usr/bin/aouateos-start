@@ -404,8 +404,10 @@ def run(argv):
             w.show_all()
             w.maximize()
             self.refresh()
-            if not os.path.exists("/etc/aouateos/touch-kit"):
-                self.entry.grab_focus()      # with a keyboard: just start typing; on a tablet the keyboard stays away until you tap search
+            # The search box must not start with the focus, or the on-screen keyboard pops up at once.
+            # Focus the Home button instead; with a real keyboard, typing still goes to the search box
+            # (see on_key), and tapping the box brings the touch keyboard up.
+            self.chips["Home"].grab_focus()
 
         def px(self, n):
             return max(1, round(n * self.scale))
