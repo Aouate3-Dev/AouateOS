@@ -1,0 +1,106 @@
+#!/bin/bash
+# aouateos-recovery: get back in when a setting locked you out. Meant for the console, or
+# for the root shell you get from the boot menu's "Advanced options -> recovery mode".
+#
+#   sudo aouateos-recovery                 a menu
+#   sudo aouateos-recovery network         set the LAN back to DHCP (no undo timer)
+#   sudo aouateos-recovery firewall        turn the internet-facing preset off and reload the rules
+#   sudo aouateos-recovery panel           restart the web panel and clear its sign-in lockouts
+#   sudo aouateos-recovery 2fa USER        turn off two-factor sign-in for USER (lost phone)
+#   sudo aouateos-recovery password USER   set USER's password
+#   sudo aouateos-recovery snapshots       list restore points
+#   sudo aouateos-recovery rollback ID     roll the system back (data is kept), then reboot
+#   sudo aouateos-recovery mounts          stop remembered data-drive mounts (the drives are not touched)
+#   sudo aouateos-recovery firstboot       run the first-boot steps again
+#   sudo aouateos-recovery support         make a support bundle
+#
+# Nothing here deletes your files or formats a drive.
+#
+# Test hooks: AOUATEOS_RECOVERY_BIN (directory that holds the other aouateos-* tools),
+# AOUATEOS_FSTAB, AOUATEOS_FWDIR.
+set -u
+BIN=${AOUATEOS_RECOVERY_BIN:-/usr/sbin}
+FSTAB=${AOUATEOS_FSTAB:-/etc/fstab}
+FWDIR=${AOUATEOS_FWDIR:-/etc/aouateos/firewall.d}
+
+[ "$(id -u)" -eq 0 ] || [ -n "${AOUATEOS_RECOVERY_BIN:-}" ] || { echo "run with sudo" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+
+do_network() {
+    "$BIN/aouateos-net" set dhcp || { say "The network tool failed; see: journalctl -u systemd-networkd"; return 1; }
+    say "The LAN is set to DHCP. Find the address with: aouateos-info"
+}
+do_firewall() {
+    "$BIN/aouateos-firewall" disable web-public >/dev/null 2>&1 || true
+    "$BIN/aouateos-firewall" apply || { say "The firewall rules did not load; see: aouateos-firewall check"; return 1; }
+    say "The internet-facing preset is off and the firewall is reloaded. Enabled presets: $(ls "$FWDIR" 2>/dev/null | sed 's/\.nft$//' | tr '\n' ' ')"
+}
+do_panel() {
+    systemctl restart aouateos-panel 2>&1 || { say "Could not restart the panel; see: journalctl -u aouateos-panel"; return 1; }
+    say "The web panel was restarted. Its sign-in lockouts are held in memory, so they are cleared too."
+}
+do_2fa() {
+    [ -n "${1:-}" ] || { say "usage: aouateos-recovery 2fa USER"; return 2; }
+    "$BIN/aouateos-2fa" reset "$1"
+}
+do_password() {
+    [ -n "${1:-}" ] || { say "usage: aouateos-recovery password USER"; return 2; }
+    id -- "$1" >/dev/null 2>&1 || { say "no such user: $1"; return 1; }
+    passwd -- "$1"
+}
+do_snapshots() { "$BIN/aouateos-snapshot" list; }
+do_rollback() {
+    [ -n "${1:-}" ] || { say "usage: aouateos-recovery rollback ID  (see: aouateos-recovery snapshots)"; return 2; }
+    "$BIN/aouateos-snapshot" rollback "$1" && say "Rolled back. Reboot now: systemctl reboot"
+}
+# Remembered mounts are the lines aouateos-disk tagged; comment them out so a missing or
+# renamed drive can never hold up boot. They stay in the file, and the drives are untouched.
+do_mounts() {
+    [ -f "$FSTAB" ] || { say "no $FSTAB"; return 1; }
+    n=$(grep -cE '^[[:space:]]*[^#[:space:]].*# aouateos-disk' "$FSTAB" 2>/dev/null); n=${n:-0}
+    [ "$n" -gt 0 ] || { say "No remembered data-drive mounts to turn off."; return 0; }
+    cp -p "$FSTAB" "$FSTAB.recovery-bak" || return 1
+    sed -i -E '/# aouateos-disk/ { /^[[:space:]]*#/! s/^/#recovery: / }' "$FSTAB"
+    say "Turned off $n remembered mount(s) (copy of the file: $FSTAB.recovery-bak). Drives were not touched."
+    say "Turn one back on by removing '#recovery: ' from its line, or mount it again on the Storage page."
+}
+do_firstboot() { "$BIN/aouateos-firstboot"; }
+do_support() { "$BIN/aouateos-support"; }
+
+menu() {
+    command -v whiptail >/dev/null 2>&1 || { say "whiptail is missing; use the commands in: aouateos-recovery --help"; exit 1; }
+    while :; do
+        c=$(whiptail --title "AouateOS recovery" --menu "Nothing here deletes files or formats a drive." 22 74 11 \
+            network   "Set the LAN back to DHCP" \
+            firewall  "Turn off the internet-facing preset, reload rules" \
+            panel     "Restart the web panel, clear sign-in lockouts" \
+            2fa       "Turn off two-factor sign-in for a user" \
+            password  "Set a user's password" \
+            snapshots "List restore points" \
+            rollback  "Roll the system back to a restore point" \
+            mounts    "Stop remembered data-drive mounts" \
+            firstboot "Run the first-boot steps again" \
+            support   "Make a support bundle" \
+            quit      "Leave" 3>&1 1>&2 2>&3) || return 0
+        case "$c" in
+        quit) return 0 ;;
+        2fa|password)
+            u=$(whiptail --inputbox "User name:" 8 50 "" 3>&1 1>&2 2>&3) || continue
+            "do_$c" "$u" ;;
+        rollback)
+            do_snapshots
+            i=$(whiptail --inputbox "Restore point ID (first column above):" 8 60 "" 3>&1 1>&2 2>&3) || continue
+            whiptail --yesno "Roll the system back to $i? Your data is kept; a reboot follows." 8 60 && do_rollback "$i" ;;
+        *) "do_$c" ;;
+        esac
+        printf '\nPress Enter for the menu. '; read -r _
+    done
+}
+
+case "${1:-menu}" in
+menu) menu ;;
+network|firewall|panel|snapshots|mounts|firstboot|support) "do_$1" ;;
+2fa|password|rollback) shift_cmd=$1; shift; "do_$shift_cmd" "$@" ;;
+-h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+*) echo "unknown command: $1 (see --help)" >&2; exit 2 ;;
+esac

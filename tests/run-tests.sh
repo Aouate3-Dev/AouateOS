@@ -155,6 +155,7 @@ if out=$(timeout 60 tests/firstboot-test.sh 2>&1); then pass "first-boot back-of
 if out=$(timeout 60 tests/screen-test.sh 2>&1); then pass "remote screen (KVM in the browser)"; else bad "remote screen: $out"; fi
 if out=$(timeout 120 tests/disk-test.sh 2>&1); then pass "disks: mount, format, rescan"; else bad "disks: $out"; fi
 if out=$(timeout 120 tests/support-test.sh 2>&1); then pass "support bundle (secrets blanked, last five kept)"; else bad "support bundle: $out"; fi
+if out=$(timeout 60 tests/recovery-test.sh 2>&1); then pass "recovery tool (network, firewall, panel, 2FA, rollback, mounts)"; else bad "recovery tool: $out"; fi
 if out=$(timeout 60 tests/smartd-test.sh 2>&1); then pass "drive monitoring setup (smartd)"; else bad "smartd: $out"; fi
 if out=$(timeout 120 python3 -I tests/spindown-test.py 2>&1); then pass "drive spin-down (SATA timer, SAS idle watcher)"; else bad "spin-down: $out"; fi
 if out=$(timeout 90 tests/net-team-test.sh 2>&1); then pass "NIC teaming (bond under br0, undo)"; else bad "NIC teaming: $out"; fi

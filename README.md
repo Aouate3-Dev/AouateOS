@@ -349,6 +349,18 @@ failed services, the AouateOS journal, this boot's warnings, first-boot and upda
 and it is plain text, so you can read it before you send it. The last five are kept in
 `/var/lib/aouateos/support` (root only).
 
+## Recovery mode
+
+If a setting locked you out (a wrong IP address, a firewall change, a lost 2FA phone, a data drive that is
+gone and stalls boot), use the **console**: at the boot menu choose **Advanced options → recovery mode** (or
+sign in on the screen or serial port) and run `sudo aouateos-recovery`. It is a plain menu, not a web page,
+because the web panel may be exactly what you cannot reach. It can set the LAN back to DHCP, turn the
+internet-facing firewall preset off and reload the rules, restart the panel (clearing sign-in lockouts), turn
+off 2FA for a user, set a password, list restore points and roll back (your data is kept), switch off
+remembered data-drive mounts (commented out in `/etc/fstab`, the drives are not touched), re-run the first-boot
+steps and make a support bundle. Each action is also a command, e.g. `sudo aouateos-recovery network`.
+Nothing in it deletes files or formats a drive.
+
 ## The "Not secure" browser warning
 
 The panel makes its own small certificate authority the first time it starts (or after this update), and
