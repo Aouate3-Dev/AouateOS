@@ -100,5 +100,9 @@ E disable
 E auto; [ "$(get xfce4-panel:/plugins/plugin-3)" = applicationsmenu ] && ok "auto respects an earlier 'off'" || no "auto after off"
 rm -f "$T/home/aouateos/start-tiles.off"; E auto
 [ "$(get xfce4-panel:/plugins/plugin-3)" = launcher ] && ok "auto switches it on the first time" || no "auto first time"
+# In PyGObject a method called do_<name> overrides the GApplication hook of that name: a "do_shutdown"
+# used to run (and ask "Shut down now?") whenever the menu quit. Only do_activate may be named that way.
+extra=$(grep -oE '^ +def do_[a-z_]+' "$ROOT/packaging/aouateos-desktop/usr/bin/aouateos-start" | grep -v 'do_activate' || true)
+[ -z "$extra" ] && ok "no method is named like a GApplication hook (do_shutdown, do_startup ...)" || no "hook-named methods: $extra"
 for f in aouateos-start.desktop aouateos-start-settings.desktop; do [ -f "$ROOT/packaging/aouateos-desktop/usr/share/applications/$f" ] || no "missing $f"; done
 exit $fail

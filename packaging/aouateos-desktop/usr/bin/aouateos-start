@@ -480,7 +480,7 @@ def run(argv):
             self.trace("power button tapped")
             pop = Gtk.Popover(relative_to=btn)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(6), margin=self.px(10))
-            for label, fn in (("Sleep", self.do_sleep), ("Restart", self.do_restart), ("Shut down", self.do_shutdown), ("Log out", self.do_logout)):
+            for label, fn in (("Sleep", self.power_sleep), ("Restart", self.power_restart), ("Shut down", self.power_shutdown), ("Log out", self.power_logout)):
                 b = Gtk.Button(label=label)
                 b.get_style_context().add_class("power")
                 b.connect("clicked", lambda _b, f=fn, p=pop: (p.popdown(), GLib.idle_add(f)))
@@ -677,19 +677,19 @@ def run(argv):
             d.destroy()
             return ok
 
-        def do_sleep(self):
+        def power_sleep(self):
             self.close()
             subprocess.Popen(["systemctl", "suspend"])
 
-        def do_restart(self):
+        def power_restart(self):
             if self.confirm("Restart now?"):
                 subprocess.Popen(["systemctl", "reboot"])
 
-        def do_shutdown(self):
+        def power_shutdown(self):
             if self.confirm("Shut down now?"):
                 subprocess.Popen(["systemctl", "poweroff"])
 
-        def do_logout(self):
+        def power_logout(self):
             if not self.confirm("Log out?"):
                 return
             if shutil.which("xfce4-session-logout"):
