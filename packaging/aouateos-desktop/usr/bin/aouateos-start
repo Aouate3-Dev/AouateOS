@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import sys
 from string import Template
 
@@ -423,6 +424,7 @@ def run(argv):
             """Sleep/Restart/Shut down/Log out only on a real press that began on that very button;
             a click that got routed here from somewhere else is ignored."""
             armed, self.armed = self.armed, None
+            self.trace("power button clicked, pressed on it: %s" % bool(armed and armed[0] is btn))
             if not armed or armed[0] is not btn or GLib.get_monotonic_time() - armed[1] > 3000000:
                 return
             fn()
@@ -598,7 +600,18 @@ def run(argv):
             subprocess.Popen([sys.argv[0], "settings"])
             self.close()
 
+        def trace(self, what):
+            """One line per prompt or power action, so 'who asked?' can be answered afterwards."""
+            try:
+                d = os.path.expanduser("~/.cache/aouateos")
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, "start.log"), "a") as fh:
+                    fh.write(time.strftime("%H:%M:%S ") + what + "\n")
+            except OSError:
+                pass
+
         def confirm(self, text):
+            self.trace("prompt: " + text)
             d = Gtk.MessageDialog(transient_for=self.win, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL, text=text)
             ok = d.run() == Gtk.ResponseType.OK
             d.destroy()
