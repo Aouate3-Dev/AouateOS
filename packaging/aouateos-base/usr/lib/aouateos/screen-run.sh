@@ -31,9 +31,9 @@ if [ "$mode" = x ]; then
         [ -n "$d" ] && break
         sleep 2
     done
-    exec "$X11VNC" -display ":$d" -auth guess -unixsock "$sock" -rfbport 0 -noipv6 -localhost -nopw -forever -shared \
+    exec "$X11VNC" -display ":$d" -auth guess -unixsock "$sock" -rfbport 0 -noipv6 -nopw -forever -shared \
         -xkb -xrandr -repeat -quiet
 else
     while [ ! -e "$fb" ]; do sleep 2; done
-    exec "$X11VNC" -rawfb console -pipeinput UINPUT -unixsock "$sock" -rfbport 0 -noipv6 -localhost -nopw -forever -shared -quiet
+    exec "$X11VNC" -rawfb console -pipeinput UINPUT -unixsock "$sock" -rfbport 0 -noipv6 -nopw -forever -shared -quiet
 fi

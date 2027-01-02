@@ -55,9 +55,23 @@ for step in "$STEPS"/*.sh; do
     [ -e "$step" ] || continue
     name=$(basename "$step" .sh)
     [ -e "$STATE/$name.done" ] && continue
+    # A step that keeps failing must not hold up every boot (some take minutes before they give up).
+    # When started by systemd it waits longer after each failure: 1 hour, 6 hours, then a day. Running
+    # aouateos-firstboot by hand always tries everything.
+    if [ -n "${INVOCATION_ID:-}" ] && [ -z "${AOUATEOS_FIRSTBOOT_FORCE:-}" ] && [ -s "$STATE/$name.failed" ]; then
+        read -r count last < "$STATE/$name.failed" || true
+        count=${count:-1}; last=${last:-0}
+        case "$count" in 1) wait=0;; 2) wait=3600;; 3) wait=21600;; *) wait=86400;; esac
+        if [ $(( $(date +%s) - last )) -lt "$wait" ]; then
+            echo "== $(date -Is) skipping $name (failed $count time(s); trying again later, or run: sudo aouateos-firstboot)"
+            failed=1
+            continue
+        fi
+    fi
     echo "== $(date -Is) running $name"
     bash "$step"; rc=$?
     if [ "$rc" = 0 ]; then
+        rm -f "$STATE/$name.failed"
         touch "$STATE/$name.done"
         echo "== $(date -Is) $name OK"
     elif [ "$rc" = 75 ]; then
@@ -65,7 +79,9 @@ for step in "$STEPS"/*.sh; do
         echo "== $(date -Is) $name deferred (needs the internet)"
         deferred=1
     else
-        echo "!! $(date -Is) $name FAILED (will retry next boot)"
+        echo "!! $(date -Is) $name FAILED (will retry later)"
+        read -r count _ < "$STATE/$name.failed" 2>/dev/null || true
+        echo "$(( ${count:-0} + 1 )) $(date +%s)" > "$STATE/$name.failed"
         failed=1
         /usr/sbin/aouateos-notify -p high "First-boot step failed" \
             "$name failed on $(hostname); see /var/log/aouateos-firstboot.log" || true
