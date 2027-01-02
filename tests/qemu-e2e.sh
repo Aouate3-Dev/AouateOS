@@ -206,7 +206,7 @@ fails=0
 check() {
     local name=$1; shift
     # Run the whole command line as root through one quoted sh -c.
-    if sudo_vm "sh -c $(printf '%q' "$*")" >>"$OUT/checks.log" 2>&1; then log "  PASS  $name"; else log "  FAIL  $name"; fails=$((fails + 1)); fi
+    if sudo_vm "sh -c $(printf '%q' "$*")" >>"$OUT/checks.log" 2>&1; then log "  PASS  $name"; else log "  FAIL  $name"; fails=$((fails + 1)); tail -n 12 "$OUT/checks.log" | sed 's/^/      | /' >&2; fi
 }
 # Steps that need the internet are deferred on an offline install (checked once online).
 online_check() { [ "$PROFILE" = offline ] || check "$@"; }
@@ -225,7 +225,7 @@ online_check "Pi-hole resolves DNS"         "ip=\$(ip -4 -o addr show br0 | awk 
 online_check "Pi-hole admin on 8443"        "curl -fsSk -m 10 -o /dev/null https://127.0.0.1:8443/admin/"
 check "Remote screen: tool and service installed" "aouateos-screen status >/dev/null && systemctl cat aouateos-screen.service >/dev/null"
 if [ "$PROFILE" = desktop ]; then
-    check "Remote screen: shares on a private socket, no network port" "command -v x11vnc && aouateos-screen on >/dev/null && for i in \$(seq 1 40); do test -S /run/aouateos-screen/screen.sock && break; sleep 1; done; test -S /run/aouateos-screen/screen.sock && test \"\$(stat -c %a /run/aouateos-screen)\" = 700 && ! ss -ltn | grep -q ':59[0-9][0-9]'; rc=\$?; journalctl -u aouateos-screen --no-pager -n 20 >&2; exit \$rc"
+    check "Remote screen: shares on a private socket, no network port" "command -v x11vnc >/dev/null || { echo 'x11vnc missing' >&2; exit 1; }; aouateos-screen on >&2; for i in \$(seq 1 40); do test -S /run/aouateos-screen/screen.sock && break; sleep 1; done; rc=0; test -S /run/aouateos-screen/screen.sock || { echo 'no socket' >&2; rc=1; }; m=\$(stat -c %a /run/aouateos-screen 2>&1); test \"\$m\" = 700 || { echo \"dir mode: \$m\" >&2; rc=1; }; if ss -ltn | grep ':59[0-9][0-9]'; then echo 'TCP port 59xx is listening' >&2; rc=1; fi; test \$rc = 0 || journalctl -u aouateos-screen --no-pager -n 20 >&2; exit \$rc"
     check "Remote screen: the socket speaks VNC" "python3 -c \"import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect('/run/aouateos-screen/screen.sock'); assert s.recv(12).startswith(b'RFB 003.')\""
     check "Remote screen: turns off again" "aouateos-screen off >/dev/null && ! test -e /etc/aouateos/screen-enabled && sleep 2 && ! systemctl is-active aouateos-screen"
 fi
