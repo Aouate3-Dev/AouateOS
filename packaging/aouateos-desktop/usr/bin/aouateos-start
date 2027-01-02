@@ -307,7 +307,7 @@ def run(argv):
 
         def do_activate(self):
             if self.win is not None:              # already open: the Start button closes it
-                self.quit()
+                self.close()
                 return
             self.build()
 
@@ -358,7 +358,7 @@ def run(argv):
             self.entry.connect("search-changed", lambda _e: self.refresh())
             self.entry.connect("activate", self.on_enter)
             top.pack_start(self.entry, True, True, 0)
-            for label, fn in (("\u2328", self.toggle_keyboard), ("\u2699", self.open_settings), ("\u2715", lambda: self.quit())):
+            for label, fn in (("\u2328", self.toggle_keyboard), ("\u2699", self.open_settings), ("\u2715", self.close)):
                 b = Gtk.Button(label=label)
                 b.get_style_context().add_class("icon")
                 b.connect("clicked", lambda _b, f=fn: f())
@@ -411,6 +411,14 @@ def run(argv):
 
         def px(self, n):
             return max(1, round(n * self.scale))
+
+        def close(self):
+            """Gone at once. Exiting takes a moment, and a second tap meant for 'close' would otherwise
+            land on whatever is under the menu (the panel's buttons)."""
+            if self.win is not None:
+                self.win.hide()
+                Gdk.flush()
+            self.quit()
 
         def paint(self, widget, cr):
             c = Gdk.RGBA()
@@ -552,7 +560,7 @@ def run(argv):
                 self.note.set_text(f"Could not start {app['name']}: {e.message}")
                 return
             self.remember(app)
-            self.quit()
+            self.close()
 
         def launch_action(self, app, action):
             try:
@@ -562,7 +570,7 @@ def run(argv):
                 self.note.set_text(f"Could not start that: {e}")
                 return
             self.remember(app)
-            self.quit()
+            self.close()
 
         def toggle_keyboard(self):
             osk = shutil.which("aouateos-osk")
@@ -573,7 +581,7 @@ def run(argv):
 
         def open_settings(self):
             subprocess.Popen([sys.argv[0], "settings"])
-            self.quit()
+            self.close()
 
         def confirm(self, text):
             d = Gtk.MessageDialog(transient_for=self.win, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL, text=text)
@@ -582,7 +590,7 @@ def run(argv):
             return ok
 
         def do_sleep(self):
-            self.quit()
+            self.close()
             subprocess.Popen(["systemctl", "suspend"])
 
         def do_restart(self):
@@ -607,7 +615,7 @@ def run(argv):
                 if self.entry.get_text():
                     self.entry.set_text("")
                 else:
-                    self.quit()
+                    self.close()
                 return True
             ch = ev.string
             if ch and ch.isprintable() and not self.entry.has_focus() and not (ev.state & Gdk.ModifierType.CONTROL_MASK):
