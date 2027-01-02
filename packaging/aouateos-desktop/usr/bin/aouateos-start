@@ -307,8 +307,18 @@ def run(argv):
             self.win = None
 
         def do_activate(self):
-            if self.win is not None:              # already open: the Start button closes it
+            if self.win is not None and self.win.get_visible():   # already open: the Start button closes it
                 self.close()
+                return
+            if self.win is not None:               # left over from a close that didn't finish: start clean
+                old, self.win = self.win, None
+                self.hold()                         # keep the app alive while its only window is swapped
+                try:
+                    old.destroy()
+                except Exception:
+                    pass
+                self.build()
+                self.release()
                 return
             self.build()
 
@@ -343,7 +353,7 @@ def run(argv):
                 self.composited = True
             w.connect("draw", self.paint)
             w.connect("key-press-event", self.on_key)
-            w.connect("destroy", lambda *_: self.quit())
+            w.connect("destroy", lambda w_, *_: self.quit() if w_ is self.win else None)
             try:
                 mon = Gdk.Display.get_default().get_primary_monitor() or Gdk.Display.get_default().get_monitor(0)
                 wa = mon.get_workarea()
