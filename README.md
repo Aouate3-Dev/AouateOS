@@ -267,6 +267,24 @@ TLS only, LAN-only firewall preset, no root logins, and only members of the
 `rdp-users` group (admins are added automatically). For access from outside
 your home use a VPN; don't forward 3389 on your router.
 
+## Remote screen (a KVM in the browser)
+
+See and control this computer's own screen from the web panel: the login screen, the desktop, the mouse and
+the keyboard, from any device with a browser. Turn it on under **Screen** in the panel, or in the
+**Remote screen** settings window on the machine (or `sudo aouateos-screen on`), then press **Open the
+screen**. It reconnects by itself when you log in or out, when the login screen restarts, and when the
+tablet rotates. Machines without a desktop share their text console instead.
+
+How it is kept safe:
+- x11vnc shares the screen on a private Unix socket that only root can open. **No network port is ever
+  opened**; if the installed x11vnc can't do that, the service refuses to start.
+- The only way in is through the panel: you must be signed in (with two-step sign-in if you set it up) and
+  confirm your password again, and every use is written to the audit log.
+- It is **off by default**. While it is on, anyone who gets into the panel can take over the screen, so keep
+  two-step sign-in on. Up to three people can watch at once.
+
+Virtual machines already have their own console under Virtual machines.
+
 ## Touchscreens
 
 Picked automatically in the installer when a touchscreen is detected (or tick

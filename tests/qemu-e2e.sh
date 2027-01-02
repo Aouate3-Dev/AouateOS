@@ -223,6 +223,12 @@ online_check "Plex answers on 32400"        "curl -fsS -m 10 http://127.0.0.1:32
 online_check "Pi-hole running"              "systemctl is-active pihole"
 online_check "Pi-hole resolves DNS"         "ip=\$(ip -4 -o addr show br0 | awk '{split(\$4,a,\"/\");print a[1]}'); podman exec pihole dig +short +time=5 @\$ip example.com | grep -q ."
 online_check "Pi-hole admin on 8443"        "curl -fsSk -m 10 -o /dev/null https://127.0.0.1:8443/admin/"
+check "Remote screen: tool and service installed" "aouateos-screen status >/dev/null && systemctl cat aouateos-screen.service >/dev/null"
+if [ "$PROFILE" = desktop ]; then
+    check "Remote screen: shares on a private socket, no network port" "command -v x11vnc && aouateos-screen on >/dev/null && for i in \$(seq 1 40); do test -S /run/aouateos-screen/screen.sock && break; sleep 1; done; test -S /run/aouateos-screen/screen.sock && test \"\$(stat -c %a /run/aouateos-screen)\" = 700 && ! ss -ltn | grep -q ':59[0-9][0-9]'; rc=\$?; journalctl -u aouateos-screen --no-pager -n 20 >&2; exit \$rc"
+    check "Remote screen: the socket speaks VNC" "python3 -c \"import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect('/run/aouateos-screen/screen.sock'); assert s.recv(12).startswith(b'RFB 003.')\""
+    check "Remote screen: turns off again" "aouateos-screen off >/dev/null && ! test -e /etc/aouateos/screen-enabled && sleep 2 && ! systemctl is-active aouateos-screen"
+fi
 check "Power button tune installed" "python3 /usr/lib/aouateos/powertune.py --selftest >/dev/null && systemctl cat aouateos-powertune.service >/dev/null"
 check "Web panel running"           "systemctl is-active aouateos-panel"
 check "Web panel serves HTTPS"       "curl -fsSk -m 10 https://127.0.0.1/ | grep -q AouateOS"

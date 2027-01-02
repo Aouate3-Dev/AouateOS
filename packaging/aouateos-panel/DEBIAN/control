@@ -5,7 +5,7 @@ Maintainer: Chris Aouate <chris.aouate@outlook.com>
 Section: admin
 Priority: optional
 Depends: aouateos-base (= @VERSION@), systemd, libjs-xterm
-Recommends: aouateos-nas (= @VERSION@)
+Recommends: aouateos-nas (= @VERSION@), novnc, x11vnc
 Description: AouateOS web admin panel
  A single static HTTPS web panel (Go, standard library only) for
  managing disks, SMB shares, virtual machines, containers, apps,

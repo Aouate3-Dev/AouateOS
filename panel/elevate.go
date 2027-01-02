@@ -17,7 +17,7 @@ var elevationExempt = map[string]bool{
 }
 
 // Read-only requests that still hand out control or secrets.
-var elevationSensitiveGET = []string{"/api/fm", "/api/terminal", "/api/vms/console/", "/api/files"}
+var elevationSensitiveGET = []string{"/api/fm", "/api/terminal", "/api/vms/console/", "/api/files", "/api/screen/ws"}
 
 func (s *Server) needsElevation(r *http.Request) bool {
 	if !s.elevation || elevationExempt[r.URL.Path] {

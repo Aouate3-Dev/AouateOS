@@ -151,6 +151,7 @@ if out=$(timeout 60 tests/tailscale-test.sh 2>&1); then pass "tailscale sign-in 
 if out=$(timeout 90 tests/pin-test.sh 2>&1); then pass "login PIN"; else bad "login PIN: $out"; fi
 if out=$(timeout 60 tests/start-test.sh 2>&1); then pass "tile Start menu"; else bad "tile Start menu: $out"; fi
 if out=$(timeout 60 tests/rfid-test.sh 2>&1); then pass "RFID reading, writing and copying"; else bad "RFID: $out"; fi
+if out=$(timeout 60 tests/screen-test.sh 2>&1); then pass "remote screen (KVM in the browser)"; else bad "remote screen: $out"; fi
 if out=$(timeout 60 tests/apparmor-test.sh 2>&1); then pass "AppArmor profiles"; else bad "AppArmor profiles: $out"; fi
 if out=$(timeout 60 tests/greeter-test.sh 2>&1); then pass "PIN login screen"; else bad "PIN login screen: $out"; fi
 if out=$(timeout 30 tests/early-kms-test.sh 2>&1); then pass "early screen driver"; else bad "early screen driver: $out"; fi

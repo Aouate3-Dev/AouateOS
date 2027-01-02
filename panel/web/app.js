@@ -68,6 +68,7 @@ const ICONS = {
   wol: "M12 3v9|M6.4 6.4a8 8 0 1 0 11.2 0",
   schedule: "M12 7v5l3 2|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
   terminal: "M4 5h16v14H4z|M7 9l3 3-3 3|M12 15h5",
+  screen: "M3 4h18v12H3z|M8 20h8|M12 16v4",
   security: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z|M9 12l2 2 4-4",
   snapshots: "M12 8v5l3 2|M3.5 12a8.5 8.5 0 1 0 2.5-6|M3 4v4h4",
   streaming: "M5 12a7 7 0 0 1 14 0|M8.5 12a3.5 3.5 0 0 1 7 0|M12 12h.01|M4 20h16",
@@ -294,7 +295,7 @@ function showLogin(msg) {
 const NAV = [
   ["dashboard", "Dashboard"], ["history", "History"], ["--", "Storage"], ["storage", "Disks"], ["shares", "Shares"], ["files", "Files"], ["fm", "File manager"], ["links", "Share links"],
   ["--", "Compute"], ["vms", "Virtual machines"], ["containers", "Containers"], ["apps", "Apps"], ["tools", "Toolkits"], ["streaming", "Game streaming"],
-  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["kernel", "Kernel"], ["sources", "Software sources"], ["backups", "Backups"], ["cbackups", "Computer backups"], ["logs", "Logs"],
+  ["--", "System"], ["services", "Services"], ["network", "Network"], ["names", "Web names"], ["remote", "Remote access"], ["ups", "UPS"], ["wol", "Wake-on-LAN"], ["schedule", "Scheduled tasks"], ["terminal", "Terminal"], ["screen", "Screen"], ["settings", "Settings"], ["notifications", "Alerts"], ["security", "Security"], ["snapshots", "Snapshots"], ["firewall", "Firewall"], ["updates", "Updates"], ["kernel", "Kernel"], ["sources", "Software sources"], ["backups", "Backups"], ["cbackups", "Computer backups"], ["logs", "Logs"],
 ];
 
 function shell() {
@@ -1172,6 +1173,28 @@ PAGES.terminal = el => {
   };
   load();
   return stop;
+};
+
+PAGES.screen = el => {
+  const load = async () => {
+    const d = await api("/api/screen");
+    const openIt = async () => {
+      if (!(await ensureElevated())) { toast("Unlock with your password to open the screen.", true); return; }
+      window.open("/novnc/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=api/screen/ws", "_blank", "noopener");
+    };
+    let note = null;
+    if (!d.server) note = "The screen-sharing program isn't installed yet (package x11vnc). Run: sudo apt install x11vnc";
+    else if (!d.viewer) note = "The browser viewer isn't installed yet (package novnc). Run: sudo apt install novnc";
+    else if (d.enabled && !d.sharing) note = "Turned on, but nothing is being shared yet. It starts once the login screen or desktop is up; give it a few seconds, then reload this page.";
+    put(el, h("h1", null, "Screen"), h("p", { class: "sub" }, "See and control this computer's own screen from your browser, like a KVM: the login screen, the desktop, the mouse and the keyboard. It is not reachable any other way: there is no extra network port, only this panel."),
+      note ? h("div", { class: "banner" }, note) : null,
+      h("div", { class: "card" }, h("div", { class: "toolbar" },
+        h("div", { class: "grow" }, h("strong", null, "Remote screen is "), badge(d.enabled ? "on" : "off", d.enabled ? "ok" : "warn"), d.enabled && d.viewers ? h("span", { class: "muted" }, ` (${d.viewers} watching)`) : null),
+        h("button", { class: d.enabled ? "" : "primary", onclick: async () => { await act(() => api("/api/screen", { enabled: !d.enabled }), d.enabled ? "Turned off" : "Turned on"); setTimeout(load, 1500); } }, d.enabled ? "Turn off" : "Turn on")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "Anyone who can sign in to this panel and knows the password can take over the screen while this is on, so keep two-step sign-in enabled. Each time someone opens it, it is written to the audit log.")),
+      d.enabled ? [h("div", { class: "gap" }), h("div", { class: "row wrap" }, h("button", { class: "primary", onclick: openIt, disabled: !d.sharing }, "Open the screen"))] : null);
+  };
+  load();
 };
 
 PAGES.kernel = el => {

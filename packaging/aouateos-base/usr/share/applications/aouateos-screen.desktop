@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Remote screen
+Comment=See and control this screen from a web browser, like a KVM
+Exec=/usr/sbin/aouateos-screen gui
+Icon=video-display
+Terminal=false
+Categories=Settings;System;

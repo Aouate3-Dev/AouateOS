@@ -151,6 +151,12 @@ if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s pcscd >/dev/null 2>&1; th
         || echo "couldn't install python3-pyscard (RFID window); try again later"
 fi
 
+# The Screen page of the web panel (see and control the screen from a browser) needs x11vnc and noVNC.
+if dpkg -s aouateos-panel >/dev/null 2>&1; then
+    apt-get install -y -q --no-install-recommends x11vnc novnc >/dev/null 2>&1 \
+        || echo "couldn't install x11vnc/novnc (Screen page); try again later"
+fi
+
 # Login screen with a tile per account (LightDM desktops).
 if dpkg -s aouateos-desktop >/dev/null 2>&1 && dpkg -s lightdm >/dev/null 2>&1; then
     say "Login screen"

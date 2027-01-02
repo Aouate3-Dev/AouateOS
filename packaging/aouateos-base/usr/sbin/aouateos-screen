@@ -1,0 +1,184 @@
+#!/usr/bin/python3
+"""aouateos-screen: see and control this computer's own screen from the web panel, like a KVM.
+
+  aouateos-screen status [--json]   is it on, and is the screen being shared
+  aouateos-screen on                turn it on (starts now and at every boot)
+  aouateos-screen off               turn it off
+  aouateos-screen gui               the settings window (also in the menu)
+
+The screen (the login screen too) is shared by x11vnc on a private socket that only root can
+open: no network port is ever opened. The web panel relays it to your browser after you sign in
+and confirm your password. On a machine without a desktop, the text console is shared instead."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+ETC = os.environ.get("AOUATEOS_SCREEN_ETC", "/etc/aouateos")
+SOCK = os.environ.get("AOUATEOS_SCREEN_SOCK", "/run/aouateos-screen/screen.sock")
+NOVNC = os.environ.get("AOUATEOS_SCREEN_NOVNC", "/usr/share/novnc")
+NOSYSTEMD = os.environ.get("AOUATEOS_SCREEN_NOSYSTEMD") == "1"
+UNIT = "aouateos-screen.service"
+
+
+def flag():
+    return os.path.join(ETC, "screen-enabled")
+
+
+def enabled():
+    return os.path.exists(flag())
+
+
+def systemctl(*args):
+    if NOSYSTEMD:
+        return 0, ""
+    r = subprocess.run(["systemctl", *args], capture_output=True, text=True, check=False)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def status():
+    active = systemctl("is-active", UNIT)[1].strip() == "active" if not NOSYSTEMD else False
+    return {
+        "enabled": enabled(),
+        "active": active,
+        "sharing": os.path.exists(SOCK),
+        "server": shutil.which("x11vnc") is not None,
+        "viewer": os.path.isdir(NOVNC),
+    }
+
+
+def status_text(st):
+    if not st["server"]:
+        return "not installed (needs the x11vnc package)"
+    if not st["enabled"]:
+        return "off"
+    if st["sharing"]:
+        return "on, sharing the screen"
+    return "on, waiting for a screen to share"
+
+
+def turn_on():
+    if not shutil.which("x11vnc"):
+        return False, "The screen-sharing program isn't installed. Run: sudo apt install x11vnc novnc"
+    os.makedirs(ETC, exist_ok=True)
+    with open(flag(), "w") as fh:
+        fh.write("on\n")
+    rc, out = systemctl("enable", "--now", UNIT)
+    if rc != 0:
+        return False, out or "Could not start the service."
+    return True, ""
+
+
+def turn_off():
+    try:
+        os.remove(flag())
+    except FileNotFoundError:
+        pass
+    systemctl("disable", "--now", UNIT)
+    return True, ""
+
+
+def addresses():
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, check=False).stdout.split()
+    except OSError:
+        out = []
+    return [a for a in out if ":" not in a][:3]
+
+
+def gui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+
+    win = Gtk.Window(title="Remote screen")
+    win.set_default_size(560, 320)
+    win.set_border_width(16)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    win.add(box)
+    box.pack_start(Gtk.Label(label="See and control this computer's screen from a web browser, like a KVM (login screen included).", xalign=0, wrap=True), False, False, 0)
+    state = Gtk.Label(xalign=0)
+    box.pack_start(state, False, False, 0)
+    how = Gtk.Label(xalign=0, wrap=True, selectable=True)
+    box.pack_start(how, False, False, 0)
+    msg = Gtk.Label(xalign=0, wrap=True)
+    box.pack_start(msg, False, False, 0)
+    warn = Gtk.Label(xalign=0, wrap=True, label="Anyone who can sign in to the web panel and knows the password can take over the screen while this is on. Keep two-step sign-in enabled there. Each use is written to the panel's audit log.")
+    box.pack_start(warn, False, False, 0)
+    bar = Gtk.Box(spacing=8)
+    toggle = Gtk.Button()
+    open_panel = Gtk.Button(label="Open the web panel")
+    close = Gtk.Button(label="Close")
+    bar.pack_start(toggle, False, False, 0)
+    bar.pack_start(open_panel, False, False, 0)
+    bar.pack_end(close, False, False, 0)
+    box.pack_end(bar, False, False, 0)
+
+    def privileged(arg):
+        cmd = [os.path.abspath(sys.argv[0]), arg]
+        if os.geteuid() != 0:
+            cmd = ["pkexec"] + cmd
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()
+
+    def refresh():
+        st = status()
+        state.set_markup(f"<b>Remote screen:</b> {GLib.markup_escape_text(status_text(st))}")
+        toggle.set_label("Turn off" if st["enabled"] else "Turn on")
+        toggle.set_sensitive(st["server"])
+        ips = addresses()
+        if st["enabled"]:
+            where = " or ".join(f"https://{a}/" for a in ips) or "https://<this computer>/"
+            how.set_text(f"From another device: open {where}, sign in, choose Screen in the menu, and press “Open the screen”.")
+        else:
+            how.set_text("")
+        return True
+
+    def on_toggle(_b):
+        ok, out = privileged("off" if enabled() else "on")
+        msg.set_text("" if ok else "That did not work: " + (out.splitlines() or [""])[-1])
+        refresh()
+
+    toggle.connect("clicked", on_toggle)
+    open_panel.connect("clicked", lambda _b: subprocess.Popen(["xdg-open", "https://localhost/#screen"]))
+    close.connect("clicked", lambda *_: Gtk.main_quit())
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    refresh()
+    GLib.timeout_add_seconds(3, refresh)
+    win.show_all()
+    Gtk.main()
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    if cmd == "status":
+        st = status()
+        if "--json" in argv[2:]:
+            print(json.dumps(st))
+        else:
+            print(status_text(st))
+        return 0
+    if cmd == "gui":
+        try:
+            gui()
+        except ImportError:
+            print("The settings window needs a desktop (python3-gi). Use: aouateos-screen status | on | off", file=sys.stderr)
+            return 1
+        return 0
+    if cmd in ("on", "off"):
+        if os.geteuid() != 0 and not os.environ.get("AOUATEOS_SCREEN_ETC"):
+            print("Run with sudo.", file=sys.stderr)
+            return 1
+        ok, out = turn_on() if cmd == "on" else turn_off()
+        print(out if not ok else ("Remote screen is on." if cmd == "on" else "Remote screen is off."), file=sys.stderr if not ok else sys.stdout)
+        return 0 if ok else 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

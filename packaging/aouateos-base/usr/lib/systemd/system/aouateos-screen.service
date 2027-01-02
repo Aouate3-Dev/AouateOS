@@ -1,0 +1,17 @@
+[Unit]
+Description=AouateOS remote screen (for the web panel; no network port)
+Documentation=man:x11vnc(1)
+ConditionPathExists=/etc/aouateos/screen-enabled
+
+[Service]
+ExecStart=/usr/lib/aouateos/screen-run.sh
+Restart=always
+RestartSec=3
+RestartPreventExitStatus=78
+RuntimeDirectory=aouateos-screen
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
