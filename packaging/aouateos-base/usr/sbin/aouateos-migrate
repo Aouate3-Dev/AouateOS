@@ -1,0 +1,2727 @@
+#!/usr/bin/python3
+"""aouateos-migrate: carry a server's important settings over to a fresh install.
+
+Run "export" on the OLD machine (plain Debian or Ubuntu is fine: this one file is all it needs,
+plus Python 3). It writes a "migration bundle" folder. Put that folder on a drive that is NOT
+the one you are about to erase. Run "import" on the NEW AouateOS install.
+
+  aouateos-migrate export [--to DIR] [--items a,b,..|all] [--secrets] [--plex full|lean]
+                          [--live] [--yes] [--force]       save this machine's settings
+  aouateos-migrate list [--json]                           what export can save here
+  aouateos-migrate scan [--json] [PATH...]                 find bundles on the attached drives
+  aouateos-migrate plan BUNDLE [--json]                    show what import would do; changes nothing
+  aouateos-migrate import [BUNDLE] [--items ..] [--map OLD=DEVICE] [--ip-mode static|dhcp|asis|skip]
+                          [--packages a,b|all|none] [--dry-run] [--yes] [--no-verify]
+  aouateos-migrate gui                                     the window (menu: Migration)
+
+What it carries: the drive mounts (fstab), with every drive re-identified by its ID so a drive
+that was sdb and is now sdc still lands on the right folder; the IP address and gateway; the
+Plex Media Server data folder (libraries, watch history, settings); user accounts and SSH keys;
+Samba shares, NFS exports, Docker/Podman compose files, Pi-hole, scheduled jobs, your own
+systemd units, and a list of installed programs you pick from. Anything secret (password
+hashes, SSH host keys, WireGuard keys, Wi-Fi passwords) is only included with --secrets.
+Nothing is ever changed on the old machine except that Plex is stopped while its folder is copied."""
+import argparse
+import datetime
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+SCHEMA = 1
+ROOT = os.environ.get("AOUATEOS_MIGRATE_ROOT", "")
+
+
+def P(path):
+    """A system path, relative to the test root when one is set."""
+    return ROOT + path
+
+
+STATE = P("/var/lib/aouateos")
+BACKUPS = STATE + "/migrate-backup"
+REFERENCE = STATE + "/migrated"
+NET_TOOL = os.environ.get("AOUATEOS_MIGRATE_NET_TOOL", "/usr/sbin/aouateos-net")
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def fmt_size(n):
+    if n is None:
+        return "?"
+    n = float(n)
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or u == "TB":
+            return f"{n:.0f} {u}" if u == "B" else f"{n:.1f} {u}"
+        n /= 1024
+    return "?"
+
+
+def stamp():
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def rd(path, default=""):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def wr(path, text, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(path, mode)
+
+
+def run(cmd, timeout=None, stdin=None):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=stdin, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, "", str(e)
+    return r.returncode, r.stdout, r.stderr
+
+
+def out(cmd, timeout=None):
+    rc, o, _ = run(cmd, timeout)
+    return o if rc == 0 else ""
+
+
+def have(cmd):
+    return shutil.which(cmd) is not None
+
+
+def is_root():
+    return os.geteuid() == 0 or os.environ.get("AOUATEOS_MIGRATE_NOROOT") == "1"
+
+
+def die(msg, code=1):
+    print(f"aouateos-migrate: {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def unescape_fstab(s):
+    """fstab writes a space as \\040; udev names use \\x20."""
+    s = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), s)
+
+
+# ---------------------------------------------------------------- drives
+
+LSBLK_COLS = "NAME,KNAME,PATH,TYPE,SIZE,FSTYPE,LABEL,UUID,PARTUUID,PARTLABEL,MODEL,SERIAL,WWN,PKNAME,MOUNTPOINT,RM,TRAN"
+
+
+def load_devices(fromfile=None):
+    """Every disk, partition and mapped volume, as plain dicts."""
+    txt = rd(fromfile) if fromfile else out(["lsblk", "-J", "-b", "-l", "-o", LSBLK_COLS])
+    try:
+        raw = json.loads(txt).get("blockdevices", [])
+    except (ValueError, AttributeError):
+        raw = []
+    devs = []
+    for d in raw:
+        typ = d.get("type") or ""
+        name = d.get("kname") or d.get("name") or ""
+        if typ in ("loop", "rom") or name.startswith(("zram", "ram")) or not name:
+            continue
+
+        def s(k):
+            v = d.get(k)
+            v = v.strip() if isinstance(v, str) else v
+            return v or None
+
+        try:
+            size = int(d.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        devs.append({
+            "name": name, "path": s("path") or "/dev/" + name, "type": typ, "size": size,
+            "fstype": s("fstype"), "label": s("label"),
+            "uuid": (s("uuid") or "").lower() or None,
+            "partuuid": (s("partuuid") or "").lower() or None,
+            "partlabel": s("partlabel"), "model": s("model"), "serial": s("serial"),
+            "wwn": (s("wwn") or "").lower() or None, "pkname": s("pkname"),
+            "mountpoint": s("mountpoint"),
+            "rm": str(d.get("rm")).lower() in ("1", "true"), "tran": s("tran"),
+        })
+    return devs
+
+
+class Index:
+    def __init__(self, devs):
+        self.devs = devs
+        self.by_name = {d["name"]: d for d in devs}
+        self.by_path = {d["path"]: d for d in devs}
+
+    def find(self, key, val):
+        if not val:
+            return []
+        return [d for d in self.devs if d.get(key) == val]
+
+    def disk_of(self, d):
+        cur, hops = d, 0
+        while cur is not None and cur["type"] != "disk" and hops < 8:
+            cur = self.by_name.get(cur.get("pkname"))
+            hops += 1
+        return cur if cur is not None and cur["type"] == "disk" else None
+
+    def children_of(self, disk):
+        return [d for d in self.devs if d.get("pkname") == disk["name"]]
+
+    def root_disk(self):
+        for d in self.devs:
+            if d.get("mountpoint") == "/":
+                disk = self.disk_of(d)
+                return disk["path"] if disk else None
+        return None
+
+
+def partnum(d):
+    if d.get("type") != "part":
+        return None
+    m = re.search(r"(\d+)$", os.path.basename(d["path"]))
+    return int(m.group(1)) if m else None
+
+
+def ident(idx, d):
+    """Everything that identifies a drive besides its changeable /dev name."""
+    disk = idx.disk_of(d) or d
+    return {"path": d["path"], "uuid": d["uuid"], "partuuid": d["partuuid"], "label": d["label"],
+            "fstype": d["fstype"], "size": d["size"], "type": d["type"], "serial": disk.get("serial"),
+            "wwn": disk.get("wwn"), "model": disk.get("model"), "disk": disk["path"], "partnum": partnum(d)}
+
+
+def parse_spec(spec):
+    """(kind, value). Kinds: uuid label partuuid partlabel byid path other."""
+    s = spec.strip()
+    m = re.match(r"^(UUID|LABEL|PARTUUID|PARTLABEL)=(.*)$", s)
+    if m:
+        return m.group(1).lower(), unescape_fstab(m.group(2).strip("\"'"))
+    m = re.match(r"^/dev/disk/by-(uuid|label|partuuid|partlabel)/(.+)$", s)
+    if m:
+        return m.group(1), unescape_fstab(m.group(2))
+    m = re.match(r"^/dev/disk/by-id/(.+)$", s)
+    if m:
+        return "byid", m.group(1)
+    if s.startswith("/dev/"):
+        return "path", s
+    return "other", s
+
+
+def is_unstable(kind, val):
+    """Names the kernel hands out in detection order: these change between installs."""
+    return kind == "path" and re.match(r"^/dev/(sd|hd|vd|xvd|nvme|mmcblk|sr|md)", val) is not None
+
+
+def match_spec(idx, kind, val):
+    if kind in ("uuid", "partuuid"):
+        return idx.find(kind, val.lower())
+    if kind in ("label", "partlabel"):
+        return idx.find(kind, val)
+    if kind == "path":
+        d = idx.by_path.get(val)
+        return [d] if d else []
+    if kind == "byid":
+        base = re.sub(r"-part\d+$", "", val)
+        pn = re.search(r"-part(\d+)$", val)
+        hits = []
+        for disk in (d for d in idx.devs if d["type"] == "disk"):
+            wwn_ok = base.startswith("wwn-") and bool(disk["wwn"]) and base[4:].lower() == disk["wwn"].lower()
+            ser_ok = bool(disk["serial"]) and disk["serial"] in base
+            if wwn_ok or ser_ok:
+                if pn:
+                    hits += [c for c in idx.children_of(disk) if partnum(c) == int(pn.group(1))]
+                else:
+                    hits.append(disk)
+        return hits
+    return []
+
+
+def find_by_ident(idx, oi):
+    """Where did the drive described by oi (from the old machine) end up? -> (devices, how)."""
+    for key, how in (("uuid", "uuid"), ("partuuid", "partuuid")):
+        hit = idx.find(key, oi.get(key))
+        if hit:
+            return hit, how
+    hit = idx.find("label", oi.get("label"))
+    if len(hit) == 1:
+        return hit, "label"
+    for disk in (d for d in idx.devs if d["type"] == "disk"):
+        same = (oi.get("serial") and disk["serial"] == oi["serial"]) or (oi.get("wwn") and disk["wwn"] == oi["wwn"])
+        if not same:
+            continue
+        if oi.get("partnum"):
+            hit = [c for c in idx.children_of(disk) if partnum(c) == oi["partnum"]]
+            if hit:
+                return hit, "disk serial + partition number"
+        elif oi.get("type") == "disk":
+            return [disk], "disk serial"
+    # Size and file system are NOT enough to pick a drive: twin drives have identical sizes.
+    return [], ""
+
+
+# ---------------------------------------------------------------- fstab
+
+PSEUDO_FS = {"proc", "sysfs", "devpts", "tmpfs", "devtmpfs", "cgroup", "cgroup2", "securityfs", "debugfs", "tracefs",
+             "configfs", "fusectl", "mqueue", "hugetlbfs", "pstore", "bpf", "efivarfs", "ramfs", "overlay", "autofs",
+             "binfmt_misc", "rpc_pipefs", "nfsd"}
+SYSTEM_MOUNTS = {"/", "/boot", "/boot/efi", "/efi", "/usr", "/var", "/tmp", "/var/log", "/var/tmp"}
+FS_ALIAS = {"ntfs-3g": "ntfs", "ntfs3": "ntfs", "fuseblk": "ntfs", "exfat": "exfat", "vfat": "vfat", "msdos": "vfat"}
+
+
+def parse_fstab(text):
+    """Each line: {raw, fields?}. Comments and blank lines have no fields."""
+    rows = []
+    for n, line in enumerate(text.splitlines(), 1):
+        st = line.strip()
+        if not st or st.startswith("#"):
+            rows.append({"raw": line, "n": n})
+            continue
+        f = st.split()
+        if len(f) < 2:
+            rows.append({"raw": line, "n": n})
+            continue
+        f += ["auto", "defaults", "0", "0"][len(f) - 2:]
+        rows.append({"raw": line, "n": n, "spec": f[0], "mp": f[1], "type": f[2], "opts": f[3], "dump": f[4], "pass": f[5]})
+    return rows
+
+
+def netfs(spec, fstype):
+    t = (fstype or "").lower()
+    return t.startswith(("nfs", "cifs", "smb", "sshfs", "fuse.sshfs", "davfs", "glusterfs", "ceph", "9p")) or \
+        re.match(r"^//", spec) is not None or (re.match(r"^[\w.-]+:/", spec) is not None and not spec.startswith("/dev/"))
+
+
+def fs_compatible(old, new):
+    if not old or not new or old == "auto":
+        return True
+    return FS_ALIAS.get(old, old) == FS_ALIAS.get(new, new) or {old, new} <= {"ntfs", "ntfs-3g", "ntfs3", "fuseblk"}
+
+
+def credential_files(opts):
+    """Files named in mount options (CIFS passwords live there)."""
+    found = []
+    for o in opts.split(","):
+        if "=" in o:
+            k, v = o.split("=", 1)
+            if k in ("credentials", "cred", "passwd", "password_file") and v.startswith("/"):
+                found.append(v)
+    return found
+
+
+def plan_fstab(old_text, old_devs, new_devs, overrides=None, new_fstab_text=""):
+    """Decide, for every line of the old fstab, what to do on this machine.
+
+    Returns (rows, notes). Each row has: spec, mp, type, opts, dump, pass, kind, status, old_dev, new_dev,
+    by, new_spec, selected, note, candidates. Status: ok (same drive, same name), renamed (same drive,
+    new /dev name), remapped (old line used a /dev name; rewritten to a stable ID), network, bind, skip,
+    missing (drive not attached), ambiguous (several candidates), manual (you chose)."""
+    overrides = overrides or {}
+    old_idx, new_idx = Index(old_devs), Index(new_devs)
+    root_disk = old_idx.root_disk()
+    existing = {r["mp"] for r in parse_fstab(new_fstab_text) if r.get("spec")}
+    used_new = {(spec_kv(r["spec"])) for r in parse_fstab(new_fstab_text) if r.get("spec")}
+    rows, notes = [], []
+    for e in parse_fstab(old_text):
+        if "spec" not in e:
+            continue
+        row = {k: e[k] for k in ("spec", "mp", "type", "opts", "dump", "pass")}
+        row.update(kind="device", status="", old_dev=None, new_dev=None, by="", new_spec=e["spec"], selected=True,
+                   note="", candidates=[])
+        fs, mp = e["type"].lower(), e["mp"]
+        opts = e["opts"].split(",")
+        if fs == "swap":
+            row.update(kind="swap", status="skip", selected=False, note="swap is set up by the installer")
+        elif fs in PSEUDO_FS:
+            row.update(kind="pseudo", status="skip", selected=False, note="a virtual file system")
+        elif mp in SYSTEM_MOUNTS:
+            row.update(kind="system", status="skip", selected=False, note="a system partition: the new install sets up its own")
+        elif "bind" in opts or "rbind" in opts:
+            row.update(kind="bind", status="bind", note="a bind mount: the source folder must exist on this machine")
+        elif netfs(e["spec"], fs):
+            row.update(kind="network", status="network", note="a network share: kept exactly as it was")
+            if credential_files(e["opts"]):
+                row["note"] += "; it reads a credentials file (saved only with --secrets)"
+        else:
+            resolve_device(row, old_idx, new_idx, root_disk, overrides)
+        if row["selected"] and mp in existing:
+            row.update(selected=False, status="skip", note=f"{mp} is already in this machine's fstab")
+        elif row["selected"] and row["new_spec"] in used_new and row["kind"] == "device":
+            row.update(selected=False, status="skip", note="this drive is already in this machine's fstab")
+        rows.append(row)
+    return rows, notes
+
+
+def spec_kv(spec):
+    k, v = parse_spec(spec)
+    return (k, v.lower() if k in ("uuid", "partuuid") else v)
+
+
+def resolve_device(row, old_idx, new_idx, root_disk, overrides):
+    spec = row["spec"]
+    kind, val = parse_spec(spec)
+    olds = match_spec(old_idx, kind, val)
+    oi = ident(old_idx, olds[0]) if len(olds) == 1 else None
+    if oi:
+        row["old_dev"] = oi["path"]
+        if root_disk and oi["disk"] == root_disk:
+            row.update(status="skip", selected=False,
+                       note="lives on the old system drive, which the reinstall replaces; tick it to keep it")
+            # Still work out where it is, in case the drive is being kept.
+    manual = overrides.get(spec)
+    if manual:
+        d = new_idx.by_path.get(manual)
+        if not d:
+            row.update(status="missing", selected=False, note=f"{manual} is not attached")
+            return
+        set_new(row, d, "manual", oi)
+        row["status"] = "manual"
+        row["selected"] = True
+        return
+    hits, how = [], ""
+    if not is_unstable(kind, val):
+        hits = match_spec(new_idx, kind, val)
+        how = kind
+    if not hits and oi:
+        hits, how = find_by_ident(new_idx, oi)
+    if len(hits) == 1:
+        was_skip = row["status"] == "skip"
+        set_new(row, hits[0], how, oi)
+        if was_skip:
+            row.update(status="skip", selected=False)
+        return
+    if len(hits) > 1:
+        row.update(status="ambiguous", selected=False, candidates=[h["path"] for h in hits],
+                   note="more than one drive matches (a cloned drive?): choose one")
+        return
+    row.update(status=row["status"] or "missing", selected=False,
+               candidates=suggest(new_idx, oi))
+    if row["status"] == "missing":
+        row["note"] = "no drive matching this entry is attached now: attach it, or choose one"
+
+
+def suggest(idx, oi):
+    """Unused drives you could point an entry at: the ones that look like the old drive come first."""
+    free = [d for d in idx.devs if d["fstype"] and d["type"] in ("part", "disk", "lvm", "crypt") and not d.get("mountpoint")
+            and d["fstype"] not in ("LVM2_member", "crypto_LUKS", "linux_raid_member", "swap")]
+    if oi:
+        free.sort(key=lambda d: (d["fstype"] != oi.get("fstype"), d["size"] != oi.get("size")))
+    return [d["path"] for d in free]
+
+
+def set_new(row, d, how, oi):
+    row["new_dev"], row["by"] = d["path"], how
+    kind, val = parse_spec(row["spec"])
+    stable = not is_unstable(kind, val)
+    if stable and how == kind:
+        row["new_spec"] = row["spec"]
+    elif d["uuid"]:
+        row["new_spec"] = "UUID=" + d["uuid"]
+    elif d["partuuid"]:
+        row["new_spec"] = "PARTUUID=" + d["partuuid"]
+    else:
+        row["new_spec"] = d["path"]
+    same_name = oi is not None and oi["path"] == d["path"]
+    row["status"] = "ok" if (stable and (oi is None or same_name)) else ("renamed" if stable else "remapped")
+    if oi and not same_name:
+        row["note"] = f"was {oi['path']}, now {d['path']}"
+    elif not stable:
+        row["note"] = f"{row['spec']} rewritten to a stable ID"
+    if not fs_compatible(row["type"].lower(), (d["fstype"] or "").lower()):
+        row["note"] = (row["note"] + "; " if row["note"] else "") + f"file system is {d['fstype']}, the old line said {row['type']}: using {d['fstype']}"
+        row["type"] = d["fstype"]
+
+
+def render_row(row):
+    opts = row["opts"]
+    if row["kind"] in ("device", "network", "bind") and "nofail" not in opts.split(","):
+        opts += ",nofail"
+    return f"{row['new_spec']}\t{row['mp']}\t{row['type']}\t{opts}\t{row['dump']}\t{row['pass']}"
+
+
+def render_block(rows, host):
+    lines = [f"# --- from {host or 'the old server'}, {datetime.date.today()}, by aouateos-migrate (nofail: a missing drive never blocks boot) ---"]
+    for r in rows:
+        if r["selected"]:
+            lines.append(render_row(r))
+    lines.append("# --- end aouateos-migrate ---")
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- helpers for bundles
+
+def compressor():
+    if have("zstd"):
+        return ["zstd", "-T0", "-3", "-q"], ".zst"
+    if have("pigz"):
+        return ["pigz", "-3"], ".gz"
+    return ["gzip", "-3"], ".gz"
+
+
+def decompressor(path):
+    if path.endswith(".zst"):
+        return ["zstd", "-dc", "-q"]
+    if path.endswith(".gz"):
+        return ["gzip", "-dc"]
+    return ["cat"]
+
+
+def pack(tar_args, outbase, label):
+    """tar | compress > outbase+ext. Returns (path or None, message)."""
+    comp, ext = compressor()
+    outfile = outbase + ext
+    os.makedirs(os.path.dirname(outfile), exist_ok=True)
+    errf = tempfile.TemporaryFile()
+    fd = os.open(outfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fo:
+            t = subprocess.Popen(["tar"] + tar_args, stdout=subprocess.PIPE, stderr=errf)
+            c = subprocess.Popen(comp, stdin=t.stdout, stdout=fo, stderr=errf)
+            t.stdout.close()
+            last = time.time()
+            while c.poll() is None:
+                time.sleep(0.5)
+                if time.time() - last > 15:
+                    last = time.time()
+                    say(f"    {label}: {fmt_size(os.path.getsize(outfile))} written so far...")
+            t.wait()
+    except OSError as e:
+        return None, str(e)
+    if t.returncode not in (0, 1) or c.returncode != 0:
+        errf.seek(0)
+        return None, errf.read().decode("utf-8", "replace").strip()[-400:] or f"tar exit {t.returncode}, compress exit {c.returncode}"
+    return outfile, ""
+
+
+def unpack(archive, tar_args, as_user=None):
+    """decompress < archive | tar -x ... Returns (ok, message)."""
+    errf = tempfile.TemporaryFile()
+    cmd = ["tar", "-x"] + tar_args
+    if as_user:
+        cmd = ["runuser", "-u", as_user, "--"] + cmd
+    with open(archive, "rb") as fi:
+        d = subprocess.Popen(decompressor(archive), stdin=fi, stdout=subprocess.PIPE, stderr=errf)
+        t = subprocess.Popen(cmd, stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=errf)
+        d.stdout.close()
+        t.wait()
+        d.wait()
+    if t.returncode != 0 or d.returncode != 0:
+        errf.seek(0)
+        return False, errf.read().decode("utf-8", "replace").strip()[-400:] or "unpack failed"
+    return True, ""
+
+
+def du_bytes(path, excludes=()):
+    if not os.path.exists(path):
+        return 0
+    cmd = ["du", "-sb"] + [f"--exclude={e}" for e in excludes] + [path]
+    o = out(cmd, timeout=600)
+    try:
+        return int(o.split()[0])
+    except (IndexError, ValueError):
+        return 0
+
+
+class Bundle:
+    def __init__(self, path):
+        self.path = path
+
+    def p(self, rel):
+        full = os.path.join(self.path, rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        return full
+
+    def put(self, rel, text, mode=0o600):
+        wr(self.p(rel), text, mode)
+
+    def putj(self, rel, obj):
+        self.put(rel, json.dumps(obj, indent=1, sort_keys=True) + "\n")
+
+
+def save_files(b, itemdir, paths):
+    """Copy plain files into the bundle and remember where each came from."""
+    import stat as st
+    saved = []
+    for src in paths:
+        real = P(src)
+        if os.path.islink(real) or not os.path.isfile(real):
+            continue
+        rel = itemdir + "/" + src.lstrip("/").replace("/", "__")
+        try:
+            shutil.copyfile(real, b.p(rel))
+            os.chmod(b.path + "/" + rel, 0o600)
+            saved.append({"src": src, "rel": rel, "mode": st.S_IMODE(os.stat(real).st_mode)})
+        except OSError:
+            pass
+    return saved
+
+
+def read_passwd():
+    users = []
+    for line in rd(P("/etc/passwd")).splitlines():
+        f = line.split(":")
+        if len(f) >= 7:
+            try:
+                users.append({"name": f[0], "uid": int(f[2]), "gid": int(f[3]), "gecos": f[4].split(",")[0],
+                              "home": f[5], "shell": f[6]})
+            except ValueError:
+                pass
+    return users
+
+
+def read_groups():
+    groups = []
+    for line in rd(P("/etc/group")).splitlines():
+        f = line.split(":")
+        if len(f) >= 4:
+            try:
+                groups.append({"name": f[0], "gid": int(f[2]), "members": [m for m in f[3].split(",") if m]})
+            except ValueError:
+                pass
+    return groups
+
+
+def human_users():
+    return [u for u in read_passwd() if 1000 <= u["uid"] < 60000 and not u["shell"].endswith(("nologin", "false")) and u["shell"]]
+
+
+# ---------------------------------------------------------------- network
+
+def ipj(*args):
+    rc, o, _ = run(["ip", "-j"] + list(args))
+    try:
+        return json.loads(o) if rc == 0 and o.strip() else []
+    except ValueError:
+        return []
+
+
+def dns_servers():
+    for f in ("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"):
+        text = rd(P(f))
+        ns = [ln.split()[1] for ln in text.splitlines() if ln.startswith("nameserver") and len(ln.split()) > 1]
+        ns = [n for n in ns if re.match(r"^\d+\.\d+\.\d+\.\d+$", n) and not n.startswith("127.")]
+        if ns:
+            search = next((ln.split()[1] for ln in text.splitlines() if ln.split()[:1] in (["search"], ["domain"]) and len(ln.split()) > 1), "")
+            return ns, search
+    return [], ""
+
+
+def net_detect():
+    """The machine's main IPv4 setup, as it is right now."""
+    routes = ipj("-4", "route", "show", "default")
+    if not routes:
+        return {"found": False}
+    dev, gw = routes[0].get("dev"), routes[0].get("gateway")
+    links = {l.get("ifname"): l for l in ipj("link", "show")}
+    addrs = ipj("-4", "addr", "show", "dev", dev)
+    infos = addrs[0].get("addr_info", []) if addrs else []
+    prim = next((a for a in infos if a.get("scope") == "global"), infos[0] if infos else None)
+    if not prim:
+        return {"found": False}
+    link = links.get(dev, {})
+    bridge = (link.get("linkinfo") or {}).get("info_kind") == "bridge"
+    members = [n for n, l in links.items() if l.get("master") == dev and not n.startswith(("vnet", "veth", "tap", "virbr"))]
+    nic = members[0] if bridge and members else dev
+    nlink = links.get(nic, {})
+    dns, search = dns_servers()
+    dhcp = bool(prim.get("dynamic")) or routes[0].get("protocol") == "dhcp"
+    return {
+        "found": True, "iface": dev, "nic": nic, "bridge": bridge, "mac": (nlink.get("address") or link.get("address") or "").lower(),
+        "driver": os.path.basename(os.path.realpath(P(f"/sys/class/net/{nic}/device/driver"))) if os.path.exists(P(f"/sys/class/net/{nic}/device/driver")) else "",
+        "wireless": os.path.isdir(P(f"/sys/class/net/{nic}/wireless")) or os.path.isdir(P(f"/sys/class/net/{nic}/phy80211")),
+        "method": "dhcp" if dhcp else "static", "address": prim["local"], "prefix": prim.get("prefixlen"),
+        "cidr": f"{prim['local']}/{prim.get('prefixlen')}", "gateway": gw, "dns": dns, "search": search,
+        "extra": [f"{a['local']}/{a.get('prefixlen')}" for a in infos if a is not prim], "mtu": link.get("mtu"),
+        "hostname": socket.gethostname(),
+    }
+
+
+NET_FILES = ["/etc/network/interfaces", "/etc/hosts", "/etc/hostname"]
+
+
+# ---------------------------------------------------------------- Plex
+
+PLEX_DEFAULT_SUPPORT = "/var/lib/plexmediaserver/Library/Application Support"
+PLEX_SKIP = ["Cache", "Crash Reports", "Logs", "Diagnostics", "Updates", "Codecs"]
+PLEX_LEAN_SKIP = ["Metadata", "Media"]
+
+
+def plex_support_dir():
+    """Where Plex keeps its data (the parent of the 'Plex Media Server' folder)."""
+    files = [P("/etc/default/plexmediaserver")] + sorted(glob.glob(P("/etc/systemd/system/plexmediaserver.service.d/*.conf")))
+    for f in files:
+        m = re.search(r"PLEX_MEDIA_SERVER_APPLICATION_SUPPORT_DIR=[\"']?([^\"'\n]+)", rd(f))
+        if m:
+            return m.group(1).strip()
+    return PLEX_DEFAULT_SUPPORT
+
+
+_PLEX_CACHE = {}
+
+
+def plex_info(support=None):
+    support = support or plex_support_dir()
+    if support not in _PLEX_CACHE:
+        _PLEX_CACHE[support] = _plex_info(support)
+    return dict(_PLEX_CACHE[support]) if _PLEX_CACHE[support] else None
+
+
+def _plex_info(support):
+    data = P(support) + "/Plex Media Server"
+    if not os.path.isdir(data):
+        return None
+    prefs = rd(data + "/Preferences.xml")
+
+    def attr(name):
+        m = re.search(name + r'="([^"]*)"', prefs)
+        return m.group(1) if m else ""
+
+    paths = []
+    db = data + "/Plug-in Support/Databases/com.plexapp.plugins.library.db"
+    if os.path.isfile(db):
+        # Read it where it is, read-only, ignoring the write-ahead log: the library folders rarely
+        # change, and a multi-gigabyte copy would not fit in /tmp.
+        try:
+            from urllib.parse import quote
+            con = sqlite3.connect(f"file:{quote(db)}?mode=ro&immutable=1", uri=True)
+            paths = sorted({r[0] for r in con.execute("select root_path from section_locations") if r[0]})
+            con.close()
+        except (sqlite3.Error, OSError):
+            pass
+    version = out(["dpkg-query", "-W", "-f", "${Version}", "plexmediaserver"]).strip()
+    return {"support": support, "data": data, "version": version, "name": attr("FriendlyName"),
+            "machine_id": attr("ProcessedMachineIdentifier") or attr("MachineIdentifier"), "library_paths": paths}
+
+
+def plex_excludes(mode):
+    return PLEX_SKIP + (PLEX_LEAN_SKIP if mode == "lean" else [])
+
+
+_SIZE_CACHE = {}
+
+
+def plex_size(info, mode):
+    key = info["data"]
+    if key not in _SIZE_CACHE:
+        _SIZE_CACHE[key] = (du_bytes(key), {s: du_bytes(key + "/" + s) for s in PLEX_SKIP + PLEX_LEAN_SKIP})
+    total, parts = _SIZE_CACHE[key]
+    return max(total - sum(parts[s] for s in plex_excludes(mode)), 0)
+
+
+def service_active(name):
+    return out(["systemctl", "is-active", name]).strip() == "active"
+
+
+# ---------------------------------------------------------------- what export can save
+
+class Ctx:
+    """Options for one export."""
+    def __init__(self, secrets=False, plex_mode="full", live=False):
+        self.secrets, self.plex_mode, self.live = secrets, plex_mode, live
+        self.host = socket.gethostname()
+
+
+HOME_SKIP_TOP = {".cache", ".local", ".steam", ".wine", ".var", ".npm", ".cargo", ".rustup", ".gradle", ".mozilla",
+                 ".thumbnails", ".Trash", ".dbus", ".ICEauthority", ".Xauthority", ".xsession-errors", ".xsession-errors.old"}
+HOME_EXCLUDES = [".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/discord", ".config/Code/Cache*",
+                 ".config/Code/CachedData", ".config/Steam", ".config/pulse", ".config/*/Cache", ".config/*/GPUCache"]
+HOME_SECRET_EXCLUDES = [".ssh/id_rsa", ".ssh/id_dsa", ".ssh/id_ecdsa", ".ssh/id_ed25519", ".ssh/*.pem", ".gnupg/private-keys-v1.d",
+                        ".gnupg/secring.gpg", ".netrc", ".aws", ".kube", ".docker/config.json", ".config/rclone", ".git-credentials",
+                        ".pgpass", ".smbcredentials", ".ssh/id_*_sk", ".config/gh/hosts.yml"]
+SECRET_LINE = re.compile(r"^(psk|password|wep-key\d?|identity|private-key)\s*=", re.M)
+
+
+def package_owned(path):
+    return run(["dpkg", "-S", P(path)])[0] == 0
+
+
+def custom_files(pattern):
+    found = []
+    for f in sorted(glob.glob(P(pattern))):
+        real = f[len(ROOT):] if ROOT else f
+        if os.path.isfile(f) and not os.path.islink(f) and not package_owned(real):
+            found.append(real)
+    return found
+
+
+def custom_units():
+    found = []
+    for ext in ("service", "timer", "mount", "automount", "path", "socket"):
+        found += custom_files(f"/etc/systemd/system/*.{ext}")
+    return found
+
+
+def nm_files():
+    plain, secret = [], []
+    for f in sorted(glob.glob(P("/etc/NetworkManager/system-connections/*"))):
+        real = f[len(ROOT):] if ROOT else f
+        (secret if SECRET_LINE.search(rd(f)) else plain).append(real)
+    return plain, secret
+
+
+def compose_files():
+    found = []
+    for base in ("/opt", "/srv", "/home", "/root", "/etc"):
+        root = P(base)
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirs, files in os.walk(root):
+            depth = dirpath[len(root):].count(os.sep)
+            if depth >= 3:
+                dirs[:] = []
+            dirs[:] = [d for d in dirs if d not in (".cache", "node_modules", ".git", "Plex Media Server")]
+            for f in files:
+                if re.match(r"^(docker-)?compose(\.[\w-]+)?\.ya?ml$", f):
+                    full = os.path.join(dirpath, f)
+                    found.append(full[len(ROOT):] if ROOT else full)
+    return found
+
+
+def installed_packages():
+    """Programs that were installed on purpose (not part of a basic Debian)."""
+    manual = set(out(["apt-mark", "showmanual"]).split())
+    pkgs = []
+    fmt = "${Package}\t${Priority}\t${Section}\t${Version}\t${binary:Summary}\n"
+    for line in out(["dpkg-query", "-W", "-f", fmt]).splitlines():
+        f = line.split("\t")
+        if len(f) < 5 or f[0] not in manual:
+            continue
+        name, prio, section = f[0], f[1], f[2]
+        if prio in ("required", "important", "standard"):
+            continue
+        if re.match(r"^(linux-(image|headers|modules|kbuild|base)|firmware-|grub|shim|lib|initramfs|xserver-xorg-video|xserver-xorg-input|task-|intel-microcode|amd64-microcode|locales|keyboard-configuration|tasksel|ubuntu-|snapd|cloud-init|netplan|open-vm-tools)", name):
+            continue
+        pkgs.append({"name": name, "version": f[3], "summary": f[4], "section": section})
+    return sorted(pkgs, key=lambda p: p["name"])
+
+
+def cat_item(iid, title, desc, group, **kw):
+    d = dict(id=iid, title=title, desc=desc, group=group, secret=False, available=True, note="", size=None, default=True)
+    d.update(kw)
+    return d
+
+
+def catalog(secrets=False):
+    """Every thing export could save on this machine, and whether it is there."""
+    items = []
+    fstab = parse_fstab(rd(P("/etc/fstab")))
+    fs_rows = [r for r in fstab if r.get("spec")]
+    items.append(cat_item("fstab", "Drive mounts (fstab)", "Every drive mounted at boot. On import each is matched to its drive by ID, "
+                          "so a drive that was sdb and is now sdc still lands on the right folder.", "Essentials",
+                          available=bool(fs_rows), note=f"{len(fs_rows)} entries"))
+    net = net_detect()
+    items.append(cat_item("network", "IP address and network", "The address, gateway and DNS servers, so this machine comes back on the same IP.",
+                          "Essentials", available=net["found"],
+                          note=(f"{net['cidr']} via {net['gateway']} on {net['iface']} ({net['method']})" if net["found"] else "no network found")))
+    items.append(cat_item("identity", "Name, time zone, language", "Host name, time zone, language and keyboard, plus your own /etc/hosts lines.", "Essentials"))
+    pinfo = plex_info()
+    if pinfo:
+        full, lean = plex_size(pinfo, "full"), plex_size(pinfo, "lean")
+        note = f"{pinfo['name'] or 'Plex'} {pinfo['version']}: {fmt_size(full)} (lean {fmt_size(lean)})"
+        items.append(cat_item("plex", "Plex Media Server", "The whole Plex data folder: libraries, watch history, users, settings and your login. "
+                              "Plex is stopped for a few minutes while it is copied.", "Media", size=full, note=note))
+    else:
+        items.append(cat_item("plex", "Plex Media Server", "", "Media", available=False, note="Plex data folder not found"))
+    users = human_users()
+    items.append(cat_item("users", "User accounts and SSH keys", "Accounts, their groups and their authorized SSH keys (no passwords).", "Accounts",
+                          available=bool(users), note=", ".join(u["name"] for u in users)))
+    for u in users:
+        home = P(u["home"])
+        size = sum(du_bytes(os.path.join(home, n)) for n in os.listdir(home) if n.startswith(".") and n not in HOME_SKIP_TOP) if os.path.isdir(home) else 0
+        items.append(cat_item("home:" + u["name"], f"Settings of {u['name']}", "Shell and app settings (the hidden files and folders in the home folder): "
+                              "not your documents, and not browser profiles.", "Accounts", available=os.path.isdir(home), size=size))
+    items.append(cat_item("samba", "Samba shares", "Your network shares (smb.conf).", "Services", available=os.path.isfile(P("/etc/samba/smb.conf"))))
+    items.append(cat_item("nfs", "NFS exports", "Folders shared over NFS.", "Services",
+                          available=bool(rd(P("/etc/exports")).strip() or glob.glob(P("/etc/exports.d/*.exports")))))
+    cf = compose_files()
+    items.append(cat_item("containers", "Docker / Podman containers", "Compose files and a list of the containers and their folders. "
+                          "Container data folders are not copied.", "Services", available=bool(cf) or have("docker") or have("podman"),
+                          note=f"{len(cf)} compose files"))
+    items.append(cat_item("pihole", "Pi-hole", "A Pi-hole Teleporter export (block lists, settings, local DNS).", "Services", available=have("pihole") or have("pihole-FTL")))
+    crons = glob.glob(P("/var/spool/cron/crontabs/*")) + custom_files("/etc/cron.d/*")
+    items.append(cat_item("cron", "Scheduled jobs (cron)", "User crontabs and custom /etc/cron.d files.", "Services", available=bool(crons), note=f"{len(crons)} files"))
+    units = custom_units()
+    items.append(cat_item("units", "Your own systemd units", "Services, timers and mounts you wrote yourself.", "Services", available=bool(units), note=f"{len(units)} units"))
+    pk = installed_packages()
+    items.append(cat_item("packages", "Installed programs", "The list of programs you installed on purpose. On import you pick which to install again.", "Programs",
+                          available=bool(pk), note=f"{len(pk)} programs"))
+    items.append(cat_item("reference", "Other settings (copies to read)", "SSH server, firewall, apt sources, fail2ban, smartd, Timeshift, RAID/LVM and more. "
+                          "Saved for you to read; nothing is applied from them.", "Reference"))
+    plain_nm, secret_nm = nm_files()
+    wg = glob.glob(P("/etc/wireguard/*.conf"))
+    hostkeys = glob.glob(P("/etc/ssh/ssh_host_*"))
+    creds = sorted({c for r in fs_rows for c in credential_files(r["opts"]) if os.path.isfile(P(c))})
+    sec = [
+        ("user-passwords", "Account passwords", "Password hashes, so you can sign in with the same passwords.", bool(users) and os.path.isfile(P("/etc/shadow"))),
+        ("samba-users", "Samba passwords", "The Samba user list with password hashes.", have("pdbedit") and os.path.isfile(P("/etc/samba/smb.conf"))),
+        ("ssh-hostkeys", "SSH host keys", "So your other computers do not warn about a changed server key.", bool(hostkeys)),
+        ("wireguard", "WireGuard tunnels", "Tunnel configs (they contain private keys).", bool(wg)),
+        ("wifi", "Wi-Fi passwords", "Saved Wi-Fi networks with their passwords.", bool(secret_nm)),
+        ("credentials", "Mount credentials", "Password files that network mounts in fstab use.", bool(creds)),
+    ]
+    for iid, title, desc, avail in sec:
+        items.append(cat_item(iid, title, desc, "Secrets", secret=True, available=avail, default=secrets))
+    return items
+
+
+# ---------------------------------------------------------------- exporters
+
+def exp_inventory(ctx, b):
+    devs = load_devices()
+    b.putj("inventory/devices.json", devs)
+    b.put("inventory/fstab", rd(P("/etc/fstab")))
+    b.put("inventory/os-release", rd(P("/etc/os-release")))
+    for name, cmd in (("ip-addr.txt", ["ip", "-br", "addr"]), ("df.txt", ["df", "-hT"]), ("lsblk.txt", ["lsblk", "-f"]),
+                      ("listening-ports.txt", ["ss", "-tulnp"]), ("enabled-units.txt", ["systemctl", "list-unit-files", "--state=enabled", "--no-pager"]),
+                      ("dpkg-selections.txt", ["dpkg", "--get-selections"]), ("uname.txt", ["uname", "-a"])):
+        o = out(cmd, timeout=60)
+        if o:
+            b.put("inventory/" + name, o)
+    osr = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', rd(P("/etc/os-release")), re.M))
+    return {"root_disk": Index(devs).root_disk(), "devices": len(devs), "os": osr.get("PRETTY_NAME", ""), "kernel": out(["uname", "-r"]).strip()}
+
+
+def exp_fstab(ctx, b):
+    text = rd(P("/etc/fstab"))
+    b.put("fstab/fstab", text)
+    files = save_files(b, "fstab", ["/etc/crypttab", "/etc/mdadm/mdadm.conf"])
+    rows = [r for r in parse_fstab(text) if r.get("spec")]
+    return {"entries": len(rows), "files": files, "has_crypttab": any(f["src"] == "/etc/crypttab" for f in files)}
+
+
+def exp_credentials(ctx, b):
+    rows = [r for r in parse_fstab(rd(P("/etc/fstab"))) if r.get("spec")]
+    paths = sorted({c for r in rows for c in credential_files(r["opts"])})
+    return {"files": save_files(b, "credentials", paths)}
+
+
+def exp_network(ctx, b):
+    meta = net_detect()
+    if not meta["found"]:
+        raise RuntimeError("no network found")
+    plain, _ = nm_files()
+    paths = NET_FILES + [p[len(ROOT):] if ROOT else p for p in glob.glob(P("/etc/netplan/*.yaml")) + glob.glob(P("/etc/systemd/network/*")) + glob.glob(P("/etc/network/interfaces.d/*"))]
+    meta["raw"] = save_files(b, "network/raw", paths + plain)
+    return meta
+
+
+def exp_identity(ctx, b):
+    tz = out(["timedatectl", "show", "-p", "Timezone", "--value"]).strip() or rd(P("/etc/timezone")).strip()
+    if not tz and os.path.islink(P("/etc/localtime")):
+        tz = os.readlink(P("/etc/localtime")).split("zoneinfo/")[-1]
+    lang = re.search(r"^LANG=\"?([^\"\n]+)", rd(P("/etc/default/locale")), re.M)
+    extra = [ln for ln in rd(P("/etc/hosts")).splitlines()
+             if ln.strip() and not ln.strip().startswith("#") and not re.match(r"^\s*(127\.0\.0\.1|127\.0\.1\.1|::1|ff0\d|fe00)", ln)]
+    return {"hostname": rd(P("/etc/hostname")).strip() or socket.gethostname(), "timezone": tz, "locale": lang.group(1) if lang else "",
+            "keyboard": rd(P("/etc/default/keyboard")), "hosts_extra": extra}
+
+
+def stop_service(name, timeout=90):
+    run(["systemctl", "stop", name])
+    for _ in range(timeout):
+        if not service_active(name):
+            return True
+        time.sleep(1)
+    return not service_active(name)
+
+
+def exp_plex(ctx, b):
+    info = plex_info()
+    if not info:
+        raise RuntimeError("Plex data folder not found")
+    mode = ctx.plex_mode
+    was_active = service_active("plexmediaserver")
+    stopped = False
+    if was_active and not ctx.live:
+        say("    stopping Plex so its database is copied cleanly (it starts again afterwards)...")
+        if not stop_service("plexmediaserver"):
+            raise RuntimeError("could not stop Plex; use --live to copy it while it runs (the copy may be slightly inconsistent)")
+        stopped = True
+    try:
+        args = ["--create", "--warning=no-file-changed", "--anchored", "--file=-"]
+        args += [f"--exclude=Plex Media Server/{s}" for s in plex_excludes(mode)]
+        args += ["-C", P(info["support"]), "Plex Media Server"]
+        path, err = pack(args, b.path + "/plex/plex-media-server.tar", "Plex")
+    finally:
+        if stopped:
+            run(["systemctl", "start", "plexmediaserver"])
+            say("    Plex started again")
+    if not path:
+        raise RuntimeError("could not archive the Plex folder: " + err)
+    cfg = save_files(b, "plex", ["/etc/default/plexmediaserver"] + [p[len(ROOT):] if ROOT else p for p in glob.glob(P("/etc/systemd/system/plexmediaserver.service.d/*.conf"))])
+    info.update(mode=mode, archive=os.path.relpath(path, b.path), size=os.path.getsize(path), live=ctx.live and was_active, files=cfg)
+    return info
+
+
+def exp_users(ctx, b):
+    groups = read_groups()
+    gname = {g["gid"]: g["name"] for g in groups}
+    users = []
+    for u in human_users():
+        keys = P(u["home"]) + "/.ssh/authorized_keys"
+        has_keys = os.path.isfile(keys)
+        if has_keys:
+            b.put(f"users/{u['name']}.authorized_keys", rd(keys))
+        users.append(dict(u, primary_group=gname.get(u["gid"], u["name"]), groups=[g["name"] for g in groups if u["name"] in g["members"]], keys=has_keys))
+    return {"users": users}
+
+
+def exp_user_passwords(ctx, b):
+    names = {u["name"] for u in human_users()}
+    hashes = {}
+    for line in rd(P("/etc/shadow")).splitlines():
+        f = line.split(":")
+        if len(f) > 1 and f[0] in names and f[1] not in ("", "!", "*", "!!") and not f[1].startswith("!"):
+            hashes[f[0]] = f[1]
+    b.putj("secrets/shadow.json", hashes)
+    return {"count": len(hashes)}
+
+
+def exp_home(ctx, b, name):
+    u = next(x for x in human_users() if x["name"] == name)
+    home = P(u["home"])
+    names = sorted(n for n in os.listdir(home) if n.startswith(".") and n not in HOME_SKIP_TOP)
+    if os.path.isdir(home + "/.local/bin"):
+        names.append(".local/bin")
+    if not names:
+        raise RuntimeError("no settings found")
+    excludes = HOME_EXCLUDES + ([] if ctx.secrets else HOME_SECRET_EXCLUDES)
+    args = ["--create", "--warning=no-file-changed", "--anchored", "--file=-"] + [f"--exclude={e}" for e in excludes] + ["-C", home] + names
+    path, err = pack(args, f"{b.path}/home/{name}.tar", name)
+    if not path:
+        raise RuntimeError(err)
+    return {"user": name, "archive": os.path.relpath(path, b.path), "size": os.path.getsize(path), "keys_included": ctx.secrets}
+
+
+def exp_samba(ctx, b):
+    return {"files": save_files(b, "samba", ["/etc/samba/smb.conf"])}
+
+
+def exp_samba_users(ctx, b):
+    rc, o, e = run(["pdbedit", "-L", "-w"])
+    if rc != 0:
+        raise RuntimeError(e.strip() or "pdbedit failed")
+    b.put("secrets/samba.smbpasswd", o)
+    return {"users": len(o.splitlines())}
+
+
+def exp_nfs(ctx, b):
+    paths = ["/etc/exports"] + [p[len(ROOT):] if ROOT else p for p in glob.glob(P("/etc/exports.d/*.exports"))]
+    return {"files": save_files(b, "nfs", paths)}
+
+
+def exp_containers(ctx, b):
+    meta = {"compose": [], "containers": []}
+    for i, src in enumerate(compose_files()):
+        rel = f"containers/compose/{i}/{os.path.basename(src)}"
+        try:
+            shutil.copyfile(P(src), b.p(rel))
+            os.chmod(b.path + "/" + rel, 0o600)
+            meta["compose"].append({"src": src, "rel": rel})
+        except OSError:
+            pass
+    for tool in ("docker", "podman"):
+        if have(tool):
+            o = out([tool, "ps", "-a", "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}"], timeout=60)
+            if o:
+                b.put(f"containers/{tool}-ps.txt", o)
+                meta["containers"] += [f"{tool}: {ln.split(chr(9))[0]} ({ln.split(chr(9))[1]})" for ln in o.splitlines() if "\t" in ln]
+            mounts = out([tool, "ps", "-aq"], timeout=30).split()
+            if mounts:
+                insp = out([tool, "inspect", "--format", "{{.Name}}: {{range .Mounts}}{{.Source}} -> {{.Destination}}; {{end}}"] + mounts, timeout=60)
+                b.put(f"containers/{tool}-mounts.txt", insp)
+    return meta
+
+
+def exp_pihole(ctx, b):
+    tmp = tempfile.mkdtemp(prefix="mig-pihole-")
+    try:
+        cmd = ["pihole-FTL", "--teleporter"] if have("pihole-FTL") and not have("pihole") else ["pihole", "-a", "-t"]
+        try:
+            r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, check=False)
+        except OSError as ex:
+            raise RuntimeError(str(ex))
+        rc, o, e = r.returncode, r.stdout, r.stderr
+        files = [f for f in os.listdir(tmp)]
+        if rc != 0 or not files:
+            raise RuntimeError((e or o).strip()[-200:] or "Teleporter made no file")
+        shutil.copyfile(os.path.join(tmp, files[0]), b.p("pihole/" + files[0]))
+        os.chmod(b.path + "/pihole/" + files[0], 0o600)
+        return {"file": "pihole/" + files[0]}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def exp_cron(ctx, b):
+    files = save_files(b, "cron", [p[len(ROOT):] if ROOT else p for p in glob.glob(P("/var/spool/cron/crontabs/*"))] + custom_files("/etc/cron.d/*"))
+    return {"files": files}
+
+
+def exp_units(ctx, b):
+    files = save_files(b, "units", custom_units())
+    for f in files:
+        name = os.path.basename(f["src"])
+        f["enabled"] = out(["systemctl", "is-enabled", name]).strip() == "enabled"
+    return {"files": files}
+
+
+def exp_packages(ctx, b):
+    pk = installed_packages()
+    b.putj("packages/packages.json", pk)
+    return {"count": len(pk)}
+
+
+def exp_reference(ctx, b):
+    paths = ["/etc/ssh/sshd_config", "/etc/ufw/user.rules", "/etc/ufw/user6.rules", "/etc/ufw/ufw.conf", "/etc/nftables.conf",
+             "/etc/fail2ban/jail.local", "/etc/smartd.conf", "/etc/timeshift/timeshift.json", "/etc/apt/sources.list", "/etc/sysctl.conf",
+             "/etc/msmtprc", "/etc/ups/ups.conf", "/etc/hdparm.conf", "/etc/logrotate.conf"]
+    for pat in ("/etc/ssh/sshd_config.d/*.conf", "/etc/apt/sources.list.d/*", "/etc/apt/preferences.d/*", "/etc/sysctl.d/*.conf",
+                "/etc/modprobe.d/*.conf", "/etc/fail2ban/jail.d/*"):
+        paths += [p[len(ROOT):] if ROOT else p for p in glob.glob(P(pat))]
+    paths += custom_files("/etc/udev/rules.d/*.rules")
+    files = save_files(b, "reference", paths)
+    for name, cmd in (("ufw-status.txt", ["ufw", "status", "verbose"]), ("nft-ruleset.txt", ["nft", "list", "ruleset"]),
+                      ("iptables-save.txt", ["iptables-save"]), ("lvs.txt", ["lvs"]), ("vgs.txt", ["vgs"]), ("zpool-status.txt", ["zpool", "status"]),
+                      ("mdstat.txt", ["cat", "/proc/mdstat"]), ("smart-scan.txt", ["smartctl", "--scan"]), ("crontab-root.txt", ["crontab", "-l"])):
+        o = out(cmd, timeout=30)
+        if o.strip():
+            b.put("reference/" + name, o)
+    return {"files": files}
+
+
+def exp_ssh_hostkeys(ctx, b):
+    return {"files": save_files(b, "secrets/ssh", [p[len(ROOT):] if ROOT else p for p in glob.glob(P("/etc/ssh/ssh_host_*"))])}
+
+
+def exp_wireguard(ctx, b):
+    files = save_files(b, "secrets/wireguard", [p[len(ROOT):] if ROOT else p for p in glob.glob(P("/etc/wireguard/*.conf"))])
+    for f in files:
+        f["enabled"] = out(["systemctl", "is-enabled", "wg-quick@" + os.path.basename(f["src"])[:-5]]).strip() == "enabled"
+    return {"files": files}
+
+
+def exp_wifi(ctx, b):
+    _, secret = nm_files()
+    return {"files": save_files(b, "secrets/wifi", secret)}
+
+
+EXPORTERS = {
+    "fstab": exp_fstab, "network": exp_network, "identity": exp_identity, "plex": exp_plex, "users": exp_users,
+    "samba": exp_samba, "nfs": exp_nfs, "containers": exp_containers, "pihole": exp_pihole, "cron": exp_cron,
+    "units": exp_units, "packages": exp_packages, "reference": exp_reference, "user-passwords": exp_user_passwords,
+    "samba-users": exp_samba_users, "ssh-hostkeys": exp_ssh_hostkeys, "wireguard": exp_wireguard, "wifi": exp_wifi,
+    "credentials": exp_credentials,
+}
+
+
+# ---------------------------------------------------------------- talking to the person (command line)
+
+def ask(prompt, default=""):
+    if not sys.stdin.isatty():
+        return default
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        return default
+
+
+def parse_numbers(text, n):
+    picked = set()
+    for tok in re.split(r"[ ,]+", text.strip()):
+        m = re.match(r"^(\d+)(?:-(\d+))?$", tok)
+        if m:
+            lo, hi = int(m.group(1)), int(m.group(2) or m.group(1))
+            picked.update(i for i in range(lo, hi + 1) if 1 <= i <= n)
+    return picked
+
+
+def checklist(items, selected, title, secrets_toggle=None):
+    """A numbered list you toggle. items: dicts with id, title, note, group, available, secret.
+    Returns (selected ids, secrets flag)."""
+    selected = set(selected)
+    secrets = bool(secrets_toggle)
+    while True:
+        say(f"\n{title}\n")
+        group = None
+        for i, it in enumerate(items, 1):
+            if it["group"] != group:
+                group = it["group"]
+                say(f"  {group}")
+            if not it["available"]:
+                say(f"      {i:>2}. [ ] {it['title']}  (not found)")
+                continue
+            mark = "x" if it["id"] in selected else " "
+            size = f", {fmt_size(it['size'])}" if it.get("size") else ""
+            note = f"  ({it['note']}{size})" if it.get("note") or size else ""
+            say(f"      {i:>2}. [{mark}] {it['title']}{note}")
+        hint = "numbers toggle (2 5 7-9), a = all, n = none"
+        if secrets_toggle is not None:
+            hint += f", s = secrets {'ON' if secrets else 'off'}"
+        ans = ask(f"\n{hint}, Enter = continue: ")
+        if not ans:
+            return selected, secrets
+        if ans.lower() == "a":
+            selected = {it["id"] for it in items if it["available"] and (secrets or not it.get("secret"))}
+        elif ans.lower() == "n":
+            selected = set()
+        elif ans.lower() == "s" and secrets_toggle is not None:
+            secrets = not secrets
+            for it in items:
+                if it.get("secret") and it["available"]:
+                    (selected.add if secrets else selected.discard)(it["id"])
+        else:
+            for k in parse_numbers(ans, len(items)):
+                it = items[k - 1]
+                if it["available"]:
+                    selected.symmetric_difference_update({it["id"]})
+
+
+# ---------------------------------------------------------------- where the bundle goes
+
+def mount_candidates():
+    """Mounted drives that could hold a bundle: (mountpoint, free bytes, fstype, device)."""
+    res = []
+    o = out(["df", "-B1", "-T", "--output=target,source,fstype,avail"])
+    for ln in o.splitlines()[1:]:
+        f = ln.split()
+        if len(f) < 4 or not f[1].startswith("/dev/") or f[2] in ("vfat", "squashfs", "iso9660", "tmpfs"):
+            continue
+        try:
+            res.append((f[0], int(f[3]), f[2], f[1]))
+        except ValueError:
+            pass
+    return res
+
+
+def check_destination(dest, needed, force=False):
+    """Refuse places that would lose the bundle or cannot hold it. -> (ok, problems)"""
+    problems = []
+    o = out(["findmnt", "-T", dest, "-no", "SOURCE,FSTYPE"]).split()
+    src = re.sub(r"\[.*\]$", "", o[0]) if o else ""
+    fstype = o[1] if len(o) > 1 else ""
+    idx = Index(load_devices())
+    root_disk = idx.root_disk()
+    d = idx.by_path.get(src)
+    disk = idx.disk_of(d) if d else None
+    if root_disk and disk and disk["path"] == root_disk:
+        problems.append(f"{dest} is on the system drive ({root_disk}). If the reinstall replaces that drive, the bundle goes with it. "
+                        "Choose another drive or a USB stick.")
+    if fstype == "vfat":
+        problems.append("a FAT drive cannot hold files over 4 GB (the Plex copy). Use ext4, exFAT or NTFS.")
+    try:
+        st = os.statvfs(dest)
+        free = st.f_bavail * st.f_frsize
+        if needed and free < needed * 1.05 + (1 << 30):
+            problems.append(f"{dest} has {fmt_size(free)} free and about {fmt_size(needed)} is needed.")
+    except OSError as e:
+        problems.append(f"cannot use {dest}: {e}")
+    return (not problems or force), problems
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_sums(bdir):
+    lines = []
+    for dirpath, _, files in os.walk(bdir):
+        for f in sorted(files):
+            full = os.path.join(dirpath, f)
+            rel = os.path.relpath(full, bdir)
+            if rel == "SHA256SUMS":
+                continue
+            lines.append(f"{sha256_file(full)}  {rel}")
+    wr(bdir + "/SHA256SUMS", "\n".join(sorted(lines, key=lambda x: x.split("  ", 1)[1])) + "\n")
+    return len(lines)
+
+
+def install_snippet(items):
+    net = items.get("network", {}).get("meta") or {}
+    ident_ = items.get("identity", {}).get("meta") or {}
+    lines = ["# Lines for aouateos-install.conf (unattended install): same name, time zone and address after the reinstall.",
+             "# Copy the ones you want into that file. Only NET_* need the network part of this bundle."]
+    if ident_.get("hostname"):
+        lines.append(f"HOSTNAME={ident_['hostname'].split('.')[0]}")
+    if ident_.get("timezone"):
+        lines.append(f"TIMEZONE={ident_['timezone']}")
+    if re.match(r"^[a-z]{2,3}_[A-Z]{2}(\.UTF-8)?$", ident_.get("locale", "")):
+        lines.append(f"LOCALE={ident_['locale']}")
+    if net.get("found") and net.get("cidr") and net.get("gateway") and not net.get("wireless"):
+        lines.append(f"NET_ADDRESS={net['cidr']}")
+        lines.append(f"NET_GATEWAY={net['gateway']}")
+        lines.append(f'NET_DNS="{" ".join(net.get("dns") or [net["gateway"]])}"')
+    return "\n".join(lines) + "\n"
+
+
+BUNDLE_README = """AouateOS migration bundle from {host}, saved {when}.
+
+What is in it
+{contents}
+
+How to use it
+  1. Reinstall (or install AouateOS on the new drive). To come up on the same address right away,
+     copy the lines from install/aouateos-install.conf.snippet into aouateos-install.conf, or type
+     the same address when the installer asks for the network.
+  2. Attach the drive holding this folder. On the new system run:  sudo aouateos-migrate import
+     (or open Migration in the menu). It finds this folder by itself.
+  3. Review the list, press Restore. Nothing is changed before you confirm, and every file it
+     replaces is first copied to /var/lib/aouateos/migrate-backup/.
+
+{secrets}Keep this folder on a drive you trust; do not leave it on a shared or cloud folder.
+It contains your Plex login token, and the account names and keys of this server.
+"""
+
+
+def cmd_export(a):
+    if not is_root():
+        die("run this as root (sudo): it reads system files and stops Plex while copying it")
+    tty = sys.stdin.isatty() and not a.yes
+    secrets = a.secrets
+    items = catalog(secrets)
+    by_id = {i["id"]: i for i in items}
+    if a.items:
+        if a.items == "all":
+            sel = {i["id"] for i in items if i["available"] and (secrets or not i["secret"])}
+        else:
+            sel = set()
+            for k in a.items.split(","):
+                k = k.strip()
+                if k == "home":
+                    sel |= {i["id"] for i in items if i["id"].startswith("home:") and i["available"]}
+                elif k in by_id and by_id[k]["available"]:
+                    sel.add(k)
+                else:
+                    die(f"'{k}' is not something this machine has (see: aouateos-migrate list)")
+    elif tty:
+        sel, secrets = checklist(items, {i["id"] for i in items if i["available"] and i["default"]}, "What should be saved?", secrets_toggle=secrets)
+    else:
+        sel = {i["id"] for i in items if i["available"] and i["default"]}
+    if any(by_id[s]["secret"] for s in sel):
+        secrets = True
+    ctx = Ctx(secrets=secrets, plex_mode=a.plex, live=a.live)
+    if "plex" in sel and tty and not a.plex_given:
+        ans = ask("Plex: [f]ull copy (everything) or [l]ean (skip poster and thumbnail caches, which Plex rebuilds; much smaller)? [F/l] ", "f")
+        ctx.plex_mode = "lean" if ans.lower().startswith("l") else "full"
+    needed = sum((by_id[s].get("size") or 0) for s in sel if s != "plex") + (plex_size(plex_info(), ctx.plex_mode) if "plex" in sel and plex_info() else 0) + (50 << 20)
+    dest = a.to
+    if not dest and tty:
+        cands = [c for c in mount_candidates() if check_destination(c[0], needed)[0]]
+        say("\nWhere should the bundle be saved? It must be on a drive that survives the reinstall.")
+        for i, c in enumerate(cands, 1):
+            say(f"  {i}. {c[0]}   ({fmt_size(c[1])} free, {c[2]}, {c[3]})")
+        ans = ask("Number, or type a folder path: ")
+        dest = cands[int(ans) - 1][0] if ans.isdigit() and 1 <= int(ans) <= len(cands) else ans
+    if not dest:
+        die("say where to save it: --to /path/on/another/drive")
+    if not os.path.isdir(dest):
+        die(f"{dest} is not a folder")
+    ok, problems = check_destination(dest, needed, a.force)
+    for p in problems:
+        say(("warning: " if ok else "stop: ") + p)
+    if not ok:
+        die("choose another place (or --force if you really mean it)")
+    if tty:
+        say(f"\nAbout to save {len(sel)} items (about {fmt_size(needed)}) to {dest}." + ("\nPlex will be stopped while its folder is copied, then started again." if "plex" in sel and not a.live else ""))
+        if ask("Start? [y/N] ").lower() not in ("y", "yes"):
+            die("nothing was changed", 0)
+    bdir = os.path.join(dest, f"aouateos-migration-{ctx.host}-{stamp()}")
+    os.makedirs(bdir, mode=0o700)
+    b = Bundle(bdir)
+    manifest = {"schema": SCHEMA, "tool": "aouateos-migrate", "created": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "source": {"hostname": ctx.host}, "secrets": secrets, "plex_mode": ctx.plex_mode, "items": {}, "failed": {}}
+    say(f"\nSaving to {bdir}\n")
+    order = ["inventory"] + [i["id"] for i in items if i["id"] in sel]
+    for iid in order:
+        title = "Inventory (drives, network, packages)" if iid == "inventory" else by_id[iid]["title"]
+        say(f"  * {title}")
+        try:
+            if iid == "inventory":
+                meta = exp_inventory(ctx, b)
+                manifest["source"].update(meta)
+            elif iid.startswith("home:"):
+                meta = exp_home(ctx, b, iid[5:])
+            else:
+                meta = EXPORTERS[iid](ctx, b)
+            manifest["items"][iid] = {"title": title, "secret": bool(by_id.get(iid, {}).get("secret")), "meta": meta}
+        except Exception as e:  # one failing item must not lose the others
+            manifest["failed"][iid] = str(e)
+            say(f"    FAILED: {e}")
+    b.putj("manifest.json", manifest)
+    b.put("install/aouateos-install.conf.snippet", install_snippet(manifest["items"]), 0o644)
+    contents = "\n".join(f"  - {v['title']}" for v in manifest["items"].values())
+    b.put("README.txt", BUNDLE_README.format(host=ctx.host, when=manifest["created"], contents=contents,
+                                             secrets="This bundle includes SECRETS (password hashes / keys). " if secrets else ""), 0o644)
+    say("\n  * Checksums (a big Plex copy takes a few minutes)")
+    n = write_sums(bdir)
+    total = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(bdir) for f in fs)
+    say(f"\nDone: {len(manifest['items']) - 1} items, {n} files, {fmt_size(total)} in\n  {bdir}")
+    if manifest["failed"]:
+        say("\nThese could not be saved: " + ", ".join(manifest["failed"]))
+    say("\nNext: reinstall, attach this drive, then on the new system run:  sudo aouateos-migrate import")
+    if "network" in manifest["items"]:
+        say("To come back on the same address straight away, use the lines in install/aouateos-install.conf.snippet when installing.")
+    return 2 if manifest["failed"] else 0
+
+
+def cmd_list(a):
+    items = catalog(a.secrets)
+    if a.json:
+        print(json.dumps(items))
+        return 0
+    for it in items:
+        say(f"{it['id']:<16} {'yes' if it['available'] else 'no ':<4} {it['title']}" + (f"  ({it['note']})" if it["note"] else ""))
+    return 0
+
+
+# ---------------------------------------------------------------- finding and checking bundles
+
+TMP_BASE = P("/run/aouateos-migrate")
+
+
+def temp_mounts():
+    """[(device, folder)] for the drives this tool attached read-only to look for bundles."""
+    res = []
+    for ln in rd("/proc/mounts").splitlines():
+        f = ln.split()
+        if len(f) > 1 and f[1].startswith(TMP_BASE + "/"):
+            res.append((f[0], f[1]))
+    return res
+
+
+def unmount_temp():
+    for _, mp in temp_mounts():
+        run(["umount", mp])
+        try:
+            os.rmdir(mp)
+        except OSError:
+            pass
+
+
+def bundles_under(root, depth=3):
+    found = []
+    if not os.path.isdir(root):
+        return found
+    base = root.rstrip("/").count("/")
+    for dirpath, dirs, files in os.walk(root):
+        if "manifest.json" in files and os.path.basename(dirpath).startswith("aouateos-migration-"):
+            found.append(dirpath)
+            dirs[:] = []
+        elif dirpath.count("/") - base >= depth:
+            dirs[:] = []
+        else:
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("proc", "sys", "lost+found", "Plex Media Server")]
+    return found
+
+
+def read_manifest(bdir):
+    try:
+        m = json.loads(rd(os.path.join(bdir, "manifest.json")))
+    except ValueError:
+        return None
+    return m if isinstance(m, dict) and m.get("schema") == SCHEMA and m.get("tool") == "aouateos-migrate" else None
+
+
+def scan_bundles(paths=None, mount=True):
+    roots = list(paths or [])
+    if not roots:
+        roots = [P(p) for p in ("/mnt", "/media", "/srv", "/run/media", "/home", "/root")]
+        roots += [d["mountpoint"] for d in load_devices() if d.get("mountpoint") and d["mountpoint"].startswith("/") and d["mountpoint"] not in ("/", "/boot", "/boot/efi")]
+        if mount and is_root():
+            skip = ("swap", "LVM2_member", "crypto_LUKS", "linux_raid_member", "zfs_member", "iso9660")
+            have_tmp = {dev for dev, _ in temp_mounts()}
+            for d in load_devices():
+                if d["fstype"] and d["fstype"] not in skip and not d["mountpoint"] and d["type"] in ("part", "disk", "lvm", "crypt") \
+                        and d["path"] not in have_tmp:
+                    mp = f"{TMP_BASE}/{d['name']}"
+                    os.makedirs(mp, exist_ok=True)
+                    if run(["mount", "-o", "ro,noexec,nosuid,nodev", d["path"], mp])[0] != 0:
+                        os.rmdir(mp)
+        roots += [mp for _, mp in temp_mounts()]
+    seen, res = set(), []
+    for r in dict.fromkeys(roots):
+        for bdir in bundles_under(r):
+            real = os.path.realpath(bdir)
+            m = read_manifest(bdir)
+            if real in seen or not m:
+                continue
+            seen.add(real)
+            res.append({"path": bdir, "host": m["source"].get("hostname", "?"), "created": m.get("created", ""),
+                        "items": len(m.get("items", {})) - 1, "secrets": bool(m.get("secrets"))})
+    return sorted(res, key=lambda x: x["created"], reverse=True)
+
+
+def cmd_scan(a):
+    res = scan_bundles(a.paths)
+    if a.json:
+        print(json.dumps(res))
+    elif not res:
+        say("No migration bundles found. Attach the drive you saved it on, or give the folder: aouateos-migrate scan /path")
+    elif not a.json and any(r["path"].startswith(TMP_BASE) for r in res):
+        say(f"(drives that were not mounted are attached read-only under {TMP_BASE}; they are released when an import finishes or at reboot)")
+    for r in res:
+        if not a.json:
+            say(f"{r['path']}\n    from {r['host']}, {r['created']}, {r['items']} items" + (", includes secrets" if r["secrets"] else ""))
+    return 0 if res else 1
+
+
+def verify_bundle(bdir, say_=say):
+    """Compare every file with its recorded checksum. -> list of problems"""
+    sums = rd(os.path.join(bdir, "SHA256SUMS"))
+    if not sums.strip():
+        return ["SHA256SUMS is missing"]
+    problems, root = [], os.path.realpath(bdir)
+    listed = set()
+    for ln in sums.splitlines():
+        h, _, rel = ln.partition("  ")
+        full = os.path.realpath(os.path.join(bdir, rel))
+        if not full.startswith(root + os.sep):
+            problems.append(f"{rel}: outside the bundle")
+            continue
+        listed.add(rel)
+        if not os.path.isfile(full):
+            problems.append(f"{rel}: missing")
+        elif sha256_file(full) != h:
+            problems.append(f"{rel}: changed or damaged")
+    return problems
+
+
+# ---------------------------------------------------------------- importing
+
+ALLOWED_DEST = ("/etc/", "/var/spool/cron/crontabs/", "/opt/", "/srv/", "/home/", "/root/", "/usr/local/")
+
+
+def safe_dest(src):
+    """A bundle is data from a drive: it may only write in the places migration is meant to."""
+    n = os.path.normpath(src)
+    return n if n == src and src.startswith(ALLOWED_DEST) else None
+
+
+def safe_rel(bdir, rel):
+    root = os.path.realpath(bdir)
+    full = os.path.realpath(os.path.join(bdir, rel))
+    return full if full.startswith(root + os.sep) else None
+
+
+class IC:
+    """One import run: prints what happens, keeps the report, and in dry-run mode changes nothing."""
+    def __init__(self, bdir, manifest, dry=False, opts=None):
+        self.bdir, self.m, self.dry, self.opts = bdir, manifest, dry, opts or {}
+        self.ts = stamp()
+        self.host = manifest["source"].get("hostname", "old")
+        self.refdir = f"{REFERENCE}/{self.host}-{self.ts}"
+        self.lines, self.bad, self.warned = [], 0, 0
+        self.network_pending = False
+
+    def _p(self, tag, msg):
+        line = f"  [{tag}] {msg}"
+        say(line)
+        self.lines.append(line)
+
+    def info(self, msg):
+        self._p("i" if not self.dry else "dry", msg)
+
+    def ok(self, msg):
+        self._p("ok" if not self.dry else "dry", msg)
+
+    def warn(self, msg):
+        self.warned += 1
+        self._p("!", msg)
+
+    def fail(self, msg):
+        self.bad += 1
+        self._p("x", msg)
+
+    def sh(self, cmd, stdin=None):
+        if self.dry:
+            self.info("would run: " + " ".join(cmd))
+            return 0, "", ""
+        return run(cmd, stdin=stdin)
+
+    def backup(self, real):
+        dst = f"{BACKUPS}/{self.ts}/{real.lstrip('/').replace('/', '__')}"
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(real, dst)
+
+    def write(self, real, text, mode=0o644):
+        if self.dry:
+            self.info(f"would write {real}")
+            return
+        if os.path.exists(real):
+            self.backup(real)
+        os.makedirs(os.path.dirname(real), exist_ok=True)
+        tmp = real + ".migrate-new"
+        wr(tmp, text, mode)
+        os.replace(tmp, real)
+
+    def meta(self, iid):
+        return self.m["items"][iid]["meta"]
+
+    def file(self, rel):
+        full = safe_rel(self.bdir, rel)
+        return full if full and os.path.isfile(full) else None
+
+
+def restore_files(ic, files, overwrite=False):
+    done = 0
+    for f in files:
+        src_path, srcfile = safe_dest(f["src"]), ic.file(f["rel"])
+        if not src_path or not srcfile:
+            ic.warn(f"skipped {f['src']}: not a path migration may write, or missing from the bundle")
+            continue
+        dst = P(src_path)
+        if os.path.exists(dst) and not overwrite:
+            ic.info(f"kept the existing {src_path}")
+            continue
+        if ic.dry:
+            ic.info(f"would restore {src_path}")
+        else:
+            if os.path.exists(dst):
+                ic.backup(dst)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(srcfile, dst)
+            os.chmod(dst, f.get("mode", 0o644) & 0o777)
+            ic.ok(f"restored {src_path}")
+        done += 1
+    return done
+
+
+def ref_copy(ic, rels):
+    """Put reading copies where you can find them (nothing is applied from them)."""
+    n = 0
+    for rel in rels:
+        src = ic.file(rel)
+        if src and not ic.dry:
+            os.makedirs(ic.refdir, mode=0o700, exist_ok=True)
+            shutil.copyfile(src, os.path.join(ic.refdir, os.path.basename(rel)))
+            n += 1
+    return n
+
+
+def imp_identity(ic):
+    m = ic.meta("identity")
+    cur = rd(P("/etc/hostname")).strip()
+    hn = m.get("hostname", "")
+    if hn and hn != cur:
+        ic.sh(["hostnamectl", "set-hostname", hn])
+        hosts = rd(P("/etc/hosts"))
+        if cur and not ic.dry:
+            ic.write(P("/etc/hosts"), re.sub(r"^(127\.0\.1\.1\s+.*)\b" + re.escape(cur) + r"\b", r"\g<1>" + hn, hosts, flags=re.M))
+        ic.ok(f"host name {cur or '(none)'} -> {hn}")
+    tz = m.get("timezone", "")
+    if tz and re.match(r"^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$", tz):
+        ic.sh(["timedatectl", "set-timezone", tz])
+        ic.ok(f"time zone {tz}")
+    loc = m.get("locale", "")
+    if loc:
+        have_locales = out(["locale", "-a"]).lower().replace("utf8", "utf-8").split()
+        if loc.lower().replace("utf8", "utf-8") in have_locales or ic.dry:
+            ic.sh(["localectl", "set-locale", "LANG=" + loc])
+            ic.ok(f"language {loc}")
+        else:
+            ic.warn(f"language {loc} is not generated on this machine (run dpkg-reconfigure locales)")
+    extra = [ln for ln in m.get("hosts_extra", []) if re.match(r"^[\w.:-]+\s+[\w.\s-]+$", ln)]
+    cur_hosts = rd(P("/etc/hosts"))
+    if extra and "aouateos-migrate" not in cur_hosts:
+        ic.write(P("/etc/hosts"), cur_hosts.rstrip("\n") + "\n# --- from the old server, by aouateos-migrate ---\n" + "\n".join(extra) + "\n# --- end ---\n")
+        ic.ok(f"{len(extra)} of your /etc/hosts lines added")
+
+
+def imp_users(ic):
+    existing = {u["name"]: u for u in read_passwd()}
+    uids = {u["uid"] for u in existing.values()}
+    gnames = {g["name"] for g in read_groups()}
+    gids = {g["gid"] for g in read_groups()}
+    for u in ic.meta("users")["users"]:
+        name = u["name"]
+        if not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", name):
+            ic.warn(f"skipped account with an unusual name: {name!r}")
+            continue
+        if name in existing:
+            if existing[name]["uid"] != u["uid"]:
+                ic.warn(f"{name} exists here with id {existing[name]['uid']} (was {u['uid']}): files on your data drives owned by {u['uid']} will not match; fix with chown")
+            else:
+                ic.info(f"{name} already exists")
+        else:
+            pg = u.get("primary_group") or name
+            if pg not in gnames:
+                cmd = ["groupadd"] + (["-g", str(u["gid"])] if u["gid"] not in gids else []) + [pg]
+                ic.sh(cmd)
+                gnames.add(pg)
+            cmd = ["useradd", "-m", "-g", pg, "-s", u["shell"] if u["shell"].startswith("/") else "/bin/bash", "-c", u.get("gecos", "")]
+            if u["uid"] not in uids:
+                cmd += ["-u", str(u["uid"])]
+            else:
+                ic.warn(f"id {u['uid']} is taken here, so {name} gets a new id: files on your data drives owned by {u['uid']} will not match")
+            rc, _, err = ic.sh(cmd + [name])
+            if rc != 0:
+                ic.fail(f"could not create {name}: {err.strip()}")
+                continue
+            ic.ok(f"account {name} created (no password yet: use the password step, SSH keys, or set one with passwd)")
+            uids.add(u["uid"])
+        groups = [g for g in u.get("groups", []) if g in gnames]
+        if groups:
+            ic.sh(["usermod", "-aG", ",".join(groups), name])
+            ic.ok(f"{name}: groups {', '.join(groups)}")
+        rel = f"users/{name}.authorized_keys"
+        keys = ic.file(rel)
+        if keys:
+            now = {x["name"]: x for x in read_passwd()}.get(name)
+            home = P((now or u)["home"])
+            path = home + "/.ssh/authorized_keys"
+            have_keys = set(rd(path).splitlines())
+            add = [ln for ln in rd(keys).splitlines() if ln.strip() and ln not in have_keys]
+            if add and not ic.dry:
+                os.makedirs(home + "/.ssh", mode=0o700, exist_ok=True)
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write("\n".join(add) + "\n")
+                os.chmod(path, 0o600)
+                os.chmod(home + "/.ssh", 0o700)
+                if now:
+                    for p in (home + "/.ssh", path):
+                        try:
+                            os.chown(p, now["uid"], now["gid"])
+                        except PermissionError:
+                            ic.warn(f"could not set the owner of {p}")
+            if add:
+                ic.ok(f"{name}: {len(add)} SSH keys added")
+
+
+def imp_user_passwords(ic):
+    path = ic.file("secrets/shadow.json")
+    hashes = json.loads(rd(path)) if path else {}
+    names = {u["name"] for u in read_passwd()}
+    for name, h in hashes.items():
+        if name not in names and not ic.dry:
+            ic.warn(f"no account {name} here: password skipped (select 'User accounts' too)")
+            continue
+        rc, _, err = (0, "", "") if ic.dry else run(["chpasswd", "-e"], stdin=f"{name}:{h}\n")
+        if rc == 0:
+            ic.ok(f"{name}: password restored")
+        else:
+            ic.fail(f"{name}: {err.strip()}")
+
+
+def imp_home(ic, name):
+    meta = ic.meta("home:" + name)
+    users = {u["name"]: u for u in read_passwd()}
+    if name not in users:
+        ic.warn(f"{name} has no account here yet: select 'User accounts' as well")
+        return
+    arc = ic.file(meta["archive"])
+    if not arc:
+        ic.fail("archive missing from the bundle")
+        return
+    if ic.dry:
+        ic.info(f"would unpack {name}'s settings into {users[name]['home']} (existing files are kept)")
+        return
+    ok, err = unpack(arc, ["--skip-old-files", "-C", P(users[name]["home"])], as_user=name)
+    if ok:
+        ic.ok(f"{name}: settings unpacked (files that already exist were kept)")
+    else:
+        ic.fail(f"{name}: {err}")
+
+
+def imp_credentials(ic):
+    restore_files(ic, ic.meta("credentials")["files"])
+
+
+def imp_ssh_hostkeys(ic):
+    n = restore_files(ic, ic.meta("ssh-hostkeys")["files"], overwrite=True)
+    if n and not ic.dry:
+        ic.sh(["systemctl", "restart", "ssh"])
+        ic.ok("SSH restarted with the old host keys (your other computers will not see a changed key)")
+
+
+def decode_mp(mp):
+    return unescape_fstab(mp)
+
+
+def fstab_rows(ic):
+    old = json.loads(rd(os.path.join(ic.bdir, "inventory/devices.json")) or "[]")
+    rows, _ = plan_fstab(rd(os.path.join(ic.bdir, "fstab/fstab")), old, load_devices(), ic.opts.get("maps"), rd(P("/etc/fstab")))
+    for r in rows:
+        if r["mp"] in ic.opts.get("fstab_include", ()) and r["new_dev"] and r["status"] != "missing":
+            r["selected"] = True
+        if r["mp"] in ic.opts.get("fstab_exclude", ()):
+            r["selected"] = False
+    return rows
+
+
+def print_fstab(ic, rows):
+    for r in rows:
+        if r["kind"] in ("swap", "pseudo"):
+            continue
+        what = {"ok": "same drive", "renamed": "same drive, new name", "remapped": "found by ID", "manual": "chosen by you",
+                "network": "network", "bind": "bind", "skip": "left out", "missing": "NOT FOUND", "ambiguous": "CHOOSE"}.get(r["status"], r["status"])
+        move = f"{r['old_dev'] or r['spec']} -> {r['new_dev']}" if r["new_dev"] else r["spec"]
+        ic.info(f"{r['mp']:<22} {what:<22} {move}" + (f"   ({r['note']})" if r["note"] else ""))
+
+
+def mount_row(ic, r):
+    """Mount one drive. If the bundle is being read from that drive through a temporary read-only
+    mount, swap that for the real mount and carry on reading from there."""
+    mp = decode_mp(r["mp"])
+    tmp_mp = next((m for d, m in temp_mounts() if d == r["new_dev"]), None)
+    under = bool(tmp_mp) and not ic.dry and (ic.bdir == tmp_mp or ic.bdir.startswith(tmp_mp + "/"))
+    if under:
+        rel = os.path.relpath(ic.bdir, tmp_mp)
+        run(["umount", tmp_mp])
+    rc, o, err = ic.sh(["mount", mp])
+    if under:
+        if rc == 0:
+            ic.bdir = os.path.normpath(os.path.join(P(mp), rel))
+        else:
+            run(["mount", "-o", "ro,noexec,nosuid,nodev", r["new_dev"], tmp_mp])
+    return rc, o, err
+
+
+def imp_fstab(ic):
+    rows = fstab_rows(ic)
+    print_fstab(ic, rows)
+    meta = ic.meta("fstab")
+    ref_copy(ic, [f["rel"] for f in meta.get("files", [])])
+    if meta.get("has_crypttab"):
+        ic.warn("the old server unlocked encrypted drives (crypttab). A copy is in " + ic.refdir + ": set those up (aouateos-disk) or their mounts will fail")
+    chosen = [r for r in rows if r["selected"]]
+    for r in rows:
+        if r["status"] in ("missing", "ambiguous"):
+            ic.warn(f"{r['mp']}: {r['note']}. Choose it in the window, or run again with --map '{r['spec']}=/dev/sdXN'")
+    if not chosen:
+        ic.info("no drive mounts to add")
+        return
+    current = rd(P("/etc/fstab"))
+    block = render_block(chosen, ic.host)
+    if "by aouateos-migrate" in current and not ic.opts.get("again"):
+        ic.warn("this fstab already has a migrated block: adding another (remove the old one if it is stale)")
+    new = current.rstrip("\n") + "\n\n" + block
+    fd, tmp = tempfile.mkstemp(prefix="fstab-check-")
+    os.close(fd)
+    wr(tmp, new, 0o600)
+    rc, o, e = run(["findmnt", "--verify", "--tab-file", tmp]) if have("findmnt") else (0, "", "")
+    os.unlink(tmp)
+    for ln in (o + e).splitlines():
+        if re.search(r"\b(error|unreachable|cannot|invalid)\b", ln, re.I):
+            ic.warn("fstab check: " + ln.strip())
+    ic.write(P("/etc/fstab"), new, 0o644)
+    for r in chosen:
+        mp = decode_mp(r["mp"])
+        if not os.path.isdir(P(mp)):
+            if ic.dry:
+                ic.info(f"would create {mp}")
+            else:
+                os.makedirs(P(mp), exist_ok=True)
+    ic.ok(f"{len(chosen)} mounts added to /etc/fstab (the old file is in {BACKUPS}/{ic.ts}/)")
+    ic.sh(["systemctl", "daemon-reload"])
+    for r in chosen:
+        rc, _, err = mount_row(ic, r)
+        if rc == 0:
+            ic.ok(f"mounted {r['mp']}")
+        else:
+            ic.warn(f"could not mount {r['mp']} now: {err.strip()[:160]}")
+
+
+def package_status(names):
+    """name -> installed | available | unavailable"""
+    st = {n: "unavailable" for n in names}
+    for i in range(0, len(names), 150):
+        chunk = names[i:i + 150]
+        for ln in run(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Abbrev}\n"] + chunk)[1].splitlines():
+            f = ln.split()
+            if len(f) >= 2 and f[1].startswith("ii"):
+                st[f[0]] = "installed"
+        cur = None
+        for ln in out(["apt-cache", "policy"] + chunk).splitlines():
+            m = re.match(r"^(\S+):$", ln)
+            if m:
+                cur = m.group(1)
+            elif cur and ln.strip().startswith("Candidate:") and "(none)" not in ln and st.get(cur) != "installed":
+                st[cur] = "available"
+    return st
+
+
+def imp_packages(ic):
+    path = ic.file("packages/packages.json")
+    pk = json.loads(rd(path)) if path else []
+    st = package_status([p["name"] for p in pk])
+    want = ic.opts.get("packages")
+    todo = [p["name"] for p in pk if st[p["name"]] == "available" and (want is None or p["name"] in want)]
+    skip = [p["name"] for p in pk if st[p["name"]] == "unavailable"]
+    ic.info(f"{sum(1 for v in st.values() if v == 'installed')} already installed, {len(todo)} to install, {len(skip)} need a repository that is not set up here")
+    if skip:
+        ic.info("not available: " + ", ".join(skip[:40]) + (" ..." if len(skip) > 40 else ""))
+    if not todo:
+        return
+    env_cmd = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y"]
+    rc, _, err = ic.sh(env_cmd + todo)
+    if rc == 0:
+        ic.ok(f"installed {len(todo)} programs")
+        return
+    ic.warn("installing them together failed; trying one by one")
+    failed = []
+    for n in todo:
+        if ic.sh(env_cmd + [n])[0] != 0:
+            failed.append(n)
+    if len(todo) > len(failed):
+        ic.ok(f"installed {len(todo) - len(failed)} programs")
+    if failed:
+        ic.fail("could not install: " + ", ".join(failed))
+
+
+def wait_http(url, tries=60):
+    import urllib.request
+    for _ in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                return r.read().decode("utf-8", "replace")
+        except Exception:
+            time.sleep(1)
+    return ""
+
+
+def fstab_mountpoints():
+    return [decode_mp(r["mp"]) for r in parse_fstab(rd(P("/etc/fstab"))) if r.get("spec") and r["mp"].startswith("/")]
+
+
+def imp_plex(ic):
+    meta = ic.meta("plex")
+    arc = ic.file(meta["archive"])
+    if not arc:
+        ic.fail("the Plex archive is missing from the bundle")
+        return
+    installed = out(["dpkg-query", "-W", "-f", "${Version}", "plexmediaserver"]).strip()
+    if not installed:
+        ic.warn("Plex is not installed on this machine yet (AouateOS installs it on first boot when it is online: sudo aouateos-firstboot). Run the import again for Plex afterwards.")
+        return
+    bundled = meta.get("version", "")
+    if bundled and run(["dpkg", "--compare-versions", bundled, "gt", installed])[0] == 0 and not ic.opts.get("force"):
+        ic.fail(f"the saved Plex data is from {bundled}, newer than the {installed} installed here: its database would not load. Update Plex first, or use --force")
+        return
+    support = plex_support_dir()
+    data = P(support) + "/Plex Media Server"
+    if ic.dry:
+        ic.info("would stop Plex while its data is replaced")
+    elif not stop_service("plexmediaserver"):
+        ic.fail("could not stop Plex")
+        return
+    aside = None
+    if os.path.isdir(data) and os.listdir(data) and not ic.dry:
+        aside = f"{data}.before-migrate-{ic.ts}"
+        os.rename(data, aside)
+        ic.info(f"the new, empty Plex folder was moved aside to {aside}")
+    if ic.dry:
+        ic.info(f"would unpack {fmt_size(meta.get('size'))} of Plex data into {support}")
+    else:
+        os.makedirs(P(support), exist_ok=True)
+        ok, err = unpack(arc, ["--no-same-owner", "-p", "-C", P(support)])
+        if not ok:
+            ic.fail("could not unpack the Plex data: " + err)
+            if aside:
+                shutil.rmtree(data, ignore_errors=True)
+                os.rename(aside, data)
+                ic.sh(["systemctl", "start", "plexmediaserver"])
+                ic.info("the Plex folder was put back as it was, and Plex started again")
+            return
+        for pid in glob.glob(data + "/*.pid"):
+            os.unlink(pid)
+        ic.sh(["chown", "-R", "plex:plex", data])
+        ic.ok("Plex data restored")
+        for key, path in re.findall(r'(TranscoderTempDirectory|ButlerDatabaseBackupPath)="(/[^"]+)"', rd(data + "/Preferences.xml")):
+            if not os.path.isdir(P(path)):
+                ic.warn(f"Plex setting {key} points at {path}, which does not exist here: change it in Plex settings, or create it")
+    paths = [p for p in meta.get("library_paths", []) if p.startswith("/") and not re.search(r"\s", p)]
+    mps = fstab_mountpoints()
+    need = [p for p in paths if any(p == m or p.startswith(m.rstrip("/") + "/") for m in mps if m != "/")]
+    if need:
+        ic.write(P("/etc/systemd/system/plexmediaserver.service.d/aouateos-mounts.conf"),
+                 "[Unit]\n# Written by aouateos-migrate. Plex only starts when its media drives are mounted:\n"
+                 "# started without them it would see empty libraries and could discard their metadata.\n"
+                 "# Delete this file if you would rather Plex always start.\nRequiresMountsFor=" + " ".join(need) + "\n")
+        ic.ok("Plex now waits for its media drives: " + ", ".join(need))
+    for p in paths:
+        if not os.path.isdir(P(p)) and not ic.dry:
+            ic.warn(f"Plex library folder {p} does not exist here: attach or mount that drive before opening Plex")
+    ic.sh(["systemctl", "daemon-reload"])
+    rc, _, err = ic.sh(["systemctl", "start", "plexmediaserver"])
+    if rc != 0:
+        ic.warn("Plex did not start (" + err.strip()[:120] + "): a media drive may be missing. See: systemctl status plexmediaserver")
+    elif not ic.dry and os.environ.get("AOUATEOS_MIGRATE_NOWAIT") != "1":
+        ident_ = wait_http("http://127.0.0.1:32400/identity")
+        mid = re.search(r'machineIdentifier="([^"]+)"', ident_)
+        if mid:
+            same = meta.get("machine_id") and mid.group(1) == meta["machine_id"]
+            ic.ok("Plex is running" + (" as the same server as before" if same else "") + ": http://<this address>:32400/web")
+        else:
+            ic.warn("Plex did not answer within a minute; check: journalctl -u plexmediaserver")
+
+
+def imp_samba(ic):
+    files = ic.meta("samba")["files"]
+    if not os.path.isdir(P("/etc/samba")) and not ic.dry:
+        ic.warn("Samba is not installed here: skipped (the old smb.conf stays in the bundle)")
+        return
+    f = files[0] if files else None
+    src = ic.file(f["rel"]) if f else None
+    if not src:
+        ic.fail("smb.conf is missing from the bundle")
+        return
+    if have("testparm") and run(["testparm", "-s", src])[0] != 0:
+        ic.fail("the old smb.conf does not pass testparm here: not applied")
+        return
+    restore_files(ic, files, overwrite=True)
+    ic.warn("smb.conf was replaced: shares AouateOS had set up are gone unless the old file had them (backup in " + f"{BACKUPS}/{ic.ts}/)")
+    ic.sh(["systemctl", "reload-or-restart", "smbd"])
+
+
+def imp_samba_users(ic):
+    src = ic.file("secrets/samba.smbpasswd")
+    if not src:
+        ic.fail("the Samba user list is missing")
+        return
+    rc, _, err = ic.sh(["pdbedit", "-i", "smbpasswd:" + src])
+    if rc == 0:
+        ic.ok("Samba users restored")
+    else:
+        ic.fail("Samba users: " + err.strip()[:200])
+
+
+def imp_nfs(ic):
+    if restore_files(ic, ic.meta("nfs")["files"], overwrite=True):
+        if have("exportfs") or ic.dry:
+            ic.sh(["exportfs", "-ra"])
+        else:
+            ic.warn("install nfs-kernel-server for these exports to be served")
+
+
+def imp_containers(ic):
+    meta = ic.meta("containers")
+    for c in meta.get("compose", []):
+        dst = safe_dest(c["src"])
+        src = ic.file(c["rel"])
+        if not dst or not src:
+            ic.warn(f"skipped {c['src']}")
+        elif os.path.exists(P(dst)):
+            ic.info(f"kept the existing {dst}")
+        elif ic.dry:
+            ic.info(f"would restore {dst}")
+        else:
+            os.makedirs(os.path.dirname(P(dst)), exist_ok=True)
+            shutil.copyfile(src, P(dst))
+            ic.ok(f"restored {dst}  (start it with: docker compose up -d, in that folder)")
+    for ln in meta.get("containers", [])[:30]:
+        ic.info("was running: " + ln)
+    ref_copy(ic, [f"containers/{n}" for n in ("docker-ps.txt", "docker-mounts.txt", "podman-ps.txt", "podman-mounts.txt")])
+    if meta.get("containers"):
+        ic.info("container data folders are not in the bundle: copy them from the old drive (their paths are in " + ic.refdir + ")")
+
+
+def imp_pihole(ic):
+    f = ic.meta("pihole")["file"]
+    if ic.file(f):
+        ref_copy(ic, [f])
+        ic.ok(f"Teleporter file saved to {ic.refdir}. Import it in the Pi-hole page: Settings > Teleporter > Import")
+
+
+def imp_cron(ic):
+    files = ic.meta("cron")["files"]
+    users = {u["name"] for u in read_passwd()}
+    for f in files:
+        if f["src"].startswith("/var/spool/cron/crontabs/"):
+            user = os.path.basename(f["src"])
+            src = ic.file(f["rel"])
+            if user not in users:
+                ic.warn(f"no account {user} here: its crontab was skipped")
+            elif os.path.exists(P(f["src"])):
+                ic.info(f"{user} already has a crontab: kept")
+            elif src:
+                rc, _, err = ic.sh(["crontab", "-u", user, src])
+                if rc == 0:
+                    ic.ok(f"crontab of {user} restored")
+                else:
+                    ic.fail(f"crontab of {user}: {err.strip()[:120]}")
+        else:
+            restore_files(ic, [f])
+
+
+def imp_units(ic):
+    files = ic.meta("units")["files"]
+    if restore_files(ic, files):
+        ic.sh(["systemctl", "daemon-reload"])
+        for f in files:
+            if f.get("enabled"):
+                ic.sh(["systemctl", "enable", os.path.basename(f["src"])])
+        ic.info("units that were enabled are enabled again; they start at the next boot")
+
+
+def imp_wireguard(ic):
+    files = ic.meta("wireguard")["files"]
+    if restore_files(ic, files):
+        for f in files:
+            if f.get("enabled"):
+                ic.sh(["systemctl", "enable", "wg-quick@" + os.path.basename(f["src"])[:-5]])
+
+
+def imp_wifi(ic):
+    if restore_files(ic, ic.meta("wifi")["files"]) and have("nmcli"):
+        ic.sh(["nmcli", "connection", "reload"])
+
+
+def imp_reference(ic):
+    files = ic.meta("reference")["files"]
+    n = ref_copy(ic, [f["rel"] for f in files])
+    refs = safe_rel(ic.bdir, "reference")
+    if refs and os.path.isdir(refs) and not ic.dry:
+        for f in os.listdir(refs):
+            if f.endswith(".txt"):
+                os.makedirs(ic.refdir, mode=0o700, exist_ok=True)
+                shutil.copyfile(os.path.join(refs, f), os.path.join(ic.refdir, f))
+                n += 1
+    if ic.dry:
+        ic.info("reference copies would go to " + ic.refdir)
+    elif n:
+        ic.ok(f"{n} reference files are in {ic.refdir} (nothing from them was applied)")
+
+
+def ping_answers(ip):
+    return have("ping") and run(["ping", "-c", "1", "-W", "1", ip])[0] == 0
+
+
+def network_plan(meta, cur, mode):
+    """-> (command or None, warnings)"""
+    warns = []
+    if not meta.get("found"):
+        return None, ["no network settings were saved"]
+    if meta.get("wireless"):
+        return None, ["the old server was on Wi-Fi: join the Wi-Fi first (aouateos-wifi), then set the address in the panel"]
+    if mode == "asis":
+        mode = meta["method"]
+    if cur.get("found") and cur.get("mac") and meta.get("mac") and cur["mac"] != meta["mac"]:
+        warns.append(f"the network card is different (was {meta['mac']}, now {cur['mac']}): if your router reserves the address by MAC, update that reservation")
+    if mode == "dhcp":
+        return [NET_TOOL, "set", "--try", "120", "dhcp"], warns
+    if cur.get("found") and cur.get("cidr") == meta["cidr"] and cur.get("gateway") == meta.get("gateway") and cur.get("method") == "static":
+        return None, warns + ["already set to the same address"]
+    dns = " ".join(meta.get("dns") or [meta["gateway"]])
+    return [NET_TOOL, "set", "--try", "120", "static", meta["cidr"], meta["gateway"], dns], warns
+
+
+def imp_network(ic):
+    meta = ic.meta("network")
+    mode = ic.opts.get("ip_mode", "static")
+    if mode == "skip":
+        ic.info("network left as it is")
+        return
+    cmd, warns = network_plan(meta, net_detect(), mode)
+    if meta.get("extra"):
+        warns.append("the old server also had the addresses " + ", ".join(meta["extra"]) + ": only the main one is restored; add the others in the panel")
+    for w in warns:
+        (ic.info if "already" in w else ic.warn)(w)
+    if not cmd:
+        return
+    if not os.path.exists(NET_TOOL) and not ic.dry:
+        ic.warn(f"{NET_TOOL} is not here: set {meta['cidr']}, gateway {meta['gateway']} yourself")
+        return
+    if mode != "dhcp" and not ic.dry and ping_answers(meta["address"]):
+        ic.warn(f"{meta['address']} answers right now: the old server is probably still running. Shut it down first or the two will clash. Not applied.")
+        return
+    if os.environ.get("SSH_CONNECTION") and not ic.dry:
+        ic.warn("you are connected over SSH: the connection will drop when the address changes; reconnect to the new address")
+    rc, o, err = ic.sh(cmd)
+    if rc != 0:
+        ic.fail("could not set the network: " + (err or o).strip()[:200])
+        return
+    ic.network_pending = not ic.dry
+    ic.ok(f"address set to {meta['cidr'] if mode != 'dhcp' else 'DHCP'} (gateway {meta.get('gateway')})")
+    if not ic.dry:
+        say("  NETWORK-CONFIRM: it goes back by itself in 2 minutes unless you keep it:  sudo aouateos-net confirm")
+
+
+IMPORTERS = {
+    "identity": imp_identity, "users": imp_users, "user-passwords": imp_user_passwords, "credentials": imp_credentials,
+    "ssh-hostkeys": imp_ssh_hostkeys, "fstab": imp_fstab, "packages": imp_packages, "plex": imp_plex, "samba": imp_samba,
+    "samba-users": imp_samba_users, "nfs": imp_nfs, "containers": imp_containers, "pihole": imp_pihole, "cron": imp_cron,
+    "units": imp_units, "wireguard": imp_wireguard, "wifi": imp_wifi, "reference": imp_reference, "network": imp_network,
+}
+ORDER = ["identity", "users", "user-passwords", "ssh-hostkeys", "credentials", "fstab", "packages", "plex", "samba", "samba-users",
+         "nfs", "containers", "pihole", "cron", "units", "wireguard", "wifi", "reference", "home:", "network"]
+IMPORT_GROUPS = {"fstab": "Essentials", "network": "Essentials", "identity": "Essentials", "plex": "Media", "users": "Accounts",
+                 "samba": "Services", "nfs": "Services", "containers": "Services", "pihole": "Services", "cron": "Services",
+                 "units": "Services", "packages": "Programs", "reference": "Reference"}
+
+
+def order_key(iid):
+    for i, o in enumerate(ORDER):
+        if iid == o or (o.endswith(":") and iid.startswith(o)):
+            return i
+    return len(ORDER)
+
+
+def import_items(m):
+    res = []
+    for iid, it in m["items"].items():
+        if iid == "inventory":
+            continue
+        meta = it.get("meta", {})
+        note = ""
+        if iid == "network" and meta.get("found"):
+            note = f"{meta['cidr']} via {meta['gateway']} ({meta['method']})"
+        elif iid == "plex":
+            note = f"{meta.get('name', '')} {meta.get('version', '')}, {fmt_size(meta.get('size'))}".strip()
+        elif iid == "fstab":
+            note = f"{meta.get('entries', 0)} entries"
+        elif iid == "packages":
+            note = f"{meta.get('count', 0)} programs"
+        res.append({"id": iid, "title": it["title"], "note": note, "group": "Secrets" if it.get("secret") else
+                    ("Accounts" if iid.startswith("home:") else IMPORT_GROUPS.get(iid, "Services")),
+                    "available": True, "default": True, "secret": bool(it.get("secret"))})
+    return sorted(res, key=lambda x: order_key(x["id"]))
+
+
+def build_plan(bdir, maps=None):
+    """Everything the window or the checklist needs to show, as plain data."""
+    m = read_manifest(bdir)
+    if not m:
+        die(f"{bdir} is not a migration bundle")
+    ic = IC(bdir, m, dry=True, opts={"maps": maps or {}})
+    plan = {"bundle": bdir, "source": m["source"], "created": m.get("created"), "secrets": m.get("secrets"),
+            "items": import_items(m), "failed": m.get("failed", {})}
+    if "fstab" in m["items"]:
+        plan["fstab"] = {"rows": [r for r in fstab_rows(ic) if r["kind"] not in ("swap", "pseudo")],
+                         "devices": [{"path": d["path"], "fstype": d["fstype"], "size": d["size"], "label": d["label"], "model": d["model"]}
+                                     for d in load_devices() if d["fstype"] and not d["mountpoint"]]}
+    if "packages" in m["items"]:
+        path = safe_rel(bdir, "packages/packages.json")
+        pk = json.loads(rd(path)) if path else []
+        st = package_status([p["name"] for p in pk])
+        plan["packages"] = [dict(p, status=st[p["name"]]) for p in pk]
+    if "network" in m["items"]:
+        meta = m["items"]["network"]["meta"]
+        cur = net_detect()
+        cmd, warns = network_plan(meta, cur, "static")
+        plan["network"] = {"old": meta, "current": cur, "warnings": warns}
+    if "plex" in m["items"]:
+        meta = m["items"]["plex"]["meta"]
+        plan["plex"] = {"version": meta.get("version"), "installed": out(["dpkg-query", "-W", "-f", "${Version}", "plexmediaserver"]).strip(),
+                        "library_paths": meta.get("library_paths", []), "mode": meta.get("mode")}
+    return plan
+
+
+def cmd_plan(a):
+    plan = build_plan(a.bundle, parse_maps(a.map))
+    if a.json:
+        print(json.dumps(plan))
+        return 0
+    say(f"Bundle from {plan['source'].get('hostname')} ({plan['created']}):")
+    for it in plan["items"]:
+        say(f"  {it['id']:<16} {it['title']}" + (f"  ({it['note']})" if it["note"] else ""))
+    if "fstab" in plan:
+        say("\nDrives:")
+        ic = IC(a.bundle, read_manifest(a.bundle), dry=True, opts={"maps": parse_maps(a.map)})
+        print_fstab(ic, plan["fstab"]["rows"])
+    return 0
+
+
+def parse_maps(pairs):
+    maps = {}
+    for p in pairs or []:
+        old, sep, new = p.rpartition("=")
+        if sep and old and new.startswith("/dev/"):
+            maps[old] = new
+        else:
+            die(f"--map wants OLDSPEC=/dev/NEWDEVICE, got '{p}'")
+    return maps
+
+
+def cmd_import(a):
+    if not is_root():
+        die("run this as root (sudo)")
+    tty = sys.stdin.isatty() and not a.yes
+    bdir = a.bundle
+    if not bdir:
+        found = scan_bundles()
+        if not found:
+            die("no migration bundle found. Attach the drive it is on, or name the folder: aouateos-migrate import /path/aouateos-migration-...")
+        if len(found) == 1 or not tty:
+            bdir = found[0]["path"]
+        else:
+            say("\nSaved migrations:")
+            for i, f in enumerate(found, 1):
+                say(f"  {i}. {f['host']}  {f['created']}  {f['path']}")
+            n = ask("Which one? ", "1")
+            bdir = found[int(n) - 1]["path"] if n.isdigit() and 1 <= int(n) <= len(found) else found[0]["path"]
+    m = read_manifest(bdir)
+    if not m:
+        die(f"{bdir} is not a migration bundle")
+    say(f"Bundle from {m['source'].get('hostname')} saved {m.get('created')}")
+    if not a.no_verify:
+        say("Checking the bundle against its checksums (a big Plex copy takes a few minutes)...")
+        problems = verify_bundle(bdir)
+        if problems:
+            for p in problems[:8]:
+                say("  problem: " + p)
+            die("the bundle is damaged or was changed. Copy it again, or use --no-verify if you know why.")
+    items = import_items(m)
+    ids = [i["id"] for i in items]
+    if a.items and a.items != "all":
+        sel = set()
+        for k in a.items.split(","):
+            k = k.strip()
+            if k == "home":
+                sel |= {i for i in ids if i.startswith("home:")}
+            elif k in ids:
+                sel.add(k)
+            else:
+                die(f"'{k}' is not in this bundle (it has: {', '.join(ids)})")
+    elif tty and not a.items:
+        sel, _ = checklist(items, set(ids), "What should be restored?")
+    else:
+        sel = set(ids)
+    maps = parse_maps(a.map)
+    opts = {"maps": maps, "ip_mode": a.ip_mode, "force": a.force, "host": m["source"].get("hostname")}
+    if a.packages in (None, "all"):
+        opts["packages"] = None
+    elif a.packages == "none":
+        opts["packages"] = []
+    else:
+        opts["packages"] = a.packages.split(",")
+    if tty:
+        plan = build_plan(bdir, maps)
+        if "fstab" in sel:
+            for r in plan["fstab"]["rows"]:
+                if r["status"] in ("missing", "ambiguous"):
+                    cands = r["candidates"] or [d["path"] for d in plan["fstab"]["devices"]]
+                    say(f"\n{r['mp']}: {r['note']}  (was {r['spec']}, {r['old_dev'] or 'unknown'})")
+                    for i, c in enumerate(cands, 1):
+                        d = next((x for x in plan["fstab"]["devices"] if x["path"] == c), {})
+                        say(f"  {i}. {c}  {fmt_size(d.get('size'))} {d.get('fstype') or ''} {d.get('label') or ''} {d.get('model') or ''}")
+                    ans = ask("Number, a /dev path, or Enter to leave it out: ")
+                    if ans.isdigit() and 1 <= int(ans) <= len(cands):
+                        maps[r["spec"]] = cands[int(ans) - 1]
+                    elif ans.startswith("/dev/"):
+                        maps[r["spec"]] = ans
+        if "packages" in sel:
+            avail = [p for p in plan.get("packages", []) if p["status"] == "available"]
+            pitems = [{"id": p["name"], "title": p["name"], "note": p["summary"][:60], "group": "Programs", "available": True} for p in avail]
+            if pitems:
+                chosen, _ = checklist(pitems, {p["id"] for p in pitems}, "Programs to install again (repository-only ones are left out):")
+                opts["packages"] = sorted(chosen)
+        if "network" in sel:
+            meta = m["items"]["network"]["meta"]
+            cur = net_detect()
+            say(f"\nNetwork: the old server was {meta.get('cidr')} via {meta.get('gateway')} ({meta.get('method')}); this machine is now {cur.get('cidr', 'not on a network')}.")
+            ans = ask("Use that address: [1] fixed (same address, recommended)  [2] DHCP  [3] as before  [4] leave the network alone: ", "1")
+            opts["ip_mode"] = {"1": "static", "2": "dhcp", "3": "asis", "4": "skip"}.get(ans, "static")
+        if not a.dry_run and ask(f"\nRestore {len(sel)} items now? Files it replaces are backed up first. [y/N] ").lower() not in ("y", "yes"):
+            die("nothing was changed", 0)
+    ic = IC(bdir, m, dry=a.dry_run, opts=opts)
+    if a.dry_run:
+        say("\nDRY RUN: nothing will be changed.")
+    for iid in sorted(sel, key=order_key):
+        say(f"\n== {m['items'][iid]['title']}")
+        try:
+            if iid.startswith("home:"):
+                imp_home(ic, iid[5:])
+            else:
+                IMPORTERS[iid](ic)
+        except Exception as e:  # keep going: one failing item must not stop the rest
+            ic.fail(f"{m['items'][iid]['title']}: {e}")
+    unmount_temp()
+    say(f"\nFinished: {ic.bad} problems, {ic.warned} things to look at.")
+    if not a.dry_run:
+        wr(f"{STATE}/migrate-report-{ic.ts}.txt", "\n".join(ic.lines) + "\n")
+        say(f"Report: {STATE}/migrate-report-{ic.ts}.txt")
+        if "plex" in sel:
+            say("Open Plex at http://<this address>:32400/web and check a library scans without removing items.")
+    return 1 if ic.bad else 0
+
+
+# ---------------------------------------------------------------- the window
+
+def gui():
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import GLib, Gtk
+    except (ImportError, ValueError):
+        die("the window needs GTK (the python3-gi package). On the command line: aouateos-migrate --help")
+    import threading
+
+    me = os.path.abspath(sys.argv[0])
+
+    def elevated(argv, tool=None):
+        cmd = [tool or me] + argv
+        return cmd if os.geteuid() == 0 else ["pkexec"] + cmd
+
+    def later(fn, *args):
+        GLib.idle_add(lambda: (fn(*args), False)[1])
+
+    def run_async(argv, on_done, on_line=None, tool=None, merge=True):
+        def work():
+            try:
+                p = subprocess.Popen(elevated(argv, tool), stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge else subprocess.DEVNULL,
+                                     text=True, bufsize=1)
+            except OSError as e:
+                later(on_done, 127, str(e))
+                return
+            chunks = []
+            for line in p.stdout:
+                chunks.append(line)
+                if on_line:
+                    later(on_line, line)
+            later(on_done, p.wait(), "".join(chunks))
+        threading.Thread(target=work, daemon=True).start()
+
+    win = Gtk.Window(title="Migration")
+    win.set_default_size(900, 640)
+    win.connect("destroy", Gtk.main_quit)
+    book = Gtk.Notebook()
+    win.add(book)
+
+    def label(text, **kw):
+        return Gtk.Label(label=text, xalign=0, wrap=True, **kw)
+
+    def logview():
+        buf = Gtk.TextBuffer()
+        view = Gtk.TextView(buffer=buf, editable=False, monospace=True)
+        sw = Gtk.ScrolledWindow()
+        sw.set_min_content_height(170)
+        sw.add(view)
+
+        def add(line):
+            buf.insert(buf.get_end_iter(), line)
+            view.scroll_to_iter(buf.get_end_iter(), 0, False, 0, 0)
+        return sw, buf, add
+
+    def checklist_view(store, cols):
+        tv = Gtk.TreeView(model=store)
+        tog = Gtk.CellRendererToggle()
+
+        def toggled(_w, path):
+            store[path][0] = not store[path][0]
+        tog.connect("toggled", toggled)
+        tv.append_column(Gtk.TreeViewColumn("", tog, active=0))
+        for i, title in enumerate(cols, 2):
+            tv.append_column(Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i))
+        sw = Gtk.ScrolledWindow()
+        sw.set_min_content_height(200)
+        sw.set_vexpand(True)
+        sw.add(tv)
+        return sw
+
+    # ---- page 1: save this server's settings
+    ex = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    ex.set_border_width(14)
+    ex.pack_start(label("Use this on the server you are about to replace. It saves the drive list, the IP address, Plex and the other settings "
+                        "into a folder. Save it on a USB stick or a data drive, not on the drive that is being reinstalled."), False, False, 0)
+    ex_scan = Gtk.Button(label="Look at this server")
+    ex.pack_start(ex_scan, False, False, 0)
+    ex_store = Gtk.ListStore(bool, str, str, str, str)   # selected, id, group, title, details
+    ex_secret = {}
+    ex.pack_start(checklist_view(ex_store, ["Kind", "What", "Details"]), True, True, 0)
+    row = Gtk.Box(spacing=8)
+    row.pack_start(label("Save to:"), False, False, 0)
+    ex_dest = Gtk.FileChooserButton(title="Where to save", action=Gtk.FileChooserAction.SELECT_FOLDER)
+    row.pack_start(ex_dest, True, True, 0)
+    ex.pack_start(row, False, False, 0)
+    row2 = Gtk.Box(spacing=12)
+    ex_plex = Gtk.ComboBoxText()
+    ex_plex.append("full", "Plex: full copy")
+    ex_plex.append("lean", "Plex: lean (skip thumbnails Plex rebuilds)")
+    ex_plex.set_active(0)
+    ex_sec = Gtk.CheckButton(label="Include secrets (password hashes, SSH host keys, VPN and Wi-Fi keys)")
+    row2.pack_start(ex_plex, False, False, 0)
+    row2.pack_start(ex_sec, False, False, 0)
+    ex.pack_start(row2, False, False, 0)
+    ex_go = Gtk.Button(label="Save the settings")
+    ex_go.set_sensitive(False)
+    ex.pack_start(ex_go, False, False, 0)
+    ex_sw, ex_buf, ex_add = logview()
+    ex.pack_start(ex_sw, False, False, 0)
+    book.append_page(ex, Gtk.Label(label="Save this server"))
+
+    def ex_loaded(rc, text):
+        ex_store.clear()
+        ex_secret.clear()
+        try:
+            items = json.loads(text)
+        except ValueError:
+            ex_add(f"Could not look at the server ({text.strip()[:300]})\n")
+            ex_scan.set_sensitive(True)
+            return
+        for it in items:
+            if it["available"]:
+                ex_store.append([bool(it["default"]), it["id"], it["group"], it["title"], (it["note"] + (f" {fmt_size(it['size'])}" if it.get("size") else "")).strip()])
+                ex_secret[it["id"]] = it["secret"]
+        ex_go.set_sensitive(True)
+        ex_scan.set_sensitive(True)
+
+    def ex_scan_clicked(_b):
+        ex_scan.set_sensitive(False)
+        run_async(["list", "--json"], ex_loaded, merge=False)
+    ex_scan.connect("clicked", ex_scan_clicked)
+
+    def ex_sec_toggled(btn):
+        for r in ex_store:
+            if ex_secret.get(r[1]):
+                r[0] = btn.get_active()
+    ex_sec.connect("toggled", ex_sec_toggled)
+
+    def ex_done(rc, text):
+        ex_go.set_sensitive(True)
+        ex_add("\nDone.\n" if rc in (0, 2) else "\nSomething went wrong (see above).\n")
+
+    def ex_go_clicked(_b):
+        dest = ex_dest.get_filename()
+        ids = [r[1] for r in ex_store if r[0]]
+        if not dest or not ids:
+            ex_add("Choose a place to save to, and at least one item.\n")
+            return
+        argv = ["export", "--to", dest, "--items", ",".join(ids), "--plex", ex_plex.get_active_id() or "full", "--yes"]
+        if ex_sec.get_active():
+            argv.append("--secrets")
+        ex_go.set_sensitive(False)
+        ex_add(f"Saving to {dest}...\n")
+        run_async(argv, ex_done, ex_add)
+    ex_go.connect("clicked", ex_go_clicked)
+
+    # ---- page 2: restore onto this install
+    im = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    im.set_border_width(14)
+    im.pack_start(label("Use this on the new install. Attach the drive that holds the saved folder, find it, look over what it would do, then restore. "
+                        "Files that get replaced are backed up first."), False, False, 0)
+    bar = Gtk.Box(spacing=8)
+    im_find = Gtk.Button(label="Find saved settings")
+    im_combo = Gtk.ComboBoxText()
+    im_review = Gtk.Button(label="Look it over")
+    im_review.set_sensitive(False)
+    bar.pack_start(im_find, False, False, 0)
+    bar.pack_start(im_combo, True, True, 0)
+    bar.pack_start(im_review, False, False, 0)
+    im.pack_start(bar, False, False, 0)
+    review = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    rsw = Gtk.ScrolledWindow()
+    rsw.set_vexpand(True)
+    rsw.add(review)
+    im.pack_start(rsw, True, True, 0)
+    bottom = Gtk.Box(spacing=8)
+    im_dry = Gtk.CheckButton(label="Only show what would happen")
+    im_go = Gtk.Button(label="Restore")
+    im_go.set_sensitive(False)
+    bottom.pack_start(im_dry, False, False, 0)
+    bottom.pack_end(im_go, False, False, 0)
+    im.pack_start(bottom, False, False, 0)
+    im_sw, im_buf, im_add = logview()
+    im.pack_start(im_sw, False, False, 0)
+    book.append_page(im, Gtk.Label(label="Restore onto this install"))
+    state = {"bundles": [], "items": None, "maps": {}, "pk": None, "ip": None, "plan": None}
+
+    def im_found(rc, text):
+        im_combo.remove_all()
+        try:
+            state["bundles"] = json.loads(text)
+        except ValueError:
+            state["bundles"] = []
+        for i, b in enumerate(state["bundles"]):
+            im_combo.append(str(i), f"{b['host']}  {b['created'][:16]}  {b['path']}")
+        if state["bundles"]:
+            im_combo.set_active(0)
+        else:
+            im_add("Nothing found. Attach the drive with the saved folder and try again.\n")
+        im_review.set_sensitive(bool(state["bundles"]))
+        im_find.set_sensitive(True)
+
+    def im_find_clicked(_b):
+        im_find.set_sensitive(False)
+        im_add("Looking at the attached drives (they are opened read-only)...\n")
+        run_async(["scan", "--json"], im_found, merge=False)
+    im_find.connect("clicked", im_find_clicked)
+
+    def clear(box):
+        for c in box.get_children():
+            box.remove(c)
+
+    def reviewed(rc, text):
+        im_review.set_sensitive(True)
+        clear(review)
+        try:
+            plan = json.loads(text)
+        except ValueError:
+            im_add(f"Could not read that folder: {text.strip()[-300:]}\n")
+            return
+        state.update(plan=plan, maps={}, combos=[], pk=None, ip=None)
+        review.pack_start(label(f"From {plan['source'].get('hostname')}, saved {plan.get('created', '')[:16]}. Untick what you do not want."), False, False, 0)
+        items = Gtk.ListStore(bool, str, str, str, str)
+        for it in plan["items"]:
+            items.append([True, it["id"], it["group"], it["title"], it["note"]])
+        state["items"] = items
+        review.pack_start(checklist_view(items, ["Kind", "What", "Details"]), True, True, 0)
+        if "fstab" in plan:
+            review.pack_start(label("Drives: each old entry is matched to a drive by its ID, so renamed drives land on the right folder."), False, False, 0)
+            grid = Gtk.Grid(column_spacing=12, row_spacing=4)
+            for c, head in enumerate(("Folder", "Result", "Drive now")):
+                grid.attach(label(head), c, 0, 1, 1)
+            combos = []
+            for n, r in enumerate([r for r in plan["fstab"]["rows"] if r["kind"] not in ("swap", "pseudo")], 1):
+                grid.attach(label(r["mp"]), 0, n, 1, 1)
+                grid.attach(label(r["status"] + (f": {r['note']}" if r["note"] else "")), 1, n, 1, 1)
+                if r["status"] in ("missing", "ambiguous"):
+                    cb = Gtk.ComboBoxText()
+                    cb.append("", "(leave out)")
+                    cands = r["candidates"] or [d["path"] for d in plan["fstab"]["devices"]]
+                    for c in cands:
+                        d = next((x for x in plan["fstab"]["devices"] if x["path"] == c), {})
+                        cb.append(c, f"{c}  {fmt_size(d.get('size'))} {d.get('fstype') or ''} {d.get('label') or ''}")
+                    cb.set_active(0)
+                    grid.attach(cb, 2, n, 1, 1)
+                    combos.append((r["spec"], cb))
+                else:
+                    grid.attach(label(r["new_dev"] or r["spec"]), 2, n, 1, 1)
+            state["combos"] = combos
+            review.pack_start(grid, False, False, 0)
+        if plan.get("packages"):
+            pk = Gtk.ListStore(bool, str, str, str, str)
+            for p in plan["packages"]:
+                if p["status"] == "available":
+                    pk.append([True, p["name"], "", p["name"], p["summary"][:70]])
+            state["pk"] = pk
+            review.pack_start(label("Programs to install again (ones that need another repository are left out):"), False, False, 0)
+            review.pack_start(checklist_view(pk, ["", "Program", "What it is"]), True, True, 0)
+        if "network" in plan:
+            nw = plan["network"]
+            old = nw["old"]
+            review.pack_start(label(f"Network: the old server was {old.get('cidr')} via {old.get('gateway')} ({old.get('method')}). "
+                                    f"This machine is {nw['current'].get('cidr', 'not on a network')} now."), False, False, 0)
+            ip = Gtk.ComboBoxText()
+            for k, v in (("static", "Use the same address, fixed (recommended)"), ("dhcp", "Use DHCP"), ("asis", "Same way as before"), ("skip", "Leave the network alone")):
+                ip.append(k, v)
+            ip.set_active(0)
+            state["ip"] = ip
+            review.pack_start(ip, False, False, 0)
+            for w in nw.get("warnings", []):
+                review.pack_start(label("Note: " + w), False, False, 0)
+        review.show_all()
+        im_go.set_sensitive(True)
+
+    def im_review_clicked(_b):
+        i = im_combo.get_active_id()
+        if i is None:
+            return
+        im_review.set_sensitive(False)
+        im_add("Checking the folder...\n")
+        run_async(["plan", state["bundles"][int(i)]["path"], "--json"], reviewed, merge=False)
+    im_review.connect("clicked", im_review_clicked)
+
+    def net_question():
+        d = Gtk.MessageDialog(transient_for=win, modal=True, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.NONE,
+                              text="Is the network working?")
+        d.format_secondary_text("The new address goes back by itself after two minutes unless you keep it.")
+        d.add_button("Undo", Gtk.ResponseType.NO)
+        d.add_button("Keep these settings", Gtk.ResponseType.YES)
+        resp = d.run()
+        d.destroy()
+        run_async(["confirm" if resp == Gtk.ResponseType.YES else "revert"], lambda rc, t: im_add(t or "Done.\n"), tool=NET_TOOL)
+
+    def im_done(rc, text):
+        im_go.set_sensitive(True)
+        im_add("\nFinished.\n" if rc == 0 else "\nFinished with problems (see above).\n")
+        if "NETWORK-CONFIRM" in text:
+            net_question()
+
+    def im_go_clicked(_b):
+        i = im_combo.get_active_id()
+        if i is None or state["items"] is None:
+            return
+        ids = [r[1] for r in state["items"] if r[0]]
+        if not ids:
+            im_add("Tick at least one thing to restore.\n")
+            return
+        argv = ["import", state["bundles"][int(i)]["path"], "--items", ",".join(ids) or "none", "--yes"]
+        for spec, cb in state.get("combos", []):
+            if cb.get_active_id():
+                argv += ["--map", f"{spec}={cb.get_active_id()}"]
+        if state["pk"] is not None:
+            argv += ["--packages", ",".join(r[1] for r in state["pk"] if r[0]) or "none"]
+        if state["ip"] is not None:
+            argv += ["--ip-mode", state["ip"].get_active_id() or "static"]
+        if im_dry.get_active():
+            argv.append("--dry-run")
+        im_go.set_sensitive(False)
+        im_add("Restoring...\n")
+        run_async(argv, im_done, im_add)
+    im_go.connect("clicked", im_go_clicked)
+
+    win.show_all()
+    Gtk.main()
+
+
+# ---------------------------------------------------------------- command line
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="aouateos-migrate", description="Move a server's drives, IP address, Plex and settings to a fresh install.")
+    sub = ap.add_subparsers(dest="cmd")
+    e = sub.add_parser("export", help="save this machine's settings into a bundle folder")
+    e.add_argument("--to", help="folder to create the bundle in (on a drive that survives the reinstall)")
+    e.add_argument("--items", help="comma list of item ids, or 'all' (see: list)")
+    e.add_argument("--secrets", action="store_true", help="also save password hashes, SSH host keys, VPN and Wi-Fi keys")
+    e.add_argument("--plex", choices=("full", "lean"), help="full = everything; lean = skip the thumbnails Plex rebuilds")
+    e.add_argument("--live", action="store_true", help="copy Plex without stopping it")
+    e.add_argument("--yes", "-y", action="store_true", help="do not ask questions")
+    e.add_argument("--force", action="store_true", help="save even where the checks object")
+    ls = sub.add_parser("list", help="what export can save here")
+    ls.add_argument("--json", action="store_true")
+    ls.add_argument("--secrets", action="store_true")
+    sc = sub.add_parser("scan", help="find bundles on the attached drives")
+    sc.add_argument("paths", nargs="*")
+    sc.add_argument("--json", action="store_true")
+    pl = sub.add_parser("plan", help="show what import would do")
+    pl.add_argument("bundle")
+    pl.add_argument("--json", action="store_true")
+    pl.add_argument("--map", action="append", metavar="OLD=DEVICE")
+    im = sub.add_parser("import", help="restore a bundle onto this machine")
+    im.add_argument("bundle", nargs="?")
+    im.add_argument("--items", help="comma list of item ids, or 'all'")
+    im.add_argument("--map", action="append", metavar="OLD=DEVICE", help="tell it which drive an old fstab entry is now, e.g. UUID=1234=/dev/sdc1")
+    im.add_argument("--ip-mode", choices=("static", "dhcp", "asis", "skip"), default="static")
+    im.add_argument("--packages", help="comma list of programs to install, or all / none")
+    im.add_argument("--dry-run", action="store_true")
+    im.add_argument("--yes", "-y", action="store_true")
+    im.add_argument("--no-verify", action="store_true")
+    im.add_argument("--force", action="store_true", help="restore Plex data even if it is from a newer Plex")
+    sub.add_parser("gui", help="the window")
+    a = ap.parse_args(argv)
+    if not a.cmd:
+        ap.print_help()
+        return 0
+    if a.cmd == "export":
+        a.plex_given = a.plex is not None
+        a.plex = a.plex or "full"
+        return cmd_export(a)
+    if a.cmd == "list":
+        return cmd_list(a)
+    if a.cmd == "scan":
+        return cmd_scan(a)
+    if a.cmd == "plan":
+        return cmd_plan(a)
+    if a.cmd == "import":
+        return cmd_import(a)
+    gui()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Migration
+Comment=Move drives, IP address, Plex and settings from an old server to this install
+Exec=/usr/sbin/aouateos-migrate gui
+Icon=system-software-install
+Terminal=false
+Categories=Settings;System;

@@ -153,6 +153,7 @@ if out=$(timeout 60 tests/start-test.sh 2>&1); then pass "tile Start menu"; else
 if out=$(timeout 60 tests/rfid-test.sh 2>&1); then pass "RFID reading, writing and copying"; else bad "RFID: $out"; fi
 if out=$(timeout 60 tests/firstboot-test.sh 2>&1); then pass "first-boot back-off"; else bad "first-boot back-off: $out"; fi
 if out=$(timeout 60 tests/screen-test.sh 2>&1); then pass "remote screen (KVM in the browser)"; else bad "remote screen: $out"; fi
+if out=$(timeout 240 python3 -I tests/migrate-test.py 2>&1); then pass "migration tool (drive matching, IP, Plex, secrets)"; else bad "migration tool: $out"; fi
 if out=$(timeout 60 tests/apparmor-test.sh 2>&1); then pass "AppArmor profiles"; else bad "AppArmor profiles: $out"; fi
 if out=$(timeout 60 tests/greeter-test.sh 2>&1); then pass "PIN login screen"; else bad "PIN login screen: $out"; fi
 if out=$(timeout 30 tests/early-kms-test.sh 2>&1); then pass "early screen driver"; else bad "early screen driver: $out"; fi

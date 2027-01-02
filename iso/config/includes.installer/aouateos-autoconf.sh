@@ -167,6 +167,35 @@ BRAND=$(get BRAND_CODE ""); nocontrol "$BRAND" BRAND_CODE
 WSSID=$(get WIFI_SSID ""); WPASS=$(get WIFI_PASS ""); nocontrol "$WSSID" WIFI_SSID; nocontrol "$WPASS" WIFI_PASS
 FORCEPW=no; yes "$(get FORCE_PASSWORD_CHANGE no)" && FORCEPW=yes
 
+# A fixed address for the install and the installed system (for a reinstall that must come back on the same IP).
+ipv4_ok() { # value label
+    printf '%s' "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || bail "$2 is not an IPv4 address: '$1'"
+    printf '%s\n' "$1" | tr '.' ' ' | { read -r a b c d; for o in $a $b $c $d; do [ "$o" -le 255 ] || exit 1; done; } || bail "$2 has a part above 255: '$1'"
+}
+mask_of() { # prefix length -> dotted netmask
+    p=$1; m=""; i=0
+    while [ "$i" -lt 4 ]; do
+        if [ "$p" -ge 8 ]; then o=255; p=$((p - 8)); elif [ "$p" -gt 0 ]; then o=$((256 - (1 << (8 - p)))); p=0; else o=0; fi
+        m="$m${m:+.}$o"; i=$((i + 1))
+    done
+    printf '%s' "$m"
+}
+NETADDR=$(get NET_ADDRESS ""); NETGW=$(get NET_GATEWAY ""); NETDNS=$(get NET_DNS "")
+NETMASK=""
+if [ -n "$NETADDR" ]; then
+    printf '%s' "$NETADDR" | grep -Eq '^[0-9.]+/[0-9]{1,2}$' || bail "NET_ADDRESS must look like 192.168.1.20/24: '$NETADDR'"
+    ipv4_ok "${NETADDR%/*}" NET_ADDRESS
+    [ "${NETADDR#*/}" -ge 8 ] && [ "${NETADDR#*/}" -le 30 ] || bail "NET_ADDRESS prefix must be from 8 to 30: '$NETADDR'"
+    [ -n "$NETGW" ] || bail "NET_GATEWAY is required with NET_ADDRESS"
+    ipv4_ok "$NETGW" NET_GATEWAY
+    NETDNS=${NETDNS:-$NETGW}
+    for d in $(printf '%s' "$NETDNS" | tr ',' ' '); do ipv4_ok "$d" NET_DNS; done
+    NETDNS=$(printf '%s' "$NETDNS" | tr ',' ' ')
+    NETMASK=$(mask_of "${NETADDR#*/}")
+elif [ -n "$NETGW" ] || [ -n "$NETDNS" ]; then
+    bail "NET_GATEWAY and NET_DNS need NET_ADDRESS"
+fi
+
 # ---- which disk ----
 DISK=$(get DISK "")
 [ -n "$DISK" ] || bail "DISK is required: auto, or a device such as /dev/nvme0n1"
@@ -197,6 +226,7 @@ fi
 if [ "$CHECK" = 1 ]; then
     echo "OK: would erase $DISK and install as $USERNAME_@$HOSTNAME_.$DOMAIN, desktop=$DESKTOP, kernel=$KERNEL"
     echo "    extras: ${EXTRAS:-none}; toolkits: ${TOOLKITS:-none}; after install: $AFTER${BRAND:+; branding code set}"
+    [ -z "$NETADDR" ] || echo "    network: fixed address $NETADDR via $NETGW, DNS $NETDNS"
     exit 0
 fi
 {
@@ -224,6 +254,14 @@ fi
     echo "d-i partman-efi/non_efi_system boolean true"
     echo "d-i grub-installer/bootdev string $DISK"
     echo "d-i finish-install/reboot_in_progress note"
+    if [ -n "$NETADDR" ] && [ "$NONET" != yes ]; then
+        echo "d-i netcfg/disable_autoconfig boolean true"
+        echo "d-i netcfg/get_ipaddress string ${NETADDR%/*}"
+        echo "d-i netcfg/get_netmask string $NETMASK"
+        echo "d-i netcfg/get_gateway string $NETGW"
+        echo "d-i netcfg/get_nameservers string $NETDNS"
+        echo "d-i netcfg/confirm_static boolean true"
+    fi
     if [ "$NONET" = yes ]; then
         # No network at all: do not stop to configure one or look for a mirror.
         echo "d-i netcfg/enable boolean false"

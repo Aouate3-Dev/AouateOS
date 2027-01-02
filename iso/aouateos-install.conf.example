@@ -48,6 +48,11 @@ BRAND_CODE=
 # Wi-Fi to join on first boot (used when there is no cable), or empty
 WIFI_SSID=
 WIFI_PASS=
+# A fixed address, so a reinstalled server comes back on the same IP. Leave all three out for DHCP.
+# (aouateos-migrate writes these lines for you: see install/aouateos-install.conf.snippet in its bundle.)
+# NET_ADDRESS=192.168.1.20/24
+# NET_GATEWAY=192.168.1.1
+# NET_DNS="192.168.1.1 1.1.1.1"
 
 # ---- when it is done ---------------------------------------------------------------
 # reboot or poweroff. Take the USB stick out as soon as it restarts.

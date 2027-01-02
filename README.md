@@ -285,6 +285,53 @@ How it is kept safe:
 
 Virtual machines already have their own console under Virtual machines.
 
+## Moving from another server (aouateos-migrate)
+
+Replacing a server that already works (say, a Plex box on plain Debian)? `aouateos-migrate` carries
+the important parts across, in two steps. The **Migration** window in the menu does both; the same
+things work from the command line.
+
+**1. On the old server** (plain Debian or Ubuntu is fine; it is one file and needs only Python 3):
+
+```
+curl -fsSL https://raw.githubusercontent.com/Aouate3-Dev/AouateOS/main/packaging/aouateos-base/usr/sbin/aouateos-migrate -o aouateos-migrate
+sudo python3 aouateos-migrate export
+```
+
+It lists what it found and you tick what to carry (numbers toggle items, `a` all, `n` none). Save the
+bundle on a drive that **survives the reinstall**: a USB stick or one of the data drives. It refuses
+the drive the system lives on, a FAT drive (4 GB file limit) and a drive without enough free space.
+
+| It carries | How |
+| --- | --- |
+| **Drive mounts (fstab)** | Every drive is recorded by ID (UUID, label, serial number). On the new install each entry is matched to its drive *now*, so a drive that was `sdb` and is now `sdc` still lands on the right folder, and `/dev/sdb1`-style lines are rewritten to UUIDs. Drives that are not attached are flagged, never guessed (twin drives of the same size are never told apart by size). Mounts are added with `nofail`, so a missing drive cannot stop the boot. |
+| **IP address** | Address, gateway, DNS, and the real network card behind a bridge. Applied with a 2-minute automatic undo (`aouateos-net set --try`), so a wrong address cannot lock you out. It refuses to apply an address that still answers (the old server is still on). |
+| **Plex** | The whole data folder (libraries, watch history, users, settings, your login) without its caches; Plex is stopped while it copies and started again. A *lean* copy also skips posters and thumbnails, which Plex rebuilds. On the new install the fresh Plex folder is moved aside, never deleted, and Plex is set to wait for its media drives (an unmounted library could make Plex discard its metadata). Data from a newer Plex than the installed one is refused. |
+| **Accounts, SSH keys, settings** | Users with the same ids where possible, their groups and authorized keys, and each user's hidden settings folders (not documents, not browser profiles). |
+| **Services** | Samba shares, NFS exports, Docker/Podman compose files, a Pi-hole Teleporter file, cron jobs, your own systemd units, and a list of installed programs you pick from (ones that need another repository are listed, not guessed). |
+| **Name, time zone, language** | Host name, time zone, locale, and your own `/etc/hosts` lines. |
+| **Reference copies** | sshd, firewall, apt sources, RAID/LVM/crypttab and more, saved to read. Nothing is applied from these. |
+
+Secrets (account password hashes, SSH host keys, WireGuard keys, Wi-Fi passwords, mount credentials)
+are **left out** unless you add `--secrets` (or tick the box). The Plex login token is inside the Plex
+folder, so keep the bundle on a drive you trust.
+
+**2. On the new install**, attach the drive and run `sudo aouateos-migrate import` (or open
+Migration and press *Find saved settings*). It opens unmounted drives read-only to find the bundle,
+checks every file against its checksum, shows what it will do, and only then applies it. Every file it
+replaces is first copied to `/var/lib/aouateos/migrate-backup/`. `--dry-run` shows everything and
+changes nothing. A drive it could not find can be chosen by hand in the window, or with
+`--map /dev/sdd1=/dev/sdb1`.
+
+**Same IP straight out of the box.** The bundle holds `install/aouateos-install.conf.snippet` with
+`HOSTNAME`, `TIMEZONE`, `LOCALE` and `NET_ADDRESS` / `NET_GATEWAY` / `NET_DNS`. Paste those lines into
+`aouateos-install.conf` (see *Unattended install*) and the installer itself uses that address, so the
+machine is reachable on the old IP from its first boot. With the normal installer, type the same
+address when it asks for the network. Otherwise the import step sets it afterwards.
+
+A bundle is treated as data from a drive, not as trusted: it can only write to `/etc`, `/opt`, `/srv`,
+`/home`, `/root`, `/usr/local` and the cron spool, and a changed or damaged bundle is refused.
+
 ## The "Not secure" browser warning
 
 The panel makes its own small certificate authority the first time it starts (or after this update), and

@@ -61,6 +61,17 @@ grep -qx 'd-i debian-installer/exit/poweroff boolean true' "$S" && ok "poweroff 
 [ -f "$t/auto/aouateos-auto-chage" ] && [ "$(cat "$t/auto/aouateos-auto-user")" = chris ] && ok "forced password change recorded" || bad "chage flag"
 grep -q "debconf/priority critical" "$t/out/set" 2>/dev/null && ! grep -q "priority high" "$t/out/set" && ok "installer priority forced to critical on success" || bad "priority changed"
 
+# --- a fixed address (the migration tool's "same IP after the reinstall") ---
+{ echo "$good"; echo 'NET_ADDRESS=10.0.0.22/24'; echo 'NET_GATEWAY=10.0.0.1'; echo 'NET_DNS="10.0.0.53 1.1.1.1"'; } | conf
+[ "$(run "$t/c.conf")" = 0 ] && ok "fixed address accepted" || bad "fixed address: $(cat "$t/out.log")"
+S=$t/out/selections
+grep -qx 'd-i netcfg/get_ipaddress string 10.0.0.22' "$S" && grep -qx 'd-i netcfg/get_netmask string 255.255.255.0' "$S" && grep -qx 'd-i netcfg/get_gateway string 10.0.0.1' "$S" \
+    && grep -qx 'd-i netcfg/get_nameservers string 10.0.0.53 1.1.1.1' "$S" && grep -qx 'd-i netcfg/disable_autoconfig boolean true' "$S" && ok "address, mask, gateway and DNS go to the installer" || bad "net lines: $(grep netcfg "$S")"
+{ echo "$good"; echo 'NET_ADDRESS=172.16.5.9/20'; echo 'NET_GATEWAY=172.16.0.1'; } | conf
+[ "$(run "$t/c.conf")" = 0 ] && grep -qx 'd-i netcfg/get_netmask string 255.255.240.0' "$t/out/selections" && grep -qx 'd-i netcfg/get_nameservers string 172.16.0.1' "$t/out/selections" && ok "a /20 becomes 255.255.240.0; DNS defaults to the gateway" || bad "mask/dns default"
+echo "$good" | conf
+[ "$(run "$t/c.conf")" = 0 ] && ! grep -q 'netcfg/get_ipaddress\|disable_autoconfig' "$t/out/selections" && ok "no address set: the installer still uses DHCP" || bad "net lines without NET_ADDRESS"
+
 # --- plain password with odd characters, CRLF, quotes ---
 printf 'AUTOINSTALL=yes\r\nERASE_DISK=yes\r\nDISK=auto\r\nUSERNAME=u1\r\nPASSWORD="p@ss w0rd#$x"\r\n' > "$t/c.conf"
 [ "$(run "$t/c.conf")" = 0 ] && grep -qx 'd-i passwd/user-password password p@ss w0rd#$x' "$t/out/selections" && ok "odd password kept exactly; CRLF and quotes handled" || bad "odd password: $(cat "$t/out.log") $(grep password "$t/out/selections")"
@@ -84,6 +95,12 @@ sed 's/^TOOLKITS=.*/TOOLKITS=tablet, evil/' <<<"$good" | conf; refuse "unknown t
 sed 's/^EXTRAS=.*/EXTRAS=steam;reboot/' <<<"$good" | conf; refuse "junk in extras"
 sed 's/^TIMEZONE=.*/TIMEZONE=..\/..\/etc/' <<<"$good" | conf; refuse "bad time zone"
 sed 's/^KERNEL=.*/KERNEL=custom/' <<<"$good" | conf; refuse "unknown kernel"
+{ echo "$good"; echo 'NET_ADDRESS=10.0.0.300/24'; echo 'NET_GATEWAY=10.0.0.1'; } | conf; refuse "address with a part above 255"
+{ echo "$good"; echo 'NET_ADDRESS=10.0.0.22'; echo 'NET_GATEWAY=10.0.0.1'; } | conf; refuse "address without a prefix length"
+{ echo "$good"; echo 'NET_ADDRESS=10.0.0.22/24'; } | conf; refuse "address without a gateway"
+{ echo "$good"; echo 'NET_GATEWAY=10.0.0.1'; } | conf; refuse "gateway without an address"
+{ echo "$good"; echo 'NET_ADDRESS=10.0.0.22/24'; echo 'NET_GATEWAY=10.0.0.1'; echo 'NET_DNS=1.1.1.1; reboot'; } | conf; refuse "junk in NET_DNS"
+{ echo "$good"; echo 'NET_ADDRESS=10.0.0.22/31'; echo 'NET_GATEWAY=10.0.0.1'; } | conf; refuse "prefix outside 8 to 30"
 sed 's/^DISK=.*/DISK=/' <<<"$good" | conf; refuse "no disk named"
 sed 's|^DISK=.*|DISK=/dev/sda; rm -rf /|' <<<"$good" | conf; refuse "shell characters in DISK"
 sed 's|^DISK=.*|DISK=/dev/aouateos-no-such-disk|' <<<"$good" | conf; refuse "named disk that does not exist"
