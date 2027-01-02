@@ -325,6 +325,7 @@ def run(argv):
             self.view = "home"
             self.menu_until = 0
             self.suppress_tap = False
+            self.armed = None
             self.gestures = []
             install_css()
             self.brand = read_brand()
@@ -384,7 +385,8 @@ def run(argv):
 
             self.sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
             self.sw.set_kinetic_scrolling(True)
-            self.sw.set_capture_button_press(True)     # dragging scrolls; only a tap starts an app
+            # Not capture_button_press: GTK replays a captured touch to whatever it lands on, and on this
+            # window that landed on the Shut down button. Kinetic scrolling works without it.
             self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.sw.add(self.content)
             root.pack_start(self.sw, True, True, 0)
@@ -397,7 +399,8 @@ def run(argv):
             for label, fn in (("Sleep", self.do_sleep), ("Restart", self.do_restart), ("Shut down", self.do_shutdown), ("Log out", self.do_logout)):
                 b = Gtk.Button(label=label)
                 b.get_style_context().add_class("power")
-                b.connect("clicked", lambda _b, f=fn: f())
+                b.connect("button-press-event", self.arm_power)
+                b.connect("clicked", lambda _b, f=fn: self.power_click(_b, f))
                 bottom.pack_start(b, False, False, 0)
             root.pack_start(bottom, False, False, 0)
 
@@ -411,6 +414,18 @@ def run(argv):
 
         def px(self, n):
             return max(1, round(n * self.scale))
+
+        def arm_power(self, btn, _ev):
+            self.armed = (btn, GLib.get_monotonic_time())
+            return False
+
+        def power_click(self, btn, fn):
+            """Sleep/Restart/Shut down/Log out only on a real press that began on that very button;
+            a click that got routed here from somewhere else is ignored."""
+            armed, self.armed = self.armed, None
+            if not armed or armed[0] is not btn or GLib.get_monotonic_time() - armed[1] > 3000000:
+                return
+            fn()
 
         def close(self):
             """Gone at once. Exiting takes a moment, and a second tap meant for 'close' would otherwise
