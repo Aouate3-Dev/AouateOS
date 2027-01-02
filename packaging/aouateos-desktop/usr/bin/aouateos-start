@@ -1,0 +1,626 @@
+#!/usr/bin/python3
+"""AouateOS Start: a touch-friendly app launcher made of big tiles.
+
+  aouateos-start            open it (run it again, or tap the Start button, to close it)
+  aouateos-start settings   tile size, recent apps, use it on the panel
+
+Tap a tile to start the app. Touch and hold (or right-click) a tile to pin it to the top or
+unpin it, or to use the app's extra actions. Type to search. Pinned apps and the recent list
+are kept in ~/.config/aouateos/start.json."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from string import Template
+
+APP_ID = "org.aouateos.Start"
+SIZES = ("small", "medium", "large")
+BRAND_FILE = os.environ.get("AOUATEOS_BRAND_DIR", "/etc/aouateos/brand.d") + "/brand.json"
+MAX_RECENT = 12
+
+# freedesktop categories -> the big buttons at the top; the first group that matches wins.
+GROUPS = [
+    ("Games", {"Game"}),
+    ("Settings", {"Settings", "DesktopSettings", "HardwareSettings", "PackageManager"}),
+    ("Security", {"Security"}),
+    ("Development", {"Development", "IDE", "Debugger", "ElectronicsDevelopment"}),
+    ("Office", {"Office", "WordProcessor", "Spreadsheet", "Presentation", "Calendar", "ContactManagement"}),
+    ("Internet", {"Network", "WebBrowser", "Email", "Chat", "InstantMessaging", "FileTransfer", "P2P", "RemoteAccess"}),
+    ("Media", {"AudioVideo", "Audio", "Video", "Player", "Recorder", "Graphics", "Photography", "Viewer"}),
+    ("System", {"System", "Monitor", "Emulator"}),
+    ("Tools", {"Utility", "Accessibility", "TextEditor", "Archiving", "Calculator", "FileManager", "TerminalEmulator"}),
+]
+GROUP_NAMES = [g for g, _ in GROUPS] + ["Other"]
+
+# What is pinned before anyone pins anything: the first app found for each of these.
+PREFERRED = ["mime:x-scheme-handler/http", "mime:inode/directory", "mime:text/plain",
+             "org.xfce.Terminal.desktop", "xfce4-terminal.desktop", "xfce4-settings-manager.desktop",
+             "aouateos-settings.desktop", "aouateos-pin.desktop", "aouateos-about.desktop"]
+
+DEFAULT_CONFIG = {"size": "medium", "show_recent": True, "pinned": None, "recent": []}
+
+CSS = """
+window.aoustart { background-color: transparent; color: #eef1f7; font-size: $p16; }
+window.aoustart label { color: #eef1f7; text-shadow: none; }
+window.aoustart .heading { font-size: $p18; font-weight: bold; color: $a2; margin: $p12 $p4 $p4 $p4; }
+window.aoustart entry { background-color: alpha(#000000, 0.4); color: #eef1f7; border: 1px solid alpha($a1, 0.5);
+                        border-radius: $p14; min-height: $p48; font-size: $p20; padding: 0 $p14; box-shadow: none; }
+window.aoustart button { background-image: none; background-color: alpha(#ffffff, 0.08); color: #eef1f7;
+                         border: 1px solid alpha(#ffffff, 0.14); border-radius: $p14; box-shadow: none; text-shadow: none; padding: $p8 $p14; }
+window.aoustart button:hover, window.aoustart button:active { background-color: alpha($a1, 0.3); }
+window.aoustart button.tile { background-color: alpha(#ffffff, 0.07); border-radius: $p18; padding: $p8; }
+window.aoustart button.chip { border-radius: $p24; min-height: $p40; padding: 0 $p18; font-size: $p16; }
+window.aoustart button.chip:checked { background-color: $a1; color: #160f00; border-color: $a1; }
+window.aoustart button.chip:checked label { color: #160f00; }
+window.aoustart button.power { min-height: $p44; padding: 0 $p16; }
+window.aoustart button.icon { min-width: $p48; min-height: $p48; padding: 0; font-size: $p20; }
+window.aoustart popover, window.aoustart .menu { background-color: #161b26; }
+"""
+
+
+# ----------------------------------------------------------------- plain logic (tested without a desktop)
+def config_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "aouateos", "start.json")
+
+
+def load_config(path=None):
+    cfg = dict(DEFAULT_CONFIG)
+    try:
+        with open(path or config_path()) as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return cfg
+    if not isinstance(data, dict):
+        return cfg
+    if data.get("size") in SIZES:
+        cfg["size"] = data["size"]
+    if isinstance(data.get("show_recent"), bool):
+        cfg["show_recent"] = data["show_recent"]
+    if isinstance(data.get("pinned"), list):
+        cfg["pinned"] = [p for p in data["pinned"] if isinstance(p, str)]
+    if isinstance(data.get("recent"), list):
+        cfg["recent"] = [p for p in data["recent"] if isinstance(p, str)][:MAX_RECENT]
+    return cfg
+
+
+def save_config(cfg, path=None):
+    p = path or config_path()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(cfg, fh, indent=1)
+    os.replace(tmp, p)
+
+
+def group_of(categories):
+    cats = {c for c in (categories or "").split(";") if c}
+    for name, members in GROUPS:
+        if cats & members:
+            return name
+    return "Other"
+
+
+def score(query, name, generic="", keywords="", comment=""):
+    """0 = no match. Every word of the query has to match something."""
+    words = [w for w in re.split(r"\s+", query.lower().strip()) if w]
+    if not words:
+        return 0
+    name_l, gen_l, kw_l, com_l = name.lower(), (generic or "").lower(), (keywords or "").lower(), (comment or "").lower()
+    total = 0
+    for w in words:
+        if name_l.startswith(w):
+            s = 100
+        elif re.search(r"\b" + re.escape(w), name_l):
+            s = 80
+        elif w in name_l:
+            s = 60
+        elif w in kw_l:
+            s = 40
+        elif w in gen_l:
+            s = 35
+        elif w in com_l:
+            s = 20
+        else:
+            return 0
+        total += s
+    return total
+
+
+def search(apps, query):
+    hits = []
+    for a in apps:
+        s = score(query, a["name"], a.get("generic", ""), a.get("keywords", ""), a.get("comment", ""))
+        if s:
+            hits.append((-s, a["name"].lower(), a))
+    return [a for _, _, a in sorted(hits, key=lambda t: (t[0], t[1]))]
+
+
+def touch_recent(recent, app_id, limit=MAX_RECENT):
+    return ([app_id] + [r for r in recent if r != app_id])[:limit]
+
+
+def toggle_pin(pinned, app_id):
+    return [p for p in pinned if p != app_id] if app_id in pinned else pinned + [app_id]
+
+
+def tile_metrics(size, scale):
+    """(tile edge, icon size, label size) in pixels."""
+    base = {"small": (104, 48, 13), "medium": (136, 64, 15), "large": (176, 96, 17)}.get(size, (136, 64, 15))
+    return tuple(max(1, round(n * scale)) for n in base)
+
+
+def compute_scale(width_px, height_px, width_mm):
+    dpi = width_px / (width_mm / 25.4) if width_mm and width_mm > 50 else 96.0
+    s = max(1.0, dpi / 96.0)
+    s = min(s, 2.6, max(1.0, height_px / 700.0))
+    return round(s * 4) / 4
+
+
+def read_brand(path=None):
+    b = {"accent": "#4da3ff", "accent2": "#8cc4ff", "bg": "#0b1120"}
+    try:
+        with open(path or BRAND_FILE) as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return b
+    if isinstance(data, dict):
+        for k in b:
+            if isinstance(data.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", data[k]):
+                b[k] = data[k]
+    return b
+
+
+def make_css(brand, scale):
+    vals = {"a1": brand["accent"], "a2": brand["accent2"]}
+    for n in (4, 8, 12, 14, 16, 18, 20, 24, 40, 44, 48):
+        vals[f"p{n}"] = f"{round(n * scale)}px"
+    return Template(CSS).substitute(vals).encode()
+
+
+# ----------------------------------------------------------------- the window
+def run(argv):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk
+
+    mode = argv[1] if len(argv) > 1 else ""
+
+    def screen_scale():
+        try:
+            mon = Gdk.Display.get_default().get_primary_monitor() or Gdk.Display.get_default().get_monitor(0)
+            g = mon.get_geometry()
+            return compute_scale(g.width, g.height, mon.get_width_mm())
+        except Exception:
+            return 1.0
+
+    def install_css():
+        prov = Gtk.CssProvider()
+        try:
+            prov.load_from_data(make_css(read_brand(), screen_scale()))
+        except GLib.Error as e:
+            sys.stderr.write(f"aouateos-start: style not loaded: {e.message}\n")
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    def list_apps():
+        apps = []
+        for ai in Gio.AppInfo.get_all():
+            try:
+                if not ai.should_show():
+                    continue
+            except Exception:
+                continue
+            app_id = ai.get_id() or ""
+            if not app_id:
+                continue
+            kw = ai.get_keywords() if hasattr(ai, "get_keywords") else None
+            apps.append({"id": app_id, "name": ai.get_display_name() or app_id, "generic": ai.get_generic_name() or "",
+                         "comment": ai.get_description() or "", "keywords": " ".join(kw or []),
+                         "group": group_of(ai.get_categories() if hasattr(ai, "get_categories") else ""), "info": ai})
+        apps.sort(key=lambda a: a["name"].lower())
+        return apps
+
+    def default_pinned(apps):
+        have = {a["id"] for a in apps}
+        out = []
+        for want in PREFERRED:
+            if want.startswith("mime:"):
+                ai = Gio.AppInfo.get_default_for_type(want[5:], False)
+                want = ai.get_id() if ai else ""
+            if want in have and want not in out:
+                out.append(want)
+        return out
+
+    def settings_box(parent_win, on_close):
+        cfg = load_config()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
+        box.pack_start(Gtk.Label(xalign=0, label="Start menu", name="title"), False, False, 0)
+        box.pack_start(Gtk.Label(xalign=0, label="Tile size"), False, False, 0)
+        row = Gtk.Box(spacing=8)
+        first = None
+        radios = {}
+        for s in SIZES:
+            r = Gtk.RadioButton.new_with_label_from_widget(first, s.capitalize())
+            first = first or r
+            r.set_active(cfg["size"] == s)
+            radios[s] = r
+            row.pack_start(r, False, False, 0)
+        box.pack_start(row, False, False, 0)
+        recent = Gtk.CheckButton(label="Show recently used apps on the first page")
+        recent.set_active(cfg["show_recent"])
+        box.pack_start(recent, False, False, 0)
+        on_panel = None
+        if os.path.exists("/usr/lib/aouateos/start-tiles.sh") and "XFCE" in os.environ.get("XDG_CURRENT_DESKTOP", ""):
+            on_panel = Gtk.CheckButton(label="Use this Start menu on the panel and with the Super key")
+            cur = subprocess.run(["/usr/lib/aouateos/start-tiles.sh", "status"], capture_output=True, text=True, check=False).stdout.strip()
+            on_panel.set_active(cur == "on")
+            box.pack_start(on_panel, False, False, 0)
+        msg = Gtk.Label(xalign=0, wrap=True)
+        box.pack_start(msg, False, False, 0)
+
+        def reset(_b):
+            c = load_config()
+            c["pinned"] = None
+            save_config(c)
+            msg.set_text("Pinned apps are back to the starting set.")
+
+        def save(_b):
+            c = load_config()
+            c["size"] = next(s for s in SIZES if radios[s].get_active())
+            c["show_recent"] = recent.get_active()
+            save_config(c)
+            if on_panel is not None:
+                subprocess.run(["/usr/lib/aouateos/start-tiles.sh", "enable" if on_panel.get_active() else "disable"],
+                               capture_output=True, check=False)
+            on_close()
+        bar = Gtk.Box(spacing=8)
+        rb = Gtk.Button(label="Reset pinned apps")
+        rb.connect("clicked", reset)
+        cb = Gtk.Button(label="Cancel")
+        cb.connect("clicked", lambda _b: on_close())
+        sb = Gtk.Button(label="Save")
+        sb.get_style_context().add_class("suggested-action")
+        sb.connect("clicked", save)
+        bar.pack_start(rb, False, False, 0)
+        bar.pack_end(sb, False, False, 0)
+        bar.pack_end(cb, False, False, 0)
+        box.pack_start(bar, False, False, 0)
+        return box
+
+    if mode == "settings":
+        install_css()
+        w = Gtk.Window(title="Start menu settings")
+        w.set_default_size(460, 10)
+        w.connect("destroy", Gtk.main_quit)
+        w.add(settings_box(w, w.destroy))
+        w.show_all()
+        Gtk.main()
+        return 0
+
+    class Start(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+            self.win = None
+
+        def do_activate(self):
+            if self.win is not None:              # already open: the Start button closes it
+                self.quit()
+                return
+            self.build()
+
+        # ---- window
+        def build(self):
+            self.cfg = load_config()
+            self.apps = list_apps()
+            self.by_id = {a["id"]: a for a in self.apps}
+            if self.cfg["pinned"] is None:
+                self.pinned = default_pinned(self.apps)
+            else:
+                self.pinned = [p for p in self.cfg["pinned"] if p in self.by_id]
+            self.scale = screen_scale()
+            self.tile, self.icon, self.label_px = tile_metrics(self.cfg["size"], self.scale)
+            self.view = "home"
+            self.menu_until = 0
+            self.suppress_tap = False
+            self.gestures = []
+            install_css()
+            self.brand = read_brand()
+            w = Gtk.ApplicationWindow(application=self)
+            self.win = w
+            w.get_style_context().add_class("aoustart")
+            w.set_title("Start")
+            w.set_decorated(False)
+            w.set_skip_taskbar_hint(True)
+            w.set_app_paintable(True)
+            self.composited = False
+            vis = w.get_screen().get_rgba_visual()
+            if vis is not None and w.get_screen().is_composited():
+                w.set_visual(vis)
+                self.composited = True
+            w.connect("draw", self.paint)
+            w.connect("key-press-event", self.on_key)
+            w.connect("destroy", lambda *_: self.quit())
+            try:
+                mon = Gdk.Display.get_default().get_primary_monitor() or Gdk.Display.get_default().get_monitor(0)
+                wa = mon.get_workarea()
+                w.set_default_size(wa.width, wa.height)
+                w.move(wa.x, wa.y)
+            except Exception:
+                pass
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(8), margin=self.px(16))
+            w.add(root)
+
+            top = Gtk.Box(spacing=self.px(8))
+            self.entry = Gtk.SearchEntry(hexpand=True, placeholder_text="Search apps")
+            self.entry.connect("search-changed", lambda _e: self.refresh())
+            self.entry.connect("activate", self.on_enter)
+            top.pack_start(self.entry, True, True, 0)
+            for label, fn in (("\u2328", self.toggle_keyboard), ("\u2699", self.open_settings), ("\u2715", lambda: self.quit())):
+                b = Gtk.Button(label=label)
+                b.get_style_context().add_class("icon")
+                b.connect("clicked", lambda _b, f=fn: f())
+                top.pack_start(b, False, False, 0)
+            root.pack_start(top, False, False, 0)
+
+            chips = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC, vscrollbar_policy=Gtk.PolicyType.NEVER)
+            chips.set_kinetic_scrolling(True)
+            self.chip_box = Gtk.Box(spacing=self.px(8))
+            chips.add(self.chip_box)
+            root.pack_start(chips, False, False, 0)
+            self.chips = {}
+            names = ["Home", "All"] + [g for g in GROUP_NAMES if any(a["group"] == g for a in self.apps)]
+            group = None
+            for n in names:
+                b = Gtk.RadioButton.new_with_label_from_widget(group, n)
+                b.set_mode(False)
+                group = group or b
+                b.get_style_context().add_class("chip")
+                b.connect("toggled", self.on_chip, n)
+                self.chip_box.pack_start(b, False, False, 0)
+                self.chips[n] = b
+
+            self.sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+            self.sw.set_kinetic_scrolling(True)
+            self.sw.set_capture_button_press(True)     # dragging scrolls; only a tap starts an app
+            self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.sw.add(self.content)
+            root.pack_start(self.sw, True, True, 0)
+
+            self.note = Gtk.Label(xalign=0)
+            root.pack_start(self.note, False, False, 0)
+            bottom = Gtk.Box(spacing=self.px(8))
+            user = GLib.get_real_name() if GLib.get_real_name() not in ("", "Unknown") else GLib.get_user_name()
+            bottom.pack_start(Gtk.Label(label=user, xalign=0), True, True, 0)
+            for label, fn in (("Sleep", self.do_sleep), ("Restart", self.do_restart), ("Shut down", self.do_shutdown), ("Log out", self.do_logout)):
+                b = Gtk.Button(label=label)
+                b.get_style_context().add_class("power")
+                b.connect("clicked", lambda _b, f=fn: f())
+                bottom.pack_start(b, False, False, 0)
+            root.pack_start(bottom, False, False, 0)
+
+            w.show_all()
+            w.maximize()
+            self.refresh()
+            if not os.path.exists("/etc/aouateos/touch-kit"):
+                self.entry.grab_focus()      # with a keyboard: just start typing; on a tablet the keyboard stays away until you tap search
+
+        def px(self, n):
+            return max(1, round(n * self.scale))
+
+        def paint(self, widget, cr):
+            c = Gdk.RGBA()
+            c.parse(self.brand["bg"])
+            cr.set_source_rgba(c.red, c.green, c.blue, 0.94 if self.composited else 1.0)
+            cr.set_operator(1)        # CAIRO_OPERATOR_SOURCE: replace what is there, so the alpha is real
+            cr.paint()
+            cr.set_operator(2)        # OVER again
+            return False
+
+        # ---- content
+        def refresh(self):
+            for ch in self.content.get_children():
+                self.content.remove(ch)
+            self.gestures = []
+            q = self.entry.get_text().strip()
+            if q:
+                hits = search(self.apps, q)
+                self.section(None, hits) if hits else self.content.pack_start(Gtk.Label(label="Nothing matches.", margin=self.px(24)), False, False, 0)
+            elif self.view == "home":
+                pinned = [self.by_id[p] for p in self.pinned if p in self.by_id]
+                self.section("Pinned", pinned, "Touch and hold an app, then choose Pin to Start.")
+                if self.cfg["show_recent"]:
+                    rec = [self.by_id[r] for r in self.cfg["recent"] if r in self.by_id and r not in self.pinned]
+                    if rec:
+                        self.section("Recent", rec)
+            elif self.view == "All":
+                self.section(None, self.apps)
+            else:
+                self.section(None, [a for a in self.apps if a["group"] == self.view])
+            self.content.show_all()
+            adj = self.sw.get_vadjustment()
+            adj.set_value(0)
+
+        def section(self, title, apps, empty_text=None):
+            if title:
+                h = Gtk.Label(label=title, xalign=0)
+                h.get_style_context().add_class("heading")
+                self.content.pack_start(h, False, False, 0)
+            if not apps and empty_text:
+                self.content.pack_start(Gtk.Label(label=empty_text, xalign=0, margin=self.px(8)), False, False, 0)
+                return
+            fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, valign=Gtk.Align.START,
+                             min_children_per_line=2, max_children_per_line=40,
+                             row_spacing=self.px(10), column_spacing=self.px(10), halign=Gtk.Align.START)
+            for a in apps:
+                fb.add(self.make_tile(a))
+            self.content.pack_start(fb, False, False, 0)
+
+        def make_tile(self, a):
+            b = Gtk.Button()
+            b.get_style_context().add_class("tile")
+            b.set_size_request(self.tile, self.tile)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(6), halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+            icon = a["info"].get_icon()
+            img = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG) if icon else Gtk.Image.new_from_icon_name("application-x-executable", Gtk.IconSize.DIALOG)
+            img.set_pixel_size(self.icon)
+            box.pack_start(img, False, False, 0)
+            lb = Gtk.Label(label=a["name"], wrap=True, justify=Gtk.Justification.CENTER, lines=2,
+                           ellipsize=3, max_width_chars=12)
+            box.pack_start(lb, False, False, 0)
+            b.add(box)
+            b.connect("clicked", lambda _b, app=a: self.tapped(app))
+            b.connect("button-press-event", self.on_press, a)
+            g = Gtk.GestureLongPress.new(b)
+            g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            g.connect("pressed", lambda _g, _x, _y, btn=b, app=a: self.tile_menu(btn, app))
+            self.gestures.append(g)
+            return b
+
+        def tapped(self, app):
+            if self.suppress_tap:                 # the finger that opened the menu lifting again is not a tap
+                self.suppress_tap = False
+                return
+            self.launch(app)
+
+        def on_press(self, btn, ev, app):
+            if ev.button == 1:
+                self.suppress_tap = False
+            if ev.button == 3:
+                self.tile_menu(btn, app)
+                return True
+            return False
+
+        def tile_menu(self, btn, app):
+            now = GLib.get_monotonic_time()
+            if now < self.menu_until:
+                return
+            self.menu_until = now + 800000
+            self.suppress_tap = True
+            pop = Gtk.Popover(relative_to=btn)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(4), margin=self.px(8))
+            pinned = app["id"] in self.pinned
+
+            def item(label, fn):
+                b = Gtk.Button(label=label)
+                b.connect("clicked", lambda _b: (pop.popdown(), fn()))
+                box.pack_start(b, False, False, 0)
+            item("Open", lambda: self.launch(app))
+            item("Unpin from Start" if pinned else "Pin to Start", lambda: self.pin(app["id"]))
+            try:
+                for act in app["info"].list_actions():
+                    item(app["info"].get_action_name(act), lambda act=act: self.launch_action(app, act))
+            except Exception:
+                pass
+            pop.add(box)
+            box.show_all()
+            pop.popup()
+
+        def pin(self, app_id):
+            self.pinned = toggle_pin(self.pinned, app_id)
+            self.cfg["pinned"] = list(self.pinned)
+            save_config(self.cfg)
+            self.refresh()
+
+        def on_chip(self, btn, name):
+            if btn.get_active():
+                self.view = "home" if name == "Home" else name
+                self.entry.set_text("")
+                self.refresh()
+
+        def on_enter(self, _e):
+            hits = search(self.apps, self.entry.get_text())
+            if hits:
+                self.launch(hits[0])
+
+        # ---- actions
+        def remember(self, app):
+            self.cfg["recent"] = touch_recent(self.cfg["recent"], app["id"])
+            if self.cfg["pinned"] is None:
+                self.cfg["pinned"] = list(self.pinned)       # keep today's starting set if the defaults change later
+            save_config(self.cfg)
+
+        def launch(self, app):
+            try:
+                ctx = Gdk.Display.get_default().get_app_launch_context()
+                app["info"].launch([], ctx)
+            except GLib.Error as e:
+                self.note.set_text(f"Could not start {app['name']}: {e.message}")
+                return
+            self.remember(app)
+            self.quit()
+
+        def launch_action(self, app, action):
+            try:
+                ctx = Gdk.Display.get_default().get_app_launch_context()
+                app["info"].launch_action(action, ctx)
+            except Exception as e:
+                self.note.set_text(f"Could not start that: {e}")
+                return
+            self.remember(app)
+            self.quit()
+
+        def toggle_keyboard(self):
+            osk = shutil.which("aouateos-osk")
+            if osk:
+                subprocess.Popen([osk, "toggle"])
+            else:
+                self.note.set_text("No on-screen keyboard is installed.")
+
+        def open_settings(self):
+            subprocess.Popen([sys.argv[0], "settings"])
+            self.quit()
+
+        def confirm(self, text):
+            d = Gtk.MessageDialog(transient_for=self.win, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL, text=text)
+            ok = d.run() == Gtk.ResponseType.OK
+            d.destroy()
+            return ok
+
+        def do_sleep(self):
+            self.quit()
+            subprocess.Popen(["systemctl", "suspend"])
+
+        def do_restart(self):
+            if self.confirm("Restart now?"):
+                subprocess.Popen(["systemctl", "reboot"])
+
+        def do_shutdown(self):
+            if self.confirm("Shut down now?"):
+                subprocess.Popen(["systemctl", "poweroff"])
+
+        def do_logout(self):
+            if not self.confirm("Log out?"):
+                return
+            if shutil.which("xfce4-session-logout"):
+                subprocess.Popen(["xfce4-session-logout", "--logout"])
+            else:
+                subprocess.Popen(["loginctl", "terminate-session", os.environ.get("XDG_SESSION_ID", "")])
+
+        def on_key(self, _w, ev):
+            key = Gdk.keyval_name(ev.keyval)
+            if key == "Escape":
+                if self.entry.get_text():
+                    self.entry.set_text("")
+                else:
+                    self.quit()
+                return True
+            ch = ev.string
+            if ch and ch.isprintable() and not self.entry.has_focus() and not (ev.state & Gdk.ModifierType.CONTROL_MASK):
+                self.entry.grab_focus()
+                self.entry.set_text(self.entry.get_text() + ch)
+                self.entry.set_position(-1)
+                return True
+            return False
+
+    return Start().run([argv[0]])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(run(sys.argv))
+    except ImportError as e:
+        print(f"aouateos-start needs a desktop (python3-gi): {e}", file=sys.stderr)
+        sys.exit(1)

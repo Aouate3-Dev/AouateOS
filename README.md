@@ -863,6 +863,22 @@ For Steam streaming the first boot applies what SteamOS tunes: a high
 encoders for AMD and Intel GPUs, an optional virtual monitor (so it works with no
 screen attached) and an optional Sunshine host for Moonlight.
 
+## Start menu (tiles)
+
+XFCE desktops get a touch-friendly **Start**: every app as a big tile, instead of the small cascading menu.
+The panel's Menu button and the Super key open it (tap Menu again, or press Esc, to close).
+
+- **Home** shows your pinned apps and the ones you used lately; the buttons along the top filter by kind
+  (Internet, Office, Media, Games, Development, Security, Settings, System, Tools) or show **All**.
+- **Search**: type, or tap the keyboard button beside the search box; Enter starts the first match.
+- **Pin / unpin**: touch and hold a tile (or right-click) for *Pin to Start*, *Unpin* and the app's own extra actions.
+- Big **Sleep / Restart / Shut down / Log out** buttons are at the bottom.
+- The gear opens **Start menu settings** (also in the menu): tile size, recent apps, and a switch back to the
+  classic XFCE menu. `aouateos-start` runs it from a terminal.
+
+It follows the screen density, so tiles are finger-sized on the tablet. It works on any desktop as an app
+(`aouateos-start`), but only XFCE gets it on the panel automatically.
+
 ## Confinement (AppArmor)
 
 AppArmor fences a service in, so that if it is ever hacked it can only reach what it needs. Samba (file

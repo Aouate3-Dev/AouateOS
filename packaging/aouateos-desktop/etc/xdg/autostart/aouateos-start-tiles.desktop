@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AouateOS tile Start menu
+Comment=Puts the tile Start menu on the XFCE panel, once per user
+Exec=/usr/lib/aouateos/start-tiles.sh auto
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-Delay=6
+NoDisplay=true

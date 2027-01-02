@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Start menu settings
+Comment=Tile size, recent apps, and using the tile Start menu on the panel
+Exec=/usr/bin/aouateos-start settings
+Icon=preferences-desktop
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=start;menu;tiles;launcher;

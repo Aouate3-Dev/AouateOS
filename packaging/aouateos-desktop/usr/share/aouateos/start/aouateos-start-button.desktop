@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Menu
+Comment=Start: apps as big tiles
+Exec=/usr/bin/aouateos-start
+Icon=aouateos
+Terminal=false
+Categories=Utility;
