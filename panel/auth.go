@@ -246,6 +246,7 @@ func (s *Server) authLimit(maxBody int64, h func(w http.ResponseWriter, r *http.
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
 		if s.needsElevation(r) && !s.useElevation(ss) {
+			log.Printf("needs the password again: %s %s", r.Method, r.URL.Path)
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "confirm your password to make changes", "elevate": true})
 			return
 		}

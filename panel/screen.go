@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -75,34 +76,39 @@ func (s *Server) handleScreenSet(w http.ResponseWriter, r *http.Request, ss *ses
 // handleScreenWS relays the browser's WebSocket (binary frames, as noVNC sends them) to the screen
 // socket. The socket only speaks raw VNC, so the panel does the WebSocket part.
 func (s *Server) handleScreenWS(w http.ResponseWriter, r *http.Request, ss *session) {
+	refuse := func(code int, why string) {
+		log.Printf("remote screen refused (%d): %s user=%s ip=%s", code, why, ss.User, clientIP(r))
+		fail(w, code, why)
+	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || r.Header.Get("Sec-WebSocket-Key") == "" || r.Header.Get("Sec-WebSocket-Version") != "13" {
-		fail(w, 400, "this address is for the screen page")
+		refuse(400, "this address is for the screen page")
 		return
 	}
 	o, err := url.Parse(r.Header.Get("Origin"))
 	if r.Header.Get("Origin") == "" || err != nil || o.Host != r.Host {
-		fail(w, 403, "bad origin")
+		refuse(403, "bad origin")
 		return
 	}
 	if !screenEnabled() {
-		fail(w, 403, "the remote screen is turned off")
+		refuse(403, "the remote screen is turned off")
 		return
 	}
 	if screenActive.Add(1) > screenMax {
 		screenActive.Add(-1)
-		fail(w, 429, "too many people are viewing the screen")
+		refuse(429, "too many people are viewing the screen")
 		return
 	}
 	defer screenActive.Add(-1)
+	log.Printf("remote screen: connection attempt user=%s ip=%s", ss.User, clientIP(r))
 	backend, err := net.DialTimeout("unix", screenSockPath, 5*time.Second)
 	if err != nil {
-		fail(w, 502, "the screen isn't being shared yet (it starts once the login screen or desktop is up)")
+		refuse(502, "the screen isn't being shared yet ("+err.Error()+")")
 		return
 	}
 	defer backend.Close()
 	hj, ok := w.(http.Hijacker)
 	if !ok {
-		fail(w, 500, "screen not supported here")
+		refuse(500, "screen not supported here")
 		return
 	}
 	conn, buf, err := hj.Hijack()
