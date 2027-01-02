@@ -904,7 +904,7 @@ The panel's Menu button and the Super key open it (tap Menu again, or press Esc,
   (Internet, Office, Media, Games, Development, Security, Settings, System, Tools) or show **All**.
 - **Search**: type, or tap the keyboard button beside the search box; Enter starts the first match.
 - **Pin / unpin**: touch and hold a tile (or right-click) for *Pin to Start*, *Unpin* and the app's own extra actions.
-- Big **Sleep / Restart / Shut down / Log out** buttons are at the bottom.
+- One **Power** button at the bottom opens Sleep / Restart / Shut down / Log out (they are not on the menu itself, so a stray tap can never reach them).
 - The gear opens **Start menu settings** (also in the menu): tile size, recent apps, and a switch back to the
   classic XFCE menu. `aouateos-start` runs it from a terminal.
 

@@ -326,7 +326,6 @@ def run(argv):
             self.view = "home"
             self.menu_until = 0
             self.suppress_tap = False
-            self.armed = None
             self.gestures = []
             install_css()
             self.brand = read_brand()
@@ -397,12 +396,12 @@ def run(argv):
             bottom = Gtk.Box(spacing=self.px(8))
             user = GLib.get_real_name() if GLib.get_real_name() not in ("", "Unknown") else GLib.get_user_name()
             bottom.pack_start(Gtk.Label(label=user, xalign=0), True, True, 0)
-            for label, fn in (("Sleep", self.do_sleep), ("Restart", self.do_restart), ("Shut down", self.do_shutdown), ("Log out", self.do_logout)):
-                b = Gtk.Button(label=label)
-                b.get_style_context().add_class("power")
-                b.connect("button-press-event", self.arm_power)
-                b.connect("clicked", lambda _b, f=fn: self.power_click(_b, f))
-                bottom.pack_start(b, False, False, 0)
+            # One Power button; the four actions live in a pop-up that only exists after you tap it, so a
+            # stray tap on the menu can never reach Shut down.
+            pb = Gtk.Button(label="\u23fb  Power")
+            pb.get_style_context().add_class("power")
+            pb.connect("clicked", self.power_popup)
+            bottom.pack_start(pb, False, False, 0)
             root.pack_start(bottom, False, False, 0)
 
             w.show_all()
@@ -416,18 +415,18 @@ def run(argv):
         def px(self, n):
             return max(1, round(n * self.scale))
 
-        def arm_power(self, btn, _ev):
-            self.armed = (btn, GLib.get_monotonic_time())
-            return False
-
-        def power_click(self, btn, fn):
-            """Sleep/Restart/Shut down/Log out only on a real press that began on that very button;
-            a click that got routed here from somewhere else is ignored."""
-            armed, self.armed = self.armed, None
-            self.trace("power button clicked, pressed on it: %s" % bool(armed and armed[0] is btn))
-            if not armed or armed[0] is not btn or GLib.get_monotonic_time() - armed[1] > 3000000:
-                return
-            fn()
+        def power_popup(self, btn):
+            self.trace("power button tapped")
+            pop = Gtk.Popover(relative_to=btn)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=self.px(6), margin=self.px(10))
+            for label, fn in (("Sleep", self.do_sleep), ("Restart", self.do_restart), ("Shut down", self.do_shutdown), ("Log out", self.do_logout)):
+                b = Gtk.Button(label=label)
+                b.get_style_context().add_class("power")
+                b.connect("clicked", lambda _b, f=fn, p=pop: (p.popdown(), GLib.idle_add(f)))
+                box.pack_start(b, False, False, 0)
+            pop.add(box)
+            box.show_all()
+            pop.popup()
 
         def close(self):
             """Gone at once. Exiting takes a moment, and a second tap meant for 'close' would otherwise
