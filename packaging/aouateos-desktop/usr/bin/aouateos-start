@@ -326,6 +326,21 @@ def run(argv):
 
         # ---- window
         def build(self):
+            try:
+                self.build_window()
+            except Exception:
+                import traceback
+                self.trace("could not build the window:\n" + traceback.format_exc())
+                traceback.print_exc()
+                if self.win is not None:
+                    try:
+                        self.win.destroy()
+                    except Exception:
+                        pass
+                    self.win = None
+                self.quit()
+
+        def build_window(self):
             self.cfg = load_config()
             self.apps = list_apps()
             self.by_id = {a["id"]: a for a in self.apps}
