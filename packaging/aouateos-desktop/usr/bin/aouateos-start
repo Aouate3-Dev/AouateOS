@@ -353,6 +353,12 @@ def run(argv):
                 self.composited = True
             w.connect("draw", self.paint)
             w.connect("key-press-event", self.on_key)
+            # The tap that opened the menu is still going when the window appears: its release (or a
+            # second event of it) would land on whatever is under the finger, e.g. the power button.
+            # Ignore all pointer and touch input for a moment after opening.
+            self.settle_until = GLib.get_monotonic_time() + 900000
+            self.swallow = False
+            w.connect("captured-event", self.on_captured)
             w.connect("destroy", lambda w_, *_: self.quit() if w_ is self.win else None)
             try:
                 mon = Gdk.Display.get_default().get_primary_monitor() or Gdk.Display.get_default().get_monitor(0)
@@ -424,6 +430,23 @@ def run(argv):
 
         def px(self, n):
             return max(1, round(n * self.scale))
+
+        def on_captured(self, _w, ev):
+            t = ev.type
+            now = GLib.get_monotonic_time()
+            ET = Gdk.EventType
+            if t in (ET.BUTTON_PRESS, ET.DOUBLE_BUTTON_PRESS, ET.TRIPLE_BUTTON_PRESS, ET.TOUCH_BEGIN):
+                if now < self.settle_until:
+                    self.swallow = True
+                    return True
+                self.swallow = False
+            elif t in (ET.BUTTON_RELEASE, ET.TOUCH_END, ET.TOUCH_CANCEL):
+                if self.swallow or now < self.settle_until:
+                    self.swallow = False
+                    return True
+            elif t in (ET.MOTION_NOTIFY, ET.TOUCH_UPDATE) and self.swallow:
+                return True
+            return False
 
         def power_popup(self, btn):
             self.trace("power button tapped")
