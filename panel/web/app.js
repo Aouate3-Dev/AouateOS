@@ -1337,7 +1337,18 @@ PAGES.security = el => {
         h("div", { class: "grow" }, h("strong", null, "Two-factor sign-in is "), badge(d.enabled ? "on" : "off", d.enabled ? "ok" : "warn")),
         h("button", { class: d.enabled ? "danger" : "primary", onclick: d.enabled ? turnOff : turnOn }, d.enabled ? "Turn off" : "Turn on")),
         h("p", { class: "muted", style: "font-size:.9rem" }, "After your password you also enter a 6-digit code from an authenticator app (Aegis, Google Authenticator, Bitwarden, 1Password and others). This applies to your account only."),
-        d.enabled ? h("p", { class: "muted", style: "font-size:.9rem" }, `${d.recoveryLeft} recovery code${d.recoveryLeft === 1 ? "" : "s"} left. If you lose your phone, run on the server: sudo aouateos-2fa reset ${me}`) : null));
+        d.enabled ? h("p", { class: "muted", style: "font-size:.9rem" }, `${d.recoveryLeft} recovery code${d.recoveryLeft === 1 ? "" : "s"} left. If you lose your phone, run on the server: sudo aouateos-2fa reset ${me}`) : null),
+      h("div", { class: "gap" }),
+      h("div", { class: "card" }, h("strong", null, "Get rid of the “Not secure” warning"),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "This panel signs its own HTTPS certificate with a small certificate authority that lives only on this computer, and that can only vouch for this computer's own names and private addresses. Browsers show a warning until you tell them to trust it. Download it and install it once on each device (the private key never leaves this computer):"),
+        h("div", { class: "row wrap" }, h("a", { class: "btn primary", href: "/ca.crt", download: "aouateos-panel-ca.crt" }, "Download the certificate")),
+        h("ul", { class: "muted", style: "font-size:.9rem" },
+          h("li", null, "Windows: open the file, Install Certificate, Local Machine, “Trusted Root Certification Authorities”. Firefox has its own list: Settings, Certificates, View Certificates, Authorities, Import."),
+          h("li", null, "Mac: open the file, then in Keychain Access double-click it, open Trust and choose Always Trust."),
+          h("li", null, "iPhone or iPad: open the file in Safari and allow the download, install it in Settings (Profile Downloaded), then turn it on under General, About, Certificate Trust Settings."),
+          h("li", null, "Android: Settings, Security, Encryption and credentials, Install a certificate, CA certificate."),
+          h("li", null, "Linux: Chrome or Chromium, Settings, Privacy and security, Manage certificates, Authorities, Import. Firefox as above.")),
+        h("p", { class: "muted", style: "font-size:.9rem" }, "Then open the panel by this computer's name or one of its home-network addresses. If you change the computer's name, or its address changes, the panel fixes its certificate by itself; only a name change needs the new file.")));
     async function turnOn() {
       const s = await act(() => api("/api/2fa/setup", {})); if (!s) return;
       const code = h("input", { inputmode: "numeric", autocomplete: "off", placeholder: "6-digit code", maxlength: 7 });

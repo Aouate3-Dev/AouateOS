@@ -1,18 +1,11 @@
 package main
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/subtle"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -337,88 +330,3 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- TLS certificate ----
-
-type certHolder struct {
-	crt, key string
-	cur      *tls.Certificate
-	exp      time.Time
-	mu       sync.Mutex
-}
-
-func (c *certHolder) get() (*tls.Certificate, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cur != nil && time.Until(c.exp) > 30*24*time.Hour {
-		return c.cur, nil
-	}
-	return c.load(true)
-}
-
-func (c *certHolder) load(regen bool) (*tls.Certificate, error) {
-	pair, err := tls.LoadX509KeyPair(c.crt, c.key)
-	if err == nil {
-		if leaf, perr := x509.ParseCertificate(pair.Certificate[0]); perr == nil {
-			pair.Leaf = leaf
-			if time.Until(leaf.NotAfter) > 30*24*time.Hour {
-				c.cur, c.exp = &pair, leaf.NotAfter
-				return c.cur, nil
-			}
-		}
-	}
-	if !regen {
-		return nil, err
-	}
-	if err := writeSelfSigned(c.crt, c.key); err != nil {
-		return nil, err
-	}
-	return c.load(false)
-}
-
-func loadOrCreateCert(crt, key string) (*certHolder, error) {
-	c := &certHolder{crt: crt, key: key}
-	if _, err := c.get(); err != nil {
-		return nil, err
-	}
-	return c, nil
-}
-
-func writeSelfSigned(crtPath, keyPath string) error {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return err
-	}
-	host, _ := os.Hostname()
-	names := []string{"localhost", host, host + ".local", host + ".lan"}
-	ips := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
-	if addrs, err := net.InterfaceAddrs(); err == nil {
-		for _, a := range addrs {
-			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLinkLocalUnicast() {
-				ips = append(ips, ipn.IP)
-			}
-		}
-	}
-	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 100))
-	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: host, Organization: []string{"AouateOS"}},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(2 * 365 * 24 * time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
-		DNSNames:              names,
-		IPAddresses:           ips,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
-	if err != nil {
-		return err
-	}
-	kb, err := x509.MarshalECPrivateKey(priv)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
-		return err
-	}
-	return os.WriteFile(crtPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
-}

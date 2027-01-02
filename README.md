@@ -285,6 +285,20 @@ How it is kept safe:
 
 Virtual machines already have their own console under Virtual machines.
 
+## The "Not secure" browser warning
+
+The panel makes its own small certificate authority the first time it starts (or after this update), and
+signs its HTTPS certificate with it. A plain self-signed certificate can never stop a browser warning, but a
+certificate from a CA that the device trusts does. So: **Security** in the panel, **Download the
+certificate**, and install it once on each device (steps are on that page). The warning is then gone.
+
+The CA is fenced in: it can only vouch for this computer's own names (`hostname`, `hostname.local`,
+`hostname.lan`, `localhost`) and private/Tailscale addresses, so even a stolen key couldn't be used
+against you on real websites. The key is a root-only file in `/var/lib/aouateos/panel/ca-key.pem`.
+When the computer gets a new address the certificate is re-issued automatically and nothing changes on
+your devices; only renaming the computer needs the new file. Certificates from Let's Encrypt or web names
+(Caddy) are separate and unaffected.
+
 ## Touchscreens
 
 Picked automatically in the installer when a touchscreen is detected (or tick

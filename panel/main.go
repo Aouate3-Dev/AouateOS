@@ -52,6 +52,7 @@ type Server struct {
 	version    string
 	vncPort    func(vm string) (int, error)
 	caRoot     string
+	panelCA    string // the panel's own CA certificate (public), served at /ca.crt
 	links      *linkStore
 	totp       *totpStore
 	pubLimiter *limiter
@@ -98,6 +99,7 @@ func (s *Server) routes() http.Handler {
 	static := http.FileServer(http.FS(s.web))
 	mux.Handle("/", static)
 
+	mux.HandleFunc("GET /ca.crt", s.handleCA)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.auth(s.handleLogout))
 	mux.HandleFunc("POST /api/elevate", s.auth(s.handleElevate))
@@ -262,6 +264,7 @@ func main() {
 	}
 
 	s := newServer(cfg)
+	s.panelCA = cert.caCrt
 	s.metrics.loadLong(historyFile(cfg.State))
 	go s.alertLoop()
 	s.metrics.histFile = historyFile(cfg.State)
@@ -301,6 +304,10 @@ func main() {
 				Addr:              cfg.HTTPRedirect,
 				ReadHeaderTimeout: 5 * time.Second,
 				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/ca.crt" { // readable before the browser trusts this panel
+						s.handleCA(w, r)
+						return
+					}
 					host := r.Host
 					if h, _, err := net.SplitHostPort(host); err == nil {
 						host = h
