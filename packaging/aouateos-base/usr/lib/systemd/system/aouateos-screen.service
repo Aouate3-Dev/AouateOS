@@ -12,6 +12,9 @@ RuntimeDirectory=aouateos-screen
 RuntimeDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes
+# x11vnc (Debian's build) opens TCP 5900 even with -rfbport 0. In a private network namespace that
+# port exists only inside the service, so the only way in is the socket file.
+PrivateNetwork=yes
 
 [Install]
 WantedBy=multi-user.target

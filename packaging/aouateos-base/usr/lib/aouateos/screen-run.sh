@@ -9,7 +9,8 @@ fb=${AOUATEOS_FB:-/dev/fb0}
 X11VNC=${AOUATEOS_X11VNC:-x11vnc}
 
 command -v "$X11VNC" >/dev/null 2>&1 || { echo "x11vnc is not installed (sudo apt install x11vnc)" >&2; exit 78; }
-# `-unixsock PATH -rfbport 0` = listen on the socket and on no TCP port at all (shown in x11vnc's own help).
+# `-unixsock PATH -rfbport 0` is meant to mean no TCP port, but Debian's x11vnc still opens 5900; the
+# service's PrivateNetwork=yes keeps that port unreachable, and -localhost is a second guard.
 "$X11VNC" -help 2>&1 | grep -q -- '-rfbport 0' || {
     echo "this x11vnc can't listen on a private socket only; not sharing the screen over the network" >&2
     exit 78
@@ -31,9 +32,9 @@ if [ "$mode" = x ]; then
         [ -n "$d" ] && break
         sleep 2
     done
-    exec "$X11VNC" -display ":$d" -auth guess -unixsock "$sock" -rfbport 0 -noipv6 -nopw -forever -shared \
+    exec "$X11VNC" -display ":$d" -auth guess -unixsock "$sock" -rfbport 0 -localhost -noipv6 -nopw -forever -shared \
         -xkb -xrandr -repeat -quiet
 else
     while [ ! -e "$fb" ]; do sleep 2; done
-    exec "$X11VNC" -rawfb console -pipeinput UINPUT -unixsock "$sock" -rfbport 0 -noipv6 -nopw -forever -shared -quiet
+    exec "$X11VNC" -rawfb console -pipeinput UINPUT -unixsock "$sock" -rfbport 0 -localhost -noipv6 -nopw -forever -shared -quiet
 fi

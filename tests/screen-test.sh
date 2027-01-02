@@ -45,6 +45,7 @@ AOUATEOS_X11VNC=$T/bin/none AOUATEOS_SCREEN_MODE=x sh "$RUN" 2>/dev/null; [ "$?"
 # unit
 grep -q '^ConditionPathExists=/etc/aouateos/screen-enabled' "$UNIT" && ok "unit only runs when turned on" || no "unit condition"
 grep -q '^RestartPreventExitStatus=78' "$UNIT" && grep -q '^UMask=0077' "$UNIT" && grep -q '^RuntimeDirectoryMode=0700' "$UNIT" && ok "unit keeps the socket private" || no "unit hardening"
+grep -q '^PrivateNetwork=yes' "$UNIT" && ok "unit has no network of its own (x11vnc's stray TCP port stays unreachable)" || no "unit PrivateNetwork"
 
 # command
 export AOUATEOS_SCREEN_ETC=$T/etc AOUATEOS_SCREEN_NOSYSTEMD=1 AOUATEOS_SCREEN_NOVNC=$T/novnc
